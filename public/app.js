@@ -74,6 +74,7 @@ function renderCapabilities() {
     ['fumeng', '孚盟'],
     ['openai', '大模型'],
     ['feishu', '飞书'],
+    ['signature', '邮件签名'],
   ];
   elements.capabilities.replaceChildren(
     ...labels.map(([key, label]) => {
@@ -86,7 +87,9 @@ function renderCapabilities() {
   elements['setup-feishu'].disabled = !state.health.capabilities.feishu;
   elements['sync-feishu'].disabled = !state.health.capabilities.feishu;
   elements['generate-draft'].title = state.health.capabilities.openai
-    ? ''
+    ? state.health.capabilities.signature
+      ? ''
+      : '邮件签名未配置，草稿会保留占位符'
     : '请先在 .env 配置中转站';
   setHidden(elements['research-option'], !state.health.capabilities.webSearch);
 }
@@ -253,6 +256,9 @@ async function generateDraft() {
     });
     state.draftBundle = bundle;
     renderDraft(bundle);
+    if (!state.health.capabilities.signature) {
+      toast('草稿已生成，但邮件签名仍是占位符', 'info');
+    }
   } catch (error) {
     toast(error.message, 'error');
   } finally {

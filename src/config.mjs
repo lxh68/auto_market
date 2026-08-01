@@ -81,6 +81,16 @@ export function getCapabilityStatus(config) {
         config.openai.webSearchEnabled &&
         config.openai.apiStyle === 'responses',
     ),
+    signature: Boolean(
+      config.sales.name &&
+        config.sales.name !== '[sales_name]' &&
+        config.sales.whatsapp &&
+        config.sales.whatsapp !== '[sales_whatsapp]' &&
+        config.sales.companyName &&
+        config.sales.companyName !== '[your_company_name]' &&
+        config.sales.website &&
+        config.sales.website !== '[your_website]',
+    ),
     sending: false,
   };
 }

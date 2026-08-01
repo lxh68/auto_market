@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>外贸 AI 跟进台</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="app-header">
+      <div>
+        <p class="eyebrow">B2B OUTBOUND / PILOT</p>
+        <h1>外贸 AI 跟进台</h1>
+      </div>
+      <div class="header-actions">
+        <div id="capabilities" class="capabilities" aria-label="服务状态"></div>
+        <button id="setup-feishu" class="button button-secondary" type="button">初始化飞书字段</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="customer-panel" aria-label="孚盟客户">
+        <div class="panel-heading">
+          <div>
+            <p class="section-label">孚盟客户</p>
+            <h2>最近更新</h2>
+          </div>
+          <button id="reload-customers" class="icon-button" type="button" title="刷新客户" aria-label="刷新客户">↻</button>
+        </div>
+        <div id="customer-meta" class="customer-meta"></div>
+        <div id="customer-list" class="customer-list" aria-live="polite"></div>
+        <button id="load-more" class="button button-quiet load-more" type="button">加载下一批</button>
+      </aside>
+
+      <section class="draft-workspace">
+        <div id="empty-state" class="empty-state">
+          <p class="section-label">人工审核队列</p>
+          <h2>选择一个客户开始</h2>
+        </div>
+
+        <div id="customer-detail" class="hidden">
+          <div class="detail-header">
+            <div>
+              <p id="detail-code" class="section-label"></p>
+              <h2 id="detail-name"></h2>
+              <a id="detail-website" class="website-link" target="_blank" rel="noreferrer"></a>
+            </div>
+            <div id="detail-facts" class="detail-facts"></div>
+          </div>
+
+          <div class="contact-band">
+            <label for="contact-select">联系人</label>
+            <select id="contact-select"></select>
+            <label id="research-option" class="check-control hidden">
+              <input id="research-website" type="checkbox" />
+              <span>官网研究</span>
+            </label>
+            <button id="generate-draft" class="button button-primary" type="button">生成开发信草稿</button>
+          </div>
+
+          <div id="draft-loading" class="loading-state hidden">正在生成草稿...</div>
+
+          <article id="draft-result" class="draft-result hidden">
+            <div class="draft-summary">
+              <div>
+                <p class="section-label">AI 判断</p>
+                <h3 id="qualification-title"></h3>
+                <p id="qualification-reason"></p>
+              </div>
+              <dl id="profile-facts" class="profile-facts"></dl>
+            </div>
+
+            <div class="analysis-grid">
+              <section>
+                <p class="section-label">客户画像</p>
+                <p id="customer-profile"></p>
+              </section>
+              <section>
+                <p class="section-label">推荐产品</p>
+                <div id="recommended-products"></div>
+              </section>
+            </div>
+
+            <div class="email-editor">
+              <div class="editor-heading">
+                <div>
+                  <p class="section-label">邮件草稿</p>
+                  <h3>待人工审核</h3>
+                </div>
+                <span id="model-name" class="model-name"></span>
+              </div>
+              <label for="email-subject">主题</label>
+              <input id="email-subject" type="text" />
+              <label for="email-body">正文</label>
+              <textarea id="email-body" rows="15"></textarea>
+              <div id="draft-warnings" class="draft-warnings"></div>
+              <div class="editor-actions">
+                <span id="sync-status" class="sync-status">尚未写入飞书</span>
+                <button id="sync-feishu" class="button button-primary" type="button">写入飞书审核表</button>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

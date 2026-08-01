@@ -1,0 +1,16 @@
+{
+  "name": "b2b-email-marketing-automation",
+  "version": "2.0.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "description": "Fumeng + OpenAI + Feishu human-review workflow for B2B outbound email drafts",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "dev": "node --watch src/server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "smoke:fumeng": "node scripts/fumeng-smoke-test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

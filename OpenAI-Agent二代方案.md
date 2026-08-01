@@ -40,6 +40,17 @@ OpenAI Reply/Event Agent 分析
 
 ## OpenAI 接入方式
 
+当前选型：使用 OpenAI 兼容中转站，不直接使用 OpenAI 官方 API Key。
+
+V2 服务通过以下配置与供应商解耦：
+
+- `OPENAI_BASE_URL`：中转站的 OpenAI 兼容根地址，通常以 `/v1` 结尾。
+- `OPENAI_API_KEY`：中转站生成的 API Key。
+- `OPENAI_MODEL`：中转站实际支持的模型名称。
+- `OPENAI_API_STYLE=chat_completions`：优先使用大部分中转站支持的接口。
+
+中转站必须兼容 `POST /chat/completions`。服务会先尝试 JSON Schema，若中转站不支持则自动退回 JSON Object。中转站是否支持官网搜索、Responses API、Agents SDK 由其自身能力决定，第一版不依赖这些功能。
+
 推荐优先使用 OpenAI Agents SDK 或 Responses API。
 
 如果第一阶段想快：

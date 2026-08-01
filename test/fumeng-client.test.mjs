@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { FumengClient } from '../src/lib/fumeng-client.mjs';
+
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+test('Fumeng client caches token and maps customer/contact records', async () => {
+  let authCalls = 0;
+  const fetchImpl = async (url, options) => {
+    const body = JSON.parse(options.body);
+    if (url.endsWith('/auth-server/open/acquire_token')) {
+      authCalls += 1;
+      return jsonResponse({ code: '0', data: [{ accessToken: 'token', companyId: 930261 }] });
+    }
+    if (url.endsWith('/bill-server/pure/getControlValue')) {
+      return jsonResponse({ code: '0', data: [{ countryid: 155, enname: 'INDIA' }] });
+    }
+    if (url.endsWith('/bill-server/pure/getControlData')) {
+      return jsonResponse({
+        code: '0',
+        data:
+          body.dictCode === 38
+            ? [{ dictionary_value_id: 60, cn_name: '电子电气' }]
+            : [{ dictionary_value_id: 7, cn_name: '电子产品' }],
+      });
+    }
+    if (url.endsWith('/open-platform-server/pure/get_detail_info')) {
+      return jsonResponse({
+        code: '0',
+        data: [{ key_id: body.masterKeyId, billCode: 'IN001', custName: 'Test Power', countryId: 155, industry: 60, productRange: 7 }],
+      });
+    }
+    if (body.moduleCode === 'NewBF003') {
+      assert.equal(body.optCode, 'otview');
+      return jsonResponse({
+        code: '0',
+        data: { list: [{ key_id: 'c1', contName: 'Anika', mailAddress: 'anika@example.com' }] },
+      });
+    }
+    return jsonResponse({
+      code: '0',
+      data: {
+        totalNum: 1,
+        list: [{ key_id: '1', billCode: 'IN001', custName: 'Test Power', countryId: 155, industry: 60, productRange: 7 }],
+      },
+    });
+  };
+  const client = new FumengClient(
+    { baseUrl: 'https://fumeng.example', appId: 'app', appSecret: 'secret' },
+    { fetchImpl },
+  );
+
+  const customers = await client.listCustomers();
+  const customer = await client.getCustomer('1');
+  const contacts = await client.listContacts('1');
+
+  assert.equal(customers.items[0].country, 'INDIA');
+  assert.equal(customers.items[0].industry, '电子电气');
+  assert.equal(customers.items[0].productRange, '电子产品');
+  assert.equal(customer.companyName, 'Test Power');
+  assert.equal(contacts[0].email, 'anika@example.com');
+  assert.equal(authCalls, 1);
+});

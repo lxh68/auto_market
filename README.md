@@ -1,6 +1,31 @@
 # B2B Email Marketing Automation
 
-这是外贸 B2B 自动营销项目的安全版仓库，用来同步方案文档、脱敏工作流和后续 OpenAI Agent Service 代码。
+这是外贸 B2B 自动营销项目。V2 使用孚盟作为客户数据源，大模型中转站生成开发信，飞书多维表格承担人工审核。
+
+## V2 当前能力
+
+```text
+孚盟客户/联系人 -> AI 客户判断与开发信草稿 -> 本地人工预览 -> 飞书审核表
+```
+
+- 读取孚盟最近更新客户和联系人。
+- 通过 OpenAI 兼容中转站生成结构化客户画像、产品建议和英文开发信。
+- 人工修改主题/正文后写入飞书。
+- 默认只监听 `127.0.0.1`。
+- 不发送邮件，不写回孚盟，不会触发旧 n8n 工作流。
+
+## 启动 V2
+
+Node.js 20 或以上版本：
+
+```bash
+npm test
+npm start
+```
+
+浏览器打开：`http://127.0.0.1:8787`
+
+完整配置和试运行步骤见 [`docs/V2试运行说明.md`](docs/V2试运行说明.md)。
 
 ## 当前内容
 
@@ -10,6 +35,9 @@
 - `gemini_prompt_template.txt`：旧版 Gemini prompt 模板。
 - `workflows/n8n.sanitized.json`：从本地 `n8n.json` 生成的脱敏版 workflow。
 - `scripts/sanitize-workflow.mjs`：脱敏 workflow 生成脚本。
+- `src/`：V2 后端服务。
+- `public/`：V2 人工审核页面。
+- `test/`：V2 单元测试。
 
 ## 不入库的文件
 

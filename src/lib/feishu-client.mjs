@@ -1,27 +1,21 @@
 import { AppError, readJsonResponse, requireConfiguration } from './errors.mjs';
 
 export const FOLLOWUP_FIELDS = [
+  '公司名',
   '孚盟客户ID',
-  '客户编号',
-  '公司名称',
-  '官网',
+  '孚盟联系人ID',
+  '联系人姓名',
+  '联系人邮箱',
   '国家',
-  '行业',
   '客户类型',
-  '联系人',
-  '邮箱',
-  '职位',
-  'AI判断',
+  '官网',
   '客户画像',
-  '痛点',
-  '推荐产品',
-  '邮件主题',
-  '邮件正文',
-  '个性化依据',
-  '风险提示',
-  '审核状态',
-  '生成时间',
-  'OpenAI模型',
+  'AI推荐产品',
+  'AI邮件主题',
+  'AI邮件正文',
+  '人工审核状态',
+  '是否允许发送',
+  '备注',
 ];
 
 export class FeishuClient {
@@ -100,20 +94,22 @@ export class FeishuClient {
     return data.data?.items || [];
   }
 
-  async ensureDraftFields() {
+  async checkDraftFields() {
     const existing = await this.listFields();
     const names = new Set(existing.map((field) => field.field_name));
-    const created = [];
-
-    for (const fieldName of FOLLOWUP_FIELDS) {
-      if (names.has(fieldName)) continue;
-      await this.request(this.tablePath('/fields'), {
-        method: 'POST',
-        body: { field_name: fieldName, type: 1 },
+    const missing = FOLLOWUP_FIELDS.filter((name) => !names.has(name));
+    if (missing.length) {
+      throw new AppError(`飞书表缺少必要字段：${missing.join(', ')}`, {
+        status: 409,
+        code: 'FEISHU_FIELDS_MISSING',
+        details: { missing },
       });
-      created.push(fieldName);
     }
-    return { created, existing: existing.map((field) => field.field_name) };
+    return {
+      ok: true,
+      fieldCount: existing.length,
+      requiredFieldCount: FOLLOWUP_FIELDS.length,
+    };
   }
 
   async createDraftRecord({ customer, contact, draft }) {
@@ -121,43 +117,50 @@ export class FeishuClient {
     const names = new Set(fields.map((field) => field.field_name));
     const missing = FOLLOWUP_FIELDS.filter((name) => !names.has(name));
     if (missing.length) {
-      throw new AppError('飞书表缺少草稿字段，请先点击“初始化飞书字段”', {
+      throw new AppError('飞书表缺少草稿字段，请先点击“检查飞书表结构”', {
         status: 409,
         code: 'FEISHU_FIELDS_MISSING',
         details: { missing },
       });
     }
 
-    const primary = fields.find((field) => field.is_primary) || fields[0];
     const recommendedProducts = draft.recommendedProducts
       .map((item) => `${item.name}: ${item.reason}`)
       .join('\n');
+    const website = customer.website
+      ? /^https?:\/\//i.test(customer.website)
+        ? customer.website
+        : `https://${customer.website}`
+      : '';
+    const notes = [
+      `客户编号: ${customer.billCode || '-'}`,
+      `联系人职位: ${contact.jobRole || '-'}`,
+      `AI判断: ${draft.qualified ? '建议开发' : '建议暂缓'} - ${draft.qualificationReason}`,
+      `行业: ${draft.industry || customer.industry || '-'}`,
+      `痛点: ${draft.painPoints.join('; ') || '-'}`,
+      `个性化依据: ${draft.personalizationNotes.join('; ') || '-'}`,
+      `风险提示: ${draft.riskFlags.join('; ') || '无'}`,
+      `合规问题: ${draft.compliance?.issues?.join('; ') || '无'}`,
+      `模型: ${draft.debug?.model || '-'}`,
+      `生成时间: ${new Date().toISOString()}`,
+    ].join('\n');
     const recordFields = {
+      公司名: customer.companyName,
       孚盟客户ID: customer.id,
-      客户编号: customer.billCode,
-      公司名称: customer.companyName,
-      官网: customer.website,
+      孚盟联系人ID: contact.id,
+      联系人姓名: contact.name,
+      联系人邮箱: contact.email,
       国家: draft.country || customer.country,
-      行业: draft.industry || customer.industry,
       客户类型: draft.customerType,
-      联系人: contact.name,
-      邮箱: contact.email,
-      职位: contact.jobRole,
-      AI判断: draft.qualified ? `建议开发：${draft.qualificationReason}` : `暂缓开发：${draft.qualificationReason}`,
+      ...(website ? { 官网: { link: website, text: customer.website } } : {}),
       客户画像: draft.customerProfile,
-      痛点: draft.painPoints.join('\n'),
-      推荐产品: recommendedProducts,
-      邮件主题: draft.emailSubject,
-      邮件正文: draft.emailBody,
-      个性化依据: draft.personalizationNotes.join('\n'),
-      风险提示: draft.riskFlags.join('\n'),
-      审核状态: '待审核',
-      生成时间: new Date().toISOString(),
-      OpenAI模型: draft.debug?.model || '',
+      AI推荐产品: recommendedProducts,
+      AI邮件主题: draft.emailSubject,
+      AI邮件正文: draft.emailBody,
+      人工审核状态: '待审核',
+      是否允许发送: '否',
+      备注: notes,
     };
-    if (primary?.field_name && !recordFields[primary.field_name]) {
-      recordFields[primary.field_name] = `${customer.billCode || customer.id} | ${customer.companyName}`;
-    }
 
     const data = await this.request(this.tablePath('/records'), {
       method: 'POST',

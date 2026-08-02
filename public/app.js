@@ -270,8 +270,8 @@ async function generateDraft() {
 async function setupFeishu() {
   elements['setup-feishu'].disabled = true;
   try {
-    const result = await api('/api/feishu/setup', { method: 'POST', body: '{}' });
-    toast(result.created.length ? `已创建 ${result.created.length} 个飞书字段` : '飞书字段已经齐全', 'success');
+    const result = await api('/api/feishu/schema');
+    toast(`飞书表结构正常：${result.requiredFieldCount} 个必要字段已就绪`, 'success');
   } catch (error) {
     toast(error.message, 'error');
   } finally {

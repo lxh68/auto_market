@@ -80,8 +80,8 @@ async function handleApi(request, response, url) {
     return sendJson(response, 200, result);
   }
 
-  if (request.method === 'POST' && url.pathname === '/api/feishu/setup') {
-    const result = await feishu.ensureDraftFields();
+  if (request.method === 'GET' && url.pathname === '/api/feishu/schema') {
+    const result = await feishu.checkDraftFields();
     return sendJson(response, 200, result);
   }
 

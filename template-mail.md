@@ -4,7 +4,8 @@
 1. 主题根据背调公司自行确认（必须与客户业务相关）。
 2. 开头固定为：`Dear {{company_name}} Team,`
 3. 正文必须按以下顺序组织。
-4. 结尾必须包含：祝福 + 业务员名字 + WhatsApp + 官网。
+4. AI 只生成问候和正文，不生成个人签名、WhatsApp、邮箱或官网。
+5. 系统发送前统一追加 `MEAN WELL KULON TEAM` HTML 签名。
 
 ## 正文结构（英文）
 
@@ -12,7 +13,7 @@ Dear {{company_name}} Team,
 
 Hope you are doing well.
 
-This is {{sales_name}} from {{your_company_name}}. We are a long-term MEAN WELL distributor and we now work with 3000+ partners worldwide. If your team also needs other power supply brands, we can support those as well.
+This is the export team at {{your_company_name}}. We are a long-term MEAN WELL distributor and we now work with 3000+ partners worldwide. If your team also needs other power supply brands, we can support those as well.
 
 Based on our review of your website, we understand your business is in {{customer_industry}}. We can provide customized product recommendations based on your actual project requirements.
 
@@ -21,19 +22,14 @@ For your application, we suggest starting with {{recommended_models}} (1-2 model
 Our key advantages for your business:
 {{selected_advantages_by_customer_type}}
 
-We look forward to working with you and supporting your business growth.
-
-Best regards,
-{{sales_name}}
-WhatsApp: {{sales_whatsapp}}
-Website: {{your_website}}
+Would it be useful if we suggested one or two suitable series based on your voltage, wattage, enclosure, and certification requirements?
 
 ---
 
 ## 优势总库（7条）
-1. 价格比市场价低 5%-15%。
-2. 物流安全，及时交付。
-3. 部分国家有免税通道。
+1. 在有真实报价依据时说明成本优势，不写固定降幅。
+2. 在有真实物流方案时说明交期和运输支持，不保证到货日期。
+3. 仅在已确认适用的国家和渠道说明税务或清关方案。
 4. 明纬电源整套技术支持。
 5. 进出关顺利交付。
 6. 定制化电源，可按细节要求配置。
@@ -56,7 +52,12 @@ Website: {{your_website}}
 - `{{recommended_models}}`：1-2 个推荐型号（可写型号系列）
 - `{{model_reasoning}}`：推荐理由（与客户行业/需求对应）
 - `{{selected_advantages_by_customer_type}}`：按客户类型选出的优势段落
-- `{{sales_name}}`：业务员名字
-- `{{sales_whatsapp}}`：业务员 WhatsApp
 - `{{your_company_name}}`：你的公司名称
 - `{{your_website}}`：你的官网
+
+## 固定 HTML 签名
+
+- 团队：`MEAN WELL KULON TEAM`
+- 邮箱：`Sales@kulon.com`
+- 官网：`https://meanwell-led.com/`
+- 代码：`templates/email-signature.html`

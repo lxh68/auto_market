@@ -5,8 +5,8 @@ function buildInstructions(sales) {
 
 Business facts you may use:
 - Seller company: ${sales.companyName}
-- Sales contact: ${sales.name}
-- WhatsApp: ${sales.whatsapp}
+- Seller team: ${sales.teamName}
+- Reply email: ${sales.email}
 - Seller website: ${sales.website}
 - We distribute MEAN WELL power supplies and can also support other power supply brands.
 - We have 20 years of industry experience and serve 3000+ partners worldwide.
@@ -18,11 +18,8 @@ Hard requirements:
 - Recommend at most two MEAN WELL series or product categories. Do not invent exact model numbers when voltage, wattage, enclosure, dimming, certifications, and application details are unknown.
 - The email must be professional English, 120-190 words, without Markdown.
 - Start the email with "Dear <company name> Team," or "Dear <contact name>," when a real contact name is supplied.
-- End exactly with:
-Best regards,
-${sales.name}
-WhatsApp: ${sales.whatsapp}
-Website: ${sales.website}
+- emailBody must contain only the greeting and message body. Do not add a sender name, sign-off block, email address, WhatsApp number, website, or any other signature. The application appends the approved HTML signature separately.
+- End the message body with one concise, low-pressure call to action.
 - For a factory, emphasize cost control, technical support, and customization.
 - For a contractor/system integrator, emphasize technical support, project fit, and after-sales support.
 - For a trader/distributor, emphasize cost, lead time, customs support, and selected-country duty-free channels, without promising availability.

@@ -24,7 +24,7 @@ Hard rules:
    c) Inferred industry + 1-2 likely power pain points
    d) Recommend 1-2 MEAN WELL models/categories with reason linked to pain points
    e) Randomly pick ONLY 2-3 advantages from pool below (do NOT list all 7):
-      - 5%-15% lower pricing than common market levels
+      - cost support when backed by an actual quotation
       - safe logistics with on-time delivery
       - duty-free channels in selected countries
       - complete MEAN WELL technical support
@@ -32,11 +32,8 @@ Hard rules:
       - customized power supply details on request
       - global after-sales support via official MEAN WELL channels with product traceability
    f) Closing (look forward to cooperation and business growth)
-   g) End with exactly:
-      Best regards,
-      {{sales_name}}
-      WhatsApp: {{sales_whatsapp}}
-      Website: {{your_website}}
+   g) End with one concise, low-pressure call to action.
+   h) Do not add a sender name, WhatsApp, email, website, or signature. The application appends the approved team signature.
 
 Style constraints:
 - Professional, concise, human tone.

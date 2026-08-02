@@ -93,6 +93,33 @@
               <input id="email-subject" type="text" />
               <label for="email-body">正文</label>
               <textarea id="email-body" rows="15"></textarea>
+              <section class="email-preview" aria-labelledby="email-preview-title">
+                <div class="email-preview-heading">
+                  <div>
+                    <p class="section-label">收件效果</p>
+                    <h3 id="email-preview-title">完整邮件预览</h3>
+                  </div>
+                  <a class="signature-code-link" href="/signature-preview.html" target="_blank">查看签名</a>
+                </div>
+                <div class="email-preview-canvas">
+                  <div class="preview-envelope">
+                    <div class="preview-envelope-meta">
+                      <span>Subject</span>
+                      <strong id="preview-subject"></strong>
+                    </div>
+                    <div id="preview-message" class="preview-message"></div>
+                    <div class="mail-signature" aria-label="MEAN WELL KULON TEAM 邮件签名">
+                      <div class="mail-signature-heading">
+                        <strong id="signature-team-name">MEAN WELL KULON TEAM</strong>
+                      </div>
+                      <div class="mail-signature-contact">
+                        <p><span>Email</span><a id="signature-email" href="mailto:Sales@kulon.com">Sales@kulon.com</a></p>
+                        <p><span>Website</span><a id="signature-website" href="https://meanwell-led.com/" target="_blank" rel="noopener">meanwell-led.com</a></p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
               <div id="draft-warnings" class="draft-warnings"></div>
               <div class="editor-actions">
                 <span id="sync-status" class="sync-status">尚未写入飞书</span>

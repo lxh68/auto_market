@@ -4,8 +4,56 @@ const state = {
   selectedCustomer: null,
   contacts: [],
   draftBundle: null,
+  signature: null,
   from: 0,
   pageSize: 10,
+  demoMode: new URLSearchParams(window.location.search).get('demo') === '1',
+};
+
+const demoBundle = {
+  customer: {
+    id: 'demo-customer',
+    billCode: 'DEMO-001',
+    companyName: 'Sample Industrial Power Trading Co.',
+    website: 'example.invalid',
+    country: 'India',
+    industry: 'Industrial power supply distribution',
+  },
+  contact: {
+    id: 'demo-contact',
+    name: 'Mr. Patel',
+    email: 'patel@example.invalid',
+    jobRole: 'Director',
+  },
+  draft: {
+    qualified: true,
+    qualificationReason: 'The synthetic customer profile matches an industrial power distributor.',
+    country: 'India',
+    region: 'Asia',
+    industry: 'Industrial power supply distribution',
+    customerType: 'distributor',
+    customerProfile: 'A synthetic Indian distributor serving industrial power and automation customers.',
+    painPoints: ['product fit', 'lead-time visibility'],
+    recommendedProducts: [
+      { name: 'LRS series', reason: 'General enclosed power supply category for industrial distribution.' },
+      { name: 'HDR series', reason: 'DIN-rail category for compact automation applications.' },
+    ],
+    emailSubject: 'MEAN WELL power supply portfolio for your distribution business',
+    emailBody: `Dear Sample Industrial Power Trading Team,
+
+I am reaching out regarding your distribution portfolio of industrial power supplies and automation components in India.
+
+MEAN WELL offers a broad range of power solutions that may complement your product offering, including enclosed and DIN-rail power supply categories. The right series would depend on the required voltage, wattage, enclosure, certifications, and application details.
+
+Could you share which power supply formats or customer applications are currently most important for your business? We would be glad to suggest suitable options for your evaluation.
+
+Would a brief introductory discussion be convenient?`,
+    personalizationNotes: ['Synthetic CRM fields only'],
+    riskFlags: ['Demo data only; no website research was used.'],
+    compliance: { approved: true, issues: [] },
+    reviewRequired: true,
+    debug: { model: 'synthetic-preview' },
+  },
 };
 
 const elements = Object.fromEntries(
@@ -36,6 +84,11 @@ const elements = Object.fromEntries(
     'model-name',
     'email-subject',
     'email-body',
+    'preview-subject',
+    'preview-message',
+    'signature-team-name',
+    'signature-email',
+    'signature-website',
     'draft-warnings',
     'sync-status',
     'sync-feishu',
@@ -94,6 +147,27 @@ function renderCapabilities() {
   setHidden(elements['research-option'], !state.health.capabilities.webSearch);
 }
 
+function renderSignature() {
+  if (!state.signature) return;
+  const signature = state.signature;
+  elements['signature-team-name'].textContent = signature.teamName;
+  elements['signature-email'].textContent = signature.email;
+  elements['signature-email'].href = `mailto:${signature.email}`;
+  elements['signature-website'].textContent = signature.websiteLabel;
+  elements['signature-website'].href = signature.website;
+}
+
+function updateEmailPreview() {
+  elements['preview-subject'].textContent = elements['email-subject'].value.trim() || 'Untitled email';
+  elements['preview-message'].textContent = elements['email-body'].value.trim();
+}
+
+async function loadSignature() {
+  const result = await api('/api/email/signature');
+  state.signature = result.signature;
+  renderSignature();
+}
+
 function makeFact(label, value) {
   const container = document.createElement('div');
   const name = document.createElement('span');
@@ -122,7 +196,7 @@ function renderCustomers() {
       const contact = document.createElement('small');
       contact.textContent = customer.mainContactName || '暂无主联系人';
       button.append(title, meta, contact);
-      button.addEventListener('click', () => selectCustomer(customer));
+      if (!state.demoMode) button.addEventListener('click', () => selectCustomer(customer));
       return button;
     }),
   );
@@ -227,6 +301,7 @@ function renderDraft(bundle) {
   );
   elements['email-subject'].value = draft.emailSubject;
   elements['email-body'].value = draft.emailBody;
+  updateEmailPreview();
   elements['model-name'].textContent = draft.debug?.model || '';
   const warnings = [...draft.riskFlags, ...(draft.compliance?.issues || [])];
   elements['draft-warnings'].replaceChildren(
@@ -236,8 +311,34 @@ function renderDraft(bundle) {
       return item;
     }),
   );
-  elements['sync-status'].textContent = '尚未写入飞书';
+  elements['sync-status'].textContent = state.demoMode ? '示例模式，不写入飞书' : '尚未写入飞书';
+  elements['sync-feishu'].disabled = state.demoMode;
   setHidden(elements['draft-result'], false);
+}
+
+function renderDemo() {
+  const { customer, contact } = demoBundle;
+  state.selectedCustomer = customer;
+  state.draftBundle = demoBundle;
+  state.customers = [customer];
+  state.total = 1;
+  renderCustomers();
+  elements['customer-meta'].textContent = '本地示例数据';
+  setHidden(elements['empty-state'], true);
+  setHidden(elements['customer-detail'], false);
+  elements['detail-code'].textContent = customer.billCode;
+  elements['detail-name'].textContent = customer.companyName;
+  elements['detail-website'].textContent = '示例域名';
+  elements['detail-website'].removeAttribute('href');
+  elements['detail-facts'].replaceChildren(
+    makeFact('国家', customer.country),
+    makeFact('行业', customer.industry),
+    makeFact('最后跟进', '-'),
+  );
+  elements['contact-select'].replaceChildren(new Option(contactLabel(contact), contact.id));
+  elements['contact-select'].disabled = true;
+  elements['generate-draft'].disabled = true;
+  renderDraft(demoBundle);
 }
 
 async function generateDraft() {
@@ -304,7 +405,12 @@ async function init() {
   try {
     state.health = await api('/api/health');
     renderCapabilities();
-    if (state.health.capabilities.fumeng) await loadCustomers({ reset: true });
+    await loadSignature();
+    if (state.demoMode) {
+      renderDemo();
+    } else if (state.health.capabilities.fumeng) {
+      await loadCustomers({ reset: true });
+    }
   } catch (error) {
     toast(error.message, 'error');
   }
@@ -315,5 +421,7 @@ elements['load-more'].addEventListener('click', () => loadCustomers());
 elements['generate-draft'].addEventListener('click', generateDraft);
 elements['setup-feishu'].addEventListener('click', setupFeishu);
 elements['sync-feishu'].addEventListener('click', syncFeishu);
+elements['email-subject'].addEventListener('input', updateEmailPreview);
+elements['email-body'].addEventListener('input', updateEmailPreview);
 
 init();

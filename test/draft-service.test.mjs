@@ -22,11 +22,19 @@ test('draft service selects an emailed contact and excludes email from model inp
         return { emailSubject: 'Draft' };
       },
     },
-    sales: { name: 'Allen', whatsapp: '+86 1', companyName: 'Seller', website: 'seller.example' },
+    sales: {
+      teamName: 'MEAN WELL KULON TEAM',
+      email: 'Sales@kulon.com',
+      companyName: 'Seller',
+      website: 'https://meanwell-led.com/',
+    },
   });
 
   const result = await service.generate({ customerId: 'cust-1' });
   assert.equal(result.contact.email, 'aarav@example.com');
   assert.match(modelRequest.input, /Aarav/);
   assert.doesNotMatch(modelRequest.input, /aarav@example\.com/);
+  assert.match(modelRequest.instructions, /MEAN WELL KULON TEAM/);
+  assert.match(modelRequest.instructions, /Do not add a sender name/);
+  assert.doesNotMatch(modelRequest.instructions, /WhatsApp:/);
 });

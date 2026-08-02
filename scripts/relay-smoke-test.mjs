@@ -10,11 +10,7 @@ Do not claim website research. Do not invent certifications, prices, stock, or p
 Recommend at most two relevant MEAN WELL product series or categories.
 Write a professional English email of 120-190 words.
 Start with "Dear Sample Industrial Power Trading Team,".
-End exactly with:
-Best regards,
-[sales_name]
-WhatsApp: [sales_whatsapp]
-Website: [your_website]
+Return only the greeting and message body. Do not add a sender signature; the application appends the approved HTML signature.
 Set reviewRequired to true.`;
 
 const input = JSON.stringify({

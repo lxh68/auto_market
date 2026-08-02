@@ -18,20 +18,23 @@ test('relay configuration defaults to chat completions', () => {
   assert.equal(config.openai.apiStyle, 'chat_completions');
   assert.equal(getCapabilityStatus(config).fumeng, true);
   assert.equal(getCapabilityStatus(config).openai, true);
-  assert.equal(getCapabilityStatus(config).signature, false);
+  assert.equal(getCapabilityStatus(config).signature, true);
   assert.equal(getCapabilityStatus(config).sending, false);
 });
 
-test('signature capability requires all four business identity fields', () => {
+test('signature configuration uses the approved team identity and supports overrides', () => {
   const config = createConfig({
     envFile: '/file/that/does/not/exist',
     processEnv: {
-      SALES_NAME: 'Allen',
-      SALES_WHATSAPP: '+86 10000000000',
-      YOUR_COMPANY_NAME: 'Kulon',
+      SALES_TEAM_NAME: 'KULON EXPORT TEAM',
+      SALES_EMAIL: 'export@kulon.com',
+      YOUR_COMPANY_NAME: 'Kulon Electronics',
       YOUR_WEBSITE: 'https://kulon.com',
     },
   });
 
   assert.equal(getCapabilityStatus(config).signature, true);
+  assert.equal(config.sales.teamName, 'KULON EXPORT TEAM');
+  assert.equal(config.sales.email, 'export@kulon.com');
+  assert.equal(config.sales.companyName, 'Kulon Electronics');
 });

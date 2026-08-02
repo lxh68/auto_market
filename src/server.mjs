@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createConfig, getCapabilityStatus } from './config.mjs';
 import { AppError } from './lib/errors.mjs';
+import { buildEmailHtml, getPublicSignature } from './lib/email-composer.mjs';
 import { FeishuClient } from './lib/feishu-client.mjs';
 import { FumengClient } from './lib/fumeng-client.mjs';
 import { OpenAIClient } from './lib/openai-client.mjs';
@@ -21,6 +22,7 @@ const MIME_TYPES = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
 };
 
 function sendJson(response, status, body) {
@@ -66,6 +68,17 @@ async function handleApi(request, response, url) {
       size: url.searchParams.get('size'),
     });
     return sendJson(response, 200, result);
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/email/signature') {
+    return sendJson(response, 200, { signature: getPublicSignature(config.sales) });
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/email/preview') {
+    const body = await readBody(request);
+    return sendJson(response, 200, {
+      html: buildEmailHtml({ body: body.emailBody || '', sales: config.sales }),
+    });
   }
 
   const contactMatch = url.pathname.match(/^\/api\/customers\/([^/]+)\/contacts$/);

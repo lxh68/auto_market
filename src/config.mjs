@@ -58,10 +58,12 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
       tableId: env.FEISHU_TABLE_ID || '',
     },
     sales: {
-      name: env.SALES_NAME || '[sales_name]',
-      whatsapp: env.SALES_WHATSAPP || '[sales_whatsapp]',
-      companyName: env.YOUR_COMPANY_NAME || '[your_company_name]',
-      website: env.YOUR_WEBSITE || '[your_website]',
+      teamName: env.SALES_TEAM_NAME || 'MEAN WELL KULON TEAM',
+      email: env.SALES_EMAIL || 'Sales@kulon.com',
+      companyName: env.YOUR_COMPANY_NAME || 'Hangzhou Kulon Electronics Co.,Ltd.',
+      website: env.YOUR_WEBSITE || 'https://meanwell-led.com/',
+      signatureBackgroundUrl:
+        env.SIGNATURE_BACKGROUND_URL || 'https://meanwell.business/sign_images/bgc.png',
     },
   };
 }
@@ -82,14 +84,11 @@ export function getCapabilityStatus(config) {
         config.openai.apiStyle === 'responses',
     ),
     signature: Boolean(
-      config.sales.name &&
-        config.sales.name !== '[sales_name]' &&
-        config.sales.whatsapp &&
-        config.sales.whatsapp !== '[sales_whatsapp]' &&
+      config.sales.teamName &&
+        config.sales.email &&
         config.sales.companyName &&
-        config.sales.companyName !== '[your_company_name]' &&
         config.sales.website &&
-        config.sales.website !== '[your_website]',
+        config.sales.signatureBackgroundUrl,
     ),
     sending: false,
   };

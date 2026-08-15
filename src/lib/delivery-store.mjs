@@ -1,0 +1,242 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+const EVENT_ALIASES = new Map([
+  ['request', 'accepted'], ['accepted', 'accepted'], ['sent', 'sent'], ['delivered', 'delivered'],
+  ['first_opening', 'opened'], ['firstopening', 'opened'], ['open', 'opened'], ['opened', 'opened'],
+  ['unique_opened', 'opened'], ['uniqueopened', 'opened'], ['proxy_open', 'opened'], ['proxyopen', 'opened'],
+  ['unique_proxy_open', 'opened'], ['uniqueproxyopen', 'opened'], ['click', 'clicked'], ['clicked', 'clicked'],
+  ['deferred', 'deferred'], ['soft_bounce', 'soft_bounce'], ['soft_bounced', 'soft_bounce'],
+  ['softbounce', 'soft_bounce'], ['hard_bounce', 'hard_bounce'], ['hard_bounced', 'hard_bounce'],
+  ['hardbounce', 'hard_bounce'], ['invalid', 'invalid_email'], ['invalid_email', 'invalid_email'],
+  ['invalidemail', 'invalid_email'], ['blocked', 'blocked'], ['spam', 'spam'], ['complaint', 'spam'],
+  ['unsubscribed', 'unsubscribed'], ['unsubscribe', 'unsubscribed'], ['error', 'error'],
+]);
+
+export const DELIVERY_STATUS = {
+  accepted: { label: 'Brevo 已接收', tone: 'info', rank: 10 },
+  sent: { label: '已发送', tone: 'info', rank: 20 },
+  deferred: { label: '延迟投递', tone: 'warning', rank: 25 },
+  soft_bounce: { label: '软退信', tone: 'warning', rank: 25 },
+  delivered: { label: '已送达', tone: 'success', rank: 30 },
+  opened: { label: '已打开', tone: 'success', rank: 40 },
+  clicked: { label: '已点击', tone: 'success', rank: 50 },
+  error: { label: '发送错误', tone: 'danger', rank: 60 },
+  invalid_email: { label: '无效邮箱', tone: 'danger', rank: 90, stop: true },
+  hard_bounce: { label: '硬退信', tone: 'danger', rank: 90, stop: true },
+  blocked: { label: '被拦截', tone: 'danger', rank: 90, stop: true },
+  spam: { label: '垃圾邮件投诉', tone: 'danger', rank: 100, stop: true },
+  unsubscribed: { label: '已退订', tone: 'danger', rank: 100, stop: true },
+};
+
+function clean(value) { return value === undefined || value === null ? '' : String(value).trim(); }
+function normalizeEmail(value) { return clean(value).replace(/^mailto:/i, '').toLowerCase(); }
+
+function normalizeTimestamp(payload) {
+  const value = payload.ts_event ?? payload.ts_epoch ?? payload.ts ?? payload.timestamp ?? payload.date;
+  if (typeof value === 'number' || /^\d+$/.test(clean(value))) {
+    const numeric = Number(value);
+    const date = new Date(numeric > 1e12 ? numeric : numeric * 1000);
+    if (!Number.isNaN(date.getTime())) return date.toISOString();
+  }
+  if (value) {
+    const date = new Date(value);
+    if (!Number.isNaN(date.getTime())) return date.toISOString();
+  }
+  return new Date().toISOString();
+}
+
+function parseCustomData(value) {
+  if (!value) return {};
+  if (typeof value === 'object' && !Array.isArray(value)) return value;
+  const source = clean(value);
+  try {
+    const parsed = JSON.parse(source);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+  } catch {}
+  const result = {};
+  for (const part of source.split(/[;&]/)) {
+    const match = part.match(/^\s*([^:=]+)\s*[:=]\s*(.+)\s*$/);
+    if (match) result[match[1].trim()] = match[2].trim();
+  }
+  return result;
+}
+
+function findTaggedValue(tags, prefix) {
+  const tag = tags.find((item) => item.startsWith(prefix));
+  return tag ? tag.slice(prefix.length) : '';
+}
+
+export function normalizeBrevoEvent(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const rawEvent = clean(payload.event || payload.Event || payload.type).toLowerCase().replace(/[\s-]+/g, '_');
+  const eventType = EVENT_ALIASES.get(rawEvent) || EVENT_ALIASES.get(rawEvent.replace(/_/g, ''));
+  if (!eventType) return null;
+  const email = normalizeEmail(payload.email || payload.to || payload.recipient);
+  const subject = clean(payload.subject);
+  const messageId = clean(payload['message-id'] || payload.messageId || payload.message_id);
+  const occurredAt = normalizeTimestamp(payload);
+  const tags = Array.isArray(payload.tags)
+    ? payload.tags.map(clean).filter(Boolean)
+    : clean(payload.tag).replace(/^\[|\]$/g, '').split(',').map((tag) => tag.replace(/["']/g, '').trim()).filter(Boolean);
+  const custom = parseCustomData(payload['X-Mailin-custom'] || payload['x-mailin-custom']);
+  const recordId = clean(custom.recordId || custom.record_id || custom.feishuRecordId || findTaggedValue(tags, 'record_'));
+  const customerId = clean(custom.customerId || custom.customer_id || custom.fumengCustomerId || findTaggedValue(tags, 'customer_'));
+  const fallbackSeed = [email, subject, tags.join(','), occurredAt.slice(0, 16)].join('|');
+  const messageKey = messageId || `unmatched:${crypto.createHash('sha256').update(fallbackSeed).digest('hex').slice(0, 24)}`;
+  const eventKey = crypto.createHash('sha256')
+    .update([messageKey, eventType, occurredAt, clean(payload.link || payload.url)].join('|')).digest('hex');
+  return {
+    eventKey, eventType, rawEvent, email, messageId, messageKey, subject, occurredAt,
+    reason: clean(payload.reason || payload.error || payload.description),
+    link: clean(payload.link || payload.url || payload.clickedUrl || payload.clicked_url),
+    tags, recordId, customerId,
+    senderEmail: normalizeEmail(payload.sender_email || payload.sender),
+    payload,
+  };
+}
+
+function eventStatus(events) {
+  let status = 'accepted';
+  let rank = 0;
+  let stopped = false;
+  for (const event of events) {
+    const meta = DELIVERY_STATUS[event.event_type] || DELIVERY_STATUS.accepted;
+    if (meta.stop) { status = event.event_type; rank = meta.rank; stopped = true; continue; }
+    if (!stopped && meta.rank >= rank) { status = event.event_type; rank = meta.rank; }
+  }
+  return { status, stopped };
+}
+
+function mapEvent(row) {
+  const meta = DELIVERY_STATUS[row.event_type] || DELIVERY_STATUS.accepted;
+  return {
+    id: row.event_key, event: row.event_type, rawEvent: row.raw_event, label: meta.label, tone: meta.tone,
+    email: row.email, messageId: row.message_id, subject: row.subject, occurredAt: row.occurred_at,
+    reason: row.reason, link: row.link, recordId: row.record_id, customerId: row.customer_id,
+  };
+}
+
+export class DeliveryStore {
+  constructor({ databasePath }) {
+    fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+    this.databasePath = databasePath;
+    this.db = new DatabaseSync(databasePath);
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS delivery_events (
+        event_key TEXT PRIMARY KEY, message_key TEXT NOT NULL, message_id TEXT NOT NULL DEFAULT '',
+        event_type TEXT NOT NULL, raw_event TEXT NOT NULL, email TEXT NOT NULL DEFAULT '',
+        subject TEXT NOT NULL DEFAULT '', occurred_at TEXT NOT NULL, received_at TEXT NOT NULL,
+        reason TEXT NOT NULL DEFAULT '', link TEXT NOT NULL DEFAULT '', tags_json TEXT NOT NULL DEFAULT '[]',
+        record_id TEXT NOT NULL DEFAULT '', customer_id TEXT NOT NULL DEFAULT '',
+        sender_email TEXT NOT NULL DEFAULT '', payload_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS delivery_events_message_idx ON delivery_events(message_key, occurred_at);
+      CREATE INDEX IF NOT EXISTS delivery_events_email_idx ON delivery_events(email, occurred_at);
+      CREATE TABLE IF NOT EXISTS delivery_messages (
+        message_key TEXT PRIMARY KEY, message_id TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
+        subject TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, stopped INTEGER NOT NULL DEFAULT 0,
+        record_id TEXT NOT NULL DEFAULT '', customer_id TEXT NOT NULL DEFAULT '', first_event_at TEXT NOT NULL,
+        last_event_at TEXT NOT NULL, failure_reason TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS delivery_messages_status_idx ON delivery_messages(status, last_event_at);
+    `);
+    this.insertEvent = this.db.prepare(`
+      INSERT OR IGNORE INTO delivery_events (
+        event_key, message_key, message_id, event_type, raw_event, email, subject, occurred_at,
+        received_at, reason, link, tags_json, record_id, customer_id, sender_email, payload_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+  }
+
+  ingest(payload) {
+    const incoming = Array.isArray(payload) ? payload : [payload];
+    const normalized = incoming.map(normalizeBrevoEvent).filter(Boolean);
+    const accepted = [];
+    let duplicates = 0;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const event of normalized) {
+        const result = this.insertEvent.run(
+          event.eventKey, event.messageKey, event.messageId, event.eventType, event.rawEvent, event.email,
+          event.subject, event.occurredAt, new Date().toISOString(), event.reason, event.link,
+          JSON.stringify(event.tags), event.recordId, event.customerId, event.senderEmail, JSON.stringify(event.payload),
+        );
+        if (Number(result.changes) > 0) accepted.push(event); else duplicates += 1;
+      }
+      for (const messageKey of new Set(accepted.map((event) => event.messageKey))) this.rebuildMessage(messageKey);
+      this.db.exec('COMMIT');
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    return { received: incoming.length, accepted: accepted.length, ignored: incoming.length - normalized.length, duplicates };
+  }
+
+  rebuildMessage(messageKey) {
+    const events = this.db.prepare('SELECT * FROM delivery_events WHERE message_key = ? ORDER BY occurred_at ASC, received_at ASC').all(messageKey);
+    if (!events.length) return;
+    const first = events[0];
+    const last = events.at(-1);
+    const latestValue = (field) => [...events].reverse().find((event) => event[field])?.[field] || '';
+    const { status, stopped } = eventStatus(events);
+    const failureReason = [...events].reverse().find((event) => event.reason)?.reason || '';
+    this.db.prepare(`
+      INSERT INTO delivery_messages (
+        message_key, message_id, email, subject, status, stopped, record_id, customer_id,
+        first_event_at, last_event_at, failure_reason, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(message_key) DO UPDATE SET
+        message_id = excluded.message_id, email = excluded.email, subject = excluded.subject,
+        status = excluded.status, stopped = excluded.stopped, record_id = excluded.record_id,
+        customer_id = excluded.customer_id, first_event_at = excluded.first_event_at,
+        last_event_at = excluded.last_event_at, failure_reason = excluded.failure_reason, updated_at = excluded.updated_at
+    `).run(
+      messageKey, latestValue('message_id'), latestValue('email'), latestValue('subject'), status, stopped ? 1 : 0,
+      latestValue('record_id'), latestValue('customer_id'), first.occurred_at, last.occurred_at,
+      failureReason, new Date().toISOString(),
+    );
+  }
+
+  getDashboard({ limit = 100, status = '' } = {}) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
+    const validStatus = DELIVERY_STATUS[status] ? status : '';
+    const messages = validStatus
+      ? this.db.prepare('SELECT * FROM delivery_messages WHERE status = ? ORDER BY last_event_at DESC LIMIT ?').all(validStatus, safeLimit)
+      : this.db.prepare('SELECT * FROM delivery_messages ORDER BY last_event_at DESC LIMIT ?').all(safeLimit);
+    const messageKeys = messages.map((message) => message.message_key);
+    const eventsByMessage = new Map(messageKeys.map((key) => [key, []]));
+    if (messageKeys.length) {
+      const placeholders = messageKeys.map(() => '?').join(',');
+      const events = this.db.prepare(`SELECT * FROM delivery_events WHERE message_key IN (${placeholders}) ORDER BY occurred_at DESC, received_at DESC`).all(...messageKeys);
+      for (const event of events) eventsByMessage.get(event.message_key)?.push(mapEvent(event));
+    }
+    const byStatus = Object.fromEntries(this.db.prepare('SELECT status, COUNT(*) AS count FROM delivery_messages GROUP BY status')
+      .all().map((row) => [row.status, Number(row.count)]));
+    const total = Number(this.db.prepare('SELECT COUNT(*) AS count FROM delivery_messages').get().count);
+    const eventTotal = Number(this.db.prepare('SELECT COUNT(*) AS count FROM delivery_events').get().count);
+    const stopped = Number(this.db.prepare('SELECT COUNT(*) AS count FROM delivery_messages WHERE stopped = 1').get().count);
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const sentToday = Number(this.db.prepare('SELECT COUNT(*) AS count FROM delivery_messages WHERE first_event_at >= ?').get(startOfToday.toISOString()).count);
+    const delivered = ['delivered', 'opened', 'clicked'].reduce((sum, key) => sum + (byStatus[key] || 0), 0);
+    const opened = ['opened', 'clicked'].reduce((sum, key) => sum + (byStatus[key] || 0), 0);
+    const failed = ['error', 'invalid_email', 'hard_bounce', 'blocked', 'spam', 'unsubscribed']
+      .reduce((sum, key) => sum + (byStatus[key] || 0), 0);
+    return {
+      summary: { total, sentToday, eventTotal, delivered, opened, clicked: byStatus.clicked || 0, failed, stopped, byStatus },
+      items: messages.map((message) => {
+        const meta = DELIVERY_STATUS[message.status] || DELIVERY_STATUS.accepted;
+        return {
+          messageKey: message.message_key, messageId: message.message_id, email: message.email,
+          subject: message.subject, status: message.status, statusLabel: meta.label, tone: meta.tone,
+          stopped: Boolean(message.stopped), recordId: message.record_id, customerId: message.customer_id,
+          firstEventAt: message.first_event_at, lastEventAt: message.last_event_at,
+          failureReason: message.failure_reason, events: eventsByMessage.get(message.message_key) || [],
+        };
+      }),
+    };
+  }
+
+  close() { this.db.close(); }
+}

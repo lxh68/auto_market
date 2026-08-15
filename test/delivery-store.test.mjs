@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { DeliveryStore, normalizeBrevoEvent } from '../src/lib/delivery-store.mjs';
+
+test('Brevo events normalize provider naming and tracking metadata', () => {
+  const event = normalizeBrevoEvent({
+    event: 'uniqueOpened',
+    email: ' Buyer@Example.com ',
+    'message-id': '<message@example>',
+    subject: 'Product options',
+    ts_event: 1_765_780_800,
+    tags: ['record_rec123', 'customer_cus456'],
+  });
+
+  assert.equal(event.eventType, 'opened');
+  assert.equal(event.email, 'buyer@example.com');
+  assert.equal(event.messageId, '<message@example>');
+  assert.equal(event.recordId, 'rec123');
+  assert.equal(event.customerId, 'cus456');
+});
+
+test('delivery store deduplicates events and derives message outcomes', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kulon-delivery-'));
+  const store = new DeliveryStore({ databasePath: path.join(directory, 'delivery.sqlite') });
+  t.after(() => {
+    store.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  const now = Date.now();
+  const event = (messageId, email, type, offset, extra = {}) => ({
+    event: type,
+    email,
+    'message-id': messageId,
+    subject: 'MEAN WELL introduction',
+    ts_epoch: now + offset,
+    ...extra,
+  });
+
+  const first = store.ingest([
+    event('message-1', 'buyer@example.com', 'sent', 0),
+    event('message-1', 'buyer@example.com', 'delivered', 1_000),
+    event('message-1', 'buyer@example.com', 'opened', 2_000),
+    event('message-2', 'invalid@example.com', 'sent', 0),
+    event('message-2', 'invalid@example.com', 'hardBounce', 3_000, { reason: 'Mailbox does not exist' }),
+  ]);
+  const duplicate = store.ingest(event('message-1', 'buyer@example.com', 'opened', 2_000));
+  const dashboard = store.getDashboard();
+
+  assert.equal(first.accepted, 5);
+  assert.equal(duplicate.duplicates, 1);
+  assert.equal(dashboard.summary.total, 2);
+  assert.equal(dashboard.summary.sentToday, 2);
+  assert.equal(dashboard.summary.delivered, 1);
+  assert.equal(dashboard.summary.opened, 1);
+  assert.equal(dashboard.summary.failed, 1);
+  assert.equal(dashboard.summary.stopped, 1);
+  assert.equal(dashboard.items.find((item) => item.messageId === 'message-1').status, 'opened');
+  assert.equal(dashboard.items.find((item) => item.messageId === 'message-2').status, 'hard_bounce');
+  assert.equal(dashboard.items.find((item) => item.messageId === 'message-2').failureReason, 'Mailbox does not exist');
+});

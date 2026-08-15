@@ -58,6 +58,15 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
       appToken: env.FEISHU_APP_TOKEN || '',
       tableId: env.FEISHU_TABLE_ID || '',
     },
+    brevo: {
+      apiKey: env.BREVO_API_KEY || '',
+      senderEmail: env.BREVO_SENDER_EMAIL || env.FROM_EMAIL || 'marketing@kulon.com',
+      senderName: env.BREVO_SENDER_NAME || 'MEAN WELL KULON TEAM',
+      replyToEmail: env.BREVO_REPLY_TO_EMAIL || 'marketing@kulon.com',
+      webhookToken: env.BREVO_WEBHOOK_TOKEN || '',
+      webhookPublicUrl: env.BREVO_WEBHOOK_PUBLIC_URL || '',
+      databasePath: env.DELIVERY_DATABASE_PATH || '.data/delivery.sqlite',
+    },
     sales: {
       teamName: env.SALES_TEAM_NAME || 'MEAN WELL KULON TEAM',
       email: env.SALES_EMAIL || 'marketing@kulon.com',
@@ -84,6 +93,8 @@ export function getCapabilityStatus(config) {
         config.openai.webSearchEnabled &&
         config.openai.apiStyle === 'responses',
     ),
+    brevo: Boolean(config.brevo.apiKey),
+    deliveryTracking: Boolean(config.brevo.webhookToken),
     signature: Boolean(
       config.sales.teamName &&
         config.sales.email &&

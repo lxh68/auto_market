@@ -30,6 +30,8 @@ KULON 外贸营销控制台。项目把原来分散在孚盟、AI、中转站、
 
 **发送功能仍然关闭。** 当前网页不会发送邮件、不会写回孚盟跟进记录，也不会自动启动旧 n8n 工作流。发送队列是可视化占位模块，必须在限流、幂等、停止规则和人工批准链路完成后才可接入 Brevo。
 
+Brevo 状态回传已经接入控制台。配置公网 Webhook 后，发送队列会记录并展示已发送、已送达、已打开、已点击、延迟投递、软/硬退信、无效邮箱、拦截、退订和投诉等事件。事件保存在本机 `.data/delivery.sqlite`，不会提交到 Git。
+
 ## 控制台模块
 
 - **总览**：查看系统状态、试运行进度和完整营销流程。
@@ -80,6 +82,25 @@ marketing@kulon.com
 ```
 
 当前仅保留配置，正式发送尚未启用。启用前还需确认 Brevo 发件人认证、SPF/DKIM/DMARC、退订机制、退信和投诉停止规则。
+
+### Brevo 状态 Webhook
+
+在 `.env` 中填写：
+
+```dotenv
+BREVO_WEBHOOK_TOKEN=随机长字符串
+BREVO_WEBHOOK_PUBLIC_URL=https://your-public-host.example/api/webhooks/brevo
+DELIVERY_DATABASE_PATH=.data/delivery.sqlite
+```
+
+公网地址必须只把 `/api/webhooks/brevo` 转发到本机 `8787`。配置完成后注册 Webhook：
+
+```bash
+npm run brevo:webhook -- --dry-run
+npm run brevo:webhook
+```
+
+Brevo 通过 Bearer Token 调用回调接口。重复事件会按消息、事件、时间和链接自动去重；硬退信、无效邮箱、拦截、退订和投诉会标记为停止发送。普通邮件回复不属于 Brevo 出站事件，后续需单独连接 `marketing@kulon.com` 收件箱。
 
 ## 目录
 

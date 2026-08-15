@@ -49,7 +49,7 @@
               <article class="metric-card"><div class="metric-label"><span>孚盟客户</span><i class="metric-icon green">◎</i></div><strong id="metric-customers">-</strong><small id="metric-customer-note">正在读取孚盟</small></article>
               <article class="metric-card"><div class="metric-label"><span>可营销候选</span><i class="metric-icon amber">✓</i></div><strong id="metric-candidates">-</strong><small>线索 / 意向，已排除成交与拒联</small></article>
               <article class="metric-card"><div class="metric-label"><span>待人工审核</span><i class="metric-icon blue">✦</i></div><strong id="metric-review">0</strong><small>AI 草稿不会自动发出</small></article>
-              <article class="metric-card"><div class="metric-label"><span>今日已发送</span><i class="metric-icon gray">→</i></div><strong>0 <em>/ 10</em></strong><small>试运行限额，发送功能尚未启用</small></article>
+              <article class="metric-card"><div class="metric-label"><span>今日已发送</span><i class="metric-icon gray">→</i></div><strong><span id="metric-sent">0</span> <em>/ 10</em></strong><small>试运行限额，发送功能尚未启用</small></article>
             </div>
             <section class="process-section">
               <div class="section-heading"><div><p class="eyebrow">工作流程</p><h2>当前营销流程</h2></div><span class="mode-label">人工审核 · 安全模式</span></div>
@@ -58,7 +58,7 @@
                 <button class="process-step" type="button" data-go="review"><span class="step-number">2</span><span><strong>AI 分析</strong><small>画像、产品和轻量开发信</small></span><b id="process-ai">0</b></button><span class="process-arrow">›</span>
                 <button class="process-step" type="button" data-go="review"><span class="step-number">3</span><span><strong>人工审核</strong><small>逐封确认内容与收件人</small></span><b id="process-review">0</b></button><span class="process-arrow">›</span>
                 <button class="process-step" type="button" data-go="queue"><span class="step-number">4</span><span><strong>定时发送</strong><small>按客户当地工作时间</small></span><b>0</b></button><span class="process-arrow">›</span>
-                <button class="process-step" type="button" data-go="queue"><span class="step-number">5</span><span><strong>结果追踪</strong><small>送达、退信、回复与停止</small></span><b>0</b></button>
+                <button class="process-step" type="button" data-go="queue"><span class="step-number">5</span><span><strong>结果追踪</strong><small>送达、退信、回复与停止</small></span><b id="process-results">0</b></button>
               </div>
             </section>
             <div class="dashboard-grid">
@@ -90,8 +90,14 @@
 
           <section id="view-queue" class="view" data-view-panel="queue">
             <div class="page-heading"><div><p class="eyebrow">发送控制</p><h1>发送队列</h1><p>审核通过的邮件将在这里排期，n8n 负责后台执行。</p></div><span class="mode-label muted">发送功能暂未启用</span></div>
-            <div class="queue-summary"><div><span>待审核</span><strong id="queue-pending">0</strong></div><div><span>已批准</span><strong id="queue-approved">0</strong></div><div><span>等待发送</span><strong>0</strong></div><div><span>今日剩余额度</span><strong>10</strong></div></div>
+            <div class="queue-summary"><div><span>待审核</span><strong id="queue-pending">0</strong></div><div><span>已批准</span><strong id="queue-approved">0</strong></div><div><span>已发送</span><strong id="delivery-total">0</strong></div><div><span>已送达</span><strong id="delivery-delivered">0</strong></div><div><span>已打开</span><strong id="delivery-opened">0</strong></div><div><span>异常 / 停止</span><strong id="delivery-failed">0</strong></div></div>
             <section class="queue-board"><div class="queue-rules"><div class="section-heading compact"><div><p class="eyebrow">试运行规则</p><h2>发送护栏</h2></div></div><ul><li><span>每日试运行上限</span><strong>10 封</strong></li><li><span>同一公司</span><strong>每天最多 1 封</strong></li><li><span>首封后等待</span><strong>4-5 个工作日</strong></li><li><span>停止条件</span><strong>回复 / 退信 / 退订 / 投诉</strong></li></ul></div><div class="queue-list-section"><div class="section-heading compact"><div><p class="eyebrow">已批准草稿</p><h2>待发送邮件</h2></div><button id="refresh-queue" class="text-button" type="button">刷新</button></div><div id="queue-list" class="empty-inline"><strong>队列为空</strong><p>在飞书中审核并允许发送后，邮件会出现在这里。</p></div></div></section>
+            <section class="delivery-panel">
+              <div class="section-heading compact"><div><p class="eyebrow">Brevo 实时事件</p><h2>邮件状态</h2></div><div class="delivery-tools"><span id="delivery-webhook-state" class="connection-chip">检查中</span><select id="delivery-status-filter" aria-label="筛选邮件状态"><option value="all">全部状态</option><option value="delivered">已送达</option><option value="opened">已打开</option><option value="clicked">已点击</option><option value="soft_bounce">软退信</option><option value="hard_bounce">硬退信</option><option value="blocked">被拦截</option><option value="spam">垃圾邮件投诉</option><option value="unsubscribed">已退订</option><option value="error">发送错误</option></select><button id="refresh-delivery" class="button button-secondary" type="button"><span aria-hidden="true">↻</span>刷新状态</button></div></div>
+              <div class="delivery-list-header"><span>邮件 / 收件人</span><span>当前状态</span><span>最后更新</span><span>事件</span></div>
+              <div id="delivery-message-list" class="delivery-message-list"></div>
+              <div id="delivery-empty" class="empty-inline hidden"><strong>还没有 Brevo 状态</strong><p>Webhook 收到第一条发送事件后会显示在这里。</p></div>
+            </section>
           </section>
 
           <section id="view-templates" class="view" data-view-panel="templates">

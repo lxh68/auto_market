@@ -11,6 +11,7 @@ const state = {
   draftBundle: null,
   signature: null,
   queue: { items: [], summary: { total: 0, byReviewStatus: {}, bySendPermission: { allowed: 0, blocked: 0 } } },
+  delivery: { summary: { total: 0, sentToday: 0, delivered: 0, opened: 0, failed: 0, stopped: 0 }, items: [], webhookConfigured: false, publicUrlConfigured: false },
   demoMode: new URLSearchParams(window.location.search).get('demo') === '1',
 };
 
@@ -26,6 +27,27 @@ const demoContacts = {
   'demo-2': [{ id: 'contact-2', name: 'Anna Weber', email: 'anna@example.invalid', jobRole: 'Purchasing Manager', primary: true, emailSource: 'fumeng_contact' }],
   'demo-3': [],
   'demo-4': [{ id: 'contact-4', name: 'Lucas Silva', email: 'lucas@example.invalid', jobRole: 'Project Manager', primary: true, emailSource: 'fumeng_contact' }],
+};
+
+const demoDelivery = {
+  webhookConfigured: true,
+  publicUrlConfigured: true,
+  summary: { total: 3, sentToday: 3, eventTotal: 8, delivered: 2, opened: 1, clicked: 0, failed: 1, stopped: 1, byStatus: { delivered: 1, opened: 1, hard_bounce: 1 } },
+  items: [
+    { messageKey: 'demo-message-1', messageId: '<demo-1@brevo>', email: 'raj@example.invalid', subject: 'Power supply options for your industrial projects', status: 'opened', statusLabel: '已打开', tone: 'success', stopped: false, lastEventAt: '2026-08-15T05:42:00.000Z', events: [
+      { id: 'demo-event-3', label: '已打开', tone: 'success', occurredAt: '2026-08-15T05:42:00.000Z' },
+      { id: 'demo-event-2', label: '已送达', tone: 'success', occurredAt: '2026-08-15T05:39:00.000Z' },
+      { id: 'demo-event-1', label: '已发送', tone: 'info', occurredAt: '2026-08-15T05:38:00.000Z' },
+    ] },
+    { messageKey: 'demo-message-2', messageId: '<demo-2@brevo>', email: 'anna@example.invalid', subject: 'MEAN WELL supply for your distribution business', status: 'delivered', statusLabel: '已送达', tone: 'success', stopped: false, lastEventAt: '2026-08-15T05:40:00.000Z', events: [
+      { id: 'demo-event-5', label: '已送达', tone: 'success', occurredAt: '2026-08-15T05:40:00.000Z' },
+      { id: 'demo-event-4', label: '已发送', tone: 'info', occurredAt: '2026-08-15T05:39:00.000Z' },
+    ] },
+    { messageKey: 'demo-message-3', messageId: '<demo-3@brevo>', email: 'invalid@example.invalid', subject: 'Industrial power supply introduction', status: 'hard_bounce', statusLabel: '硬退信', tone: 'danger', stopped: true, failureReason: 'Mailbox does not exist', lastEventAt: '2026-08-15T05:41:00.000Z', events: [
+      { id: 'demo-event-8', label: '硬退信', tone: 'danger', occurredAt: '2026-08-15T05:41:00.000Z', reason: 'Mailbox does not exist' },
+      { id: 'demo-event-7', label: '已发送', tone: 'info', occurredAt: '2026-08-15T05:39:00.000Z' },
+    ] },
+  ],
 };
 
 function makeDemoDraft(customer, contact) {
@@ -57,10 +79,10 @@ function makeDemoDraft(customer, contact) {
 }
 
 const ids = [
-  'page-breadcrumb','global-search','nav-customer-count','metric-customers','metric-customer-note','metric-candidates','metric-review','process-customers','process-ai','process-review','priority-list','system-status-list','start-pilot',
+  'page-breadcrumb','global-search','nav-customer-count','metric-customers','metric-customer-note','metric-candidates','metric-review','metric-sent','process-customers','process-ai','process-review','process-results','priority-list','system-status-list','start-pilot',
   'reload-customers','customer-search','customer-scope-filter','customer-owner-filter','customer-country-filter','customer-industry-filter','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
   'review-model','review-empty','review-workspace','review-customer-name','review-customer-facts','contact-select','generate-draft','research-option','research-website','draft-loading','draft-result','qualification-badge','qualification-title','qualification-reason','profile-facts','customer-profile','recommended-products','draft-warnings','model-name','email-subject','email-body','preview-subject','preview-message','signature-team-name','signature-email','signature-website','sync-status','sync-feishu',
-  'queue-pending','queue-approved','queue-list','refresh-queue','integration-list','check-integrations',
+  'queue-pending','queue-approved','queue-list','refresh-queue','delivery-total','delivery-delivered','delivery-opened','delivery-failed','delivery-webhook-state','delivery-status-filter','delivery-message-list','delivery-empty','refresh-delivery','integration-list','check-integrations',
   'customer-drawer','drawer-code','drawer-name','drawer-website','drawer-facts','drawer-contacts','drawer-generate','toast',
 ];
 const elements = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
@@ -71,6 +93,7 @@ const capabilityInfo = [
   { key: 'fumeng', name: '孚盟 CRM', symbol: 'FM', detail: '客户与联系人数据源' },
   { key: 'openai', name: 'AI 中转站', symbol: 'AI', detail: 'OpenAI 兼容模型，用于画像和邮件草稿' },
   { key: 'feishu', name: '飞书多维表格', symbol: 'FS', detail: '人工审核记录与跟进镜像' },
+  { key: 'deliveryTracking', name: 'Brevo 状态回传', symbol: 'BR', detail: '送达、打开、点击、退信与停止事件' },
   { key: 'signature', name: '邮件身份', symbol: '@', detail: 'marketing@kulon.com 与团队签名' },
   { key: 'sending', name: 'n8n + Brevo', symbol: '→', detail: '异步排期、发送与事件回传' },
 ];
@@ -129,6 +152,8 @@ function renderDashboard() {
   elements['process-customers'].textContent = String(eligible.length);
   elements['process-ai'].textContent = state.draftBundle ? '1' : '0';
   elements['process-review'].textContent = String(pendingReviews);
+  elements['metric-sent'].textContent = String(state.delivery.summary?.sentToday || 0);
+  elements['process-results'].textContent = String(state.delivery.summary?.eventTotal || 0);
   elements['nav-customer-count'].textContent = String(state.customers.length);
 
   const priority = eligible.slice(0, 5);
@@ -394,6 +419,64 @@ function renderQueue() {
   renderDashboard();
 }
 
+function formatEventTime(value) {
+  if (!value) return '-';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
+}
+
+function renderDelivery() {
+  const summary = state.delivery.summary || {};
+  elements['delivery-total'].textContent = String(summary.total || 0);
+  elements['delivery-delivered'].textContent = String(summary.delivered || 0);
+  elements['delivery-opened'].textContent = String(summary.opened || 0);
+  elements['delivery-failed'].textContent = String(summary.failed || 0);
+  const ready = state.delivery.webhookConfigured && state.delivery.publicUrlConfigured;
+  elements['delivery-webhook-state'].className = `connection-chip ${ready ? 'ready' : 'waiting'}`;
+  elements['delivery-webhook-state'].textContent = ready ? 'Webhook 已配置' : state.delivery.webhookConfigured ? '等待公网地址' : 'Webhook 待配置';
+
+  const filter = elements['delivery-status-filter'].value;
+  const items = (state.delivery.items || []).filter((item) => filter === 'all' || item.status === filter);
+  setHidden(elements['delivery-empty'], items.length > 0);
+  elements['delivery-message-list'].replaceChildren(...items.map((item) => {
+    const details = document.createElement('details'); details.className = 'delivery-record';
+    const heading = document.createElement('summary');
+    const identity = document.createElement('span'); identity.className = 'delivery-identity';
+    const subject = document.createElement('strong'); subject.textContent = text(item.subject, '未填写主题');
+    const email = document.createElement('small'); email.textContent = text(item.email, '未知收件人'); identity.append(subject, email);
+    const status = document.createElement('span'); status.className = `delivery-status ${item.tone || 'info'}`; status.textContent = item.statusLabel || item.status;
+    const time = document.createElement('time'); time.dateTime = item.lastEventAt || ''; time.textContent = formatEventTime(item.lastEventAt);
+    const count = document.createElement('span'); count.className = 'event-count'; count.textContent = `${item.events?.length || 0} 条`;
+    heading.append(identity, status, time, count);
+    const timeline = document.createElement('div'); timeline.className = 'delivery-timeline';
+    for (const event of item.events || []) {
+      const row = document.createElement('div'); row.className = 'delivery-event';
+      const dot = document.createElement('i'); dot.className = event.tone || 'info';
+      const eventBody = document.createElement('span');
+      const label = document.createElement('strong'); label.textContent = event.label || event.event;
+      const detail = document.createElement('small'); detail.textContent = event.reason || (event.link ? `点击：${event.link}` : 'Brevo 事件');
+      eventBody.append(label, detail);
+      const eventTime = document.createElement('time'); eventTime.dateTime = event.occurredAt || ''; eventTime.textContent = formatEventTime(event.occurredAt);
+      row.append(dot, eventBody, eventTime); timeline.append(row);
+    }
+    if (item.stopped) {
+      const notice = document.createElement('p'); notice.className = 'delivery-stop-notice'; notice.textContent = '已触发停止条件，不应继续向该邮箱发送。'; timeline.prepend(notice);
+    }
+    details.append(heading, timeline); return details;
+  }));
+  renderDashboard();
+}
+
+async function loadDelivery() {
+  try {
+    state.delivery = state.demoMode ? demoDelivery : await api('/api/delivery?limit=100');
+    renderDelivery();
+  } catch (error) {
+    toast(`邮件状态读取失败：${error.message}`, 'error');
+  }
+}
+
 async function checkHealth() {
   state.health = state.demoMode ? { capabilities: { fumeng: true, openai: true, feishu: false, signature: true, sending: false, webSearch: false }, model: 'synthetic-preview' } : await api('/api/health');
   renderSystemStatus();
@@ -411,7 +494,7 @@ async function init() {
     await checkHealth();
     if (state.demoMode) state.signature = { teamName: 'MEAN WELL KULON TEAM', email: 'marketing@kulon.com', website: 'https://meanwell-led.com/', websiteLabel: 'meanwell-led.com' };
     else state.signature = (await api('/api/email/signature')).signature;
-    renderSignature(); await loadCustomers({ reset: true }); await loadQueue();
+    renderSignature(); await loadCustomers({ reset: true }); await loadQueue(); await loadDelivery();
   } catch (error) { toast(error.message, 'error'); renderDashboard(); }
 }
 
@@ -430,7 +513,10 @@ elements['global-search'].addEventListener('input', (event) => { elements['custo
 elements['start-pilot'].addEventListener('click', () => goTo('customers'));
 elements['drawer-generate'].addEventListener('click', openReviewForCustomer);
 elements['generate-draft'].addEventListener('click', generateDraft); elements['email-subject'].addEventListener('input', updateEmailPreview); elements['email-body'].addEventListener('input', updateEmailPreview); elements['sync-feishu'].addEventListener('click', syncFeishu);
-elements['refresh-queue'].addEventListener('click', loadQueue); elements['check-integrations'].addEventListener('click', async () => { try { await checkHealth(); toast('连接状态已更新', 'success'); } catch (error) { toast(error.message, 'error'); } });
+elements['refresh-queue'].addEventListener('click', async () => { await loadQueue(); await loadDelivery(); });
+elements['refresh-delivery'].addEventListener('click', loadDelivery);
+elements['delivery-status-filter'].addEventListener('change', renderDelivery);
+elements['check-integrations'].addEventListener('click', async () => { try { await checkHealth(); await loadDelivery(); toast('连接状态已更新', 'success'); } catch (error) { toast(error.message, 'error'); } });
 window.addEventListener('hashchange', () => goTo(location.hash.replace('#', ''), { updateHash: false }));
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeDrawer(); });
 

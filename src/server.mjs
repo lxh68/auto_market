@@ -1,10 +1,12 @@
 import fs from 'node:fs/promises';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createConfig, getCapabilityStatus } from './config.mjs';
 import { AppError } from './lib/errors.mjs';
 import { buildEmailHtml, getPublicSignature } from './lib/email-composer.mjs';
+import { DeliveryStore } from './lib/delivery-store.mjs';
 import { FeishuClient } from './lib/feishu-client.mjs';
 import { FumengClient } from './lib/fumeng-client.mjs';
 import { OpenAIClient } from './lib/openai-client.mjs';
@@ -15,6 +17,7 @@ const fumeng = new FumengClient(config.fumeng);
 const openai = new OpenAIClient(config.openai);
 const feishu = new FeishuClient(config.feishu);
 const drafts = new DraftService({ fumeng, openai, sales: config.sales });
+const delivery = new DeliveryStore({ databasePath: path.resolve(config.brevo.databasePath) });
 const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 
 const MIME_TYPES = {
@@ -77,6 +80,39 @@ async function handleApi(request, response, url) {
 
   if (request.method === 'GET' && url.pathname === '/api/email/signature') {
     return sendJson(response, 200, { signature: getPublicSignature(config.sales) });
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/delivery') {
+    const result = delivery.getDashboard({
+      limit: url.searchParams.get('limit'),
+      status: url.searchParams.get('status'),
+    });
+    return sendJson(response, 200, {
+      ...result,
+      webhookConfigured: Boolean(config.brevo.webhookToken),
+      publicUrlConfigured: Boolean(config.brevo.webhookPublicUrl),
+    });
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/webhooks/brevo') {
+    if (!config.brevo.webhookToken) {
+      throw new AppError('Brevo Webhook 尚未配置', {
+        status: 503,
+        code: 'BREVO_WEBHOOK_NOT_CONFIGURED',
+      });
+    }
+    const authorization = String(request.headers.authorization || '');
+    const bearer = authorization.toLowerCase().startsWith('bearer ')
+      ? authorization.slice(7).trim()
+      : '';
+    const candidate = bearer || String(request.headers['x-brevo-webhook-token'] || '').trim();
+    const expected = Buffer.from(config.brevo.webhookToken);
+    const received = Buffer.from(candidate);
+    if (!candidate || received.length !== expected.length || !crypto.timingSafeEqual(received, expected)) {
+      throw new AppError('Brevo Webhook 鉴权失败', { status: 401, code: 'UNAUTHORIZED' });
+    }
+    const result = delivery.ingest(await readBody(request));
+    return sendJson(response, 202, { ok: true, ...result });
   }
 
   if (request.method === 'POST' && url.pathname === '/api/email/preview') {

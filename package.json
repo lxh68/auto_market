@@ -8,10 +8,11 @@
     "start": "node src/server.mjs",
     "dev": "node --watch src/server.mjs",
     "test": "node --test test/*.test.mjs",
+    "brevo:webhook": "node scripts/register-brevo-webhook.mjs",
     "smoke:fumeng": "node scripts/fumeng-smoke-test.mjs",
     "smoke:relay": "node scripts/relay-smoke-test.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13"
   }
 }

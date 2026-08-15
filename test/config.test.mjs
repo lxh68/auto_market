@@ -11,6 +11,8 @@ test('relay configuration defaults to chat completions', () => {
       OPENAI_BASE_URL: 'https://relay.example/v1/',
       OPENAI_API_KEY: 'key',
       OPENAI_MODEL: 'relay-model',
+      BREVO_API_KEY: 'brevo-key',
+      BREVO_WEBHOOK_TOKEN: 'webhook-token',
     },
   });
 
@@ -19,6 +21,8 @@ test('relay configuration defaults to chat completions', () => {
   assert.equal(getCapabilityStatus(config).fumeng, true);
   assert.equal(getCapabilityStatus(config).openai, true);
   assert.equal(getCapabilityStatus(config).signature, true);
+  assert.equal(getCapabilityStatus(config).brevo, true);
+  assert.equal(getCapabilityStatus(config).deliveryTracking, true);
   assert.equal(getCapabilityStatus(config).sending, false);
 });
 

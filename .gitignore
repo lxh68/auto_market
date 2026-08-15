@@ -8,6 +8,7 @@
 .tmp_backups/
 .tools/
 .local_docs/
+.data/
 
 # Raw n8n exports and execution data may contain customer data or tokens.
 n8n.json

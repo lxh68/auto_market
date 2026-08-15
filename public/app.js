@@ -100,8 +100,14 @@ function toast(message, type = 'info') {
 function goTo(view, { updateHash = true } = {}) {
   const target = viewNames[view] ? view : 'dashboard';
   document.querySelectorAll('[data-view-panel]').forEach((panel) => panel.classList.toggle('is-active', panel.dataset.viewPanel === target));
-  document.querySelectorAll('[data-view]').forEach((button) => button.classList.toggle('is-active', button.dataset.view === target));
+  document.querySelectorAll('[data-view]').forEach((button) => {
+    const active = button.dataset.view === target;
+    button.classList.toggle('is-active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  });
   elements['page-breadcrumb'].textContent = viewNames[target];
+  document.title = `${viewNames[target]} · KULON`;
   if (updateHash) history.replaceState(null, '', `#${target}`);
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -394,7 +400,10 @@ async function checkHealth() {
 }
 
 async function init() {
-  document.querySelectorAll('[data-view]').forEach((button) => button.addEventListener('click', () => goTo(button.dataset.view)));
+  document.querySelectorAll('[data-view]').forEach((button) => {
+    button.title = button.getAttribute('aria-label') || '';
+    button.addEventListener('click', () => goTo(button.dataset.view));
+  });
   document.querySelectorAll('[data-go]').forEach((button) => button.addEventListener('click', () => goTo(button.dataset.go)));
   document.querySelectorAll('[data-close-drawer]').forEach((button) => button.addEventListener('click', closeDrawer));
   const initialView = location.hash.replace('#', ''); goTo(viewNames[initialView] ? initialView : 'dashboard', { updateHash: false });

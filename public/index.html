@@ -20,6 +20,7 @@
           <button class="nav-item" type="button" data-view="review" aria-label="AI 审核"><span class="nav-icon" aria-hidden="true">✦</span><span>AI 审核</span></button>
           <button class="nav-item" type="button" data-view="queue" aria-label="发送队列"><span class="nav-icon" aria-hidden="true">→</span><span>发送队列</span></button>
           <button class="nav-item" type="button" data-view="templates" aria-label="邮件模板"><span class="nav-icon" aria-hidden="true">▤</span><span>邮件模板</span></button>
+          <button class="nav-item" type="button" data-view="guide" aria-label="使用说明"><span class="nav-icon" aria-hidden="true">?</span><span>使用说明</span></button>
         </nav>
         <div class="sidebar-bottom">
           <button class="nav-item" type="button" data-view="integrations" aria-label="系统连接"><span class="nav-icon" aria-hidden="true">⚙</span><span>系统连接</span></button>
@@ -67,7 +68,7 @@
 
           <section id="view-customers" class="view" data-view-panel="customers">
             <div class="page-heading"><div><p class="eyebrow">FUMENG CRM</p><h1>客户池</h1><p>从孚盟读取客户及联系人，先筛选再进入 AI 分析。</p></div><button id="reload-customers" class="button button-secondary" type="button"><span aria-hidden="true">↻</span>同步孚盟</button></div>
-            <div class="filter-bar"><label class="table-search"><span aria-hidden="true">⌕</span><input id="customer-search" type="search" placeholder="搜索公司、国家、编号" /></label><select id="customer-state-filter" aria-label="客户状态"><option value="eligible">可营销客户</option><option value="all">全部状态</option><option value="1">线索</option><option value="2">意向</option><option value="3">成交</option><option value="5">停业</option><option value="6">拒联</option></select><select id="customer-contact-filter" aria-label="联系人邮箱"><option value="all">全部联系人</option><option value="email">有主邮箱</option><option value="missing">缺少主邮箱</option></select><span id="customer-meta" class="filter-result">尚未读取</span></div>
+            <div class="filter-bar"><label class="table-search"><span aria-hidden="true">⌕</span><input id="customer-search" type="search" placeholder="搜索公司、国家、编号" /></label><select id="customer-scope-filter" aria-label="客户范围"><option value="private">私有客户</option><option value="public">公海客户</option><option value="all">全部范围</option></select><select id="customer-state-filter" aria-label="客户状态"><option value="eligible">可营销客户</option><option value="all">全部状态</option><option value="1">线索</option><option value="2">意向</option><option value="3">成交</option><option value="5">停业</option><option value="6">拒联</option></select><select id="customer-contact-filter" aria-label="联系人邮箱"><option value="all">全部联系人</option><option value="email">有主邮箱</option><option value="missing">缺少主邮箱</option></select><span id="customer-meta" class="filter-result">尚未读取</span></div>
             <div class="table-wrap"><table class="data-table"><thead><tr><th>公司 / 编号</th><th>国家</th><th>客户状态</th><th>行业</th><th>主联系人</th><th>最后跟进</th><th><span class="sr-only">操作</span></th></tr></thead><tbody id="customer-table-body"></tbody></table><div id="customer-empty" class="table-empty hidden">没有符合当前条件的客户</div></div>
             <button id="load-more" class="button button-quiet load-more" type="button">加载下一批客户</button>
           </section>
@@ -94,6 +95,38 @@
           <section id="view-templates" class="view" data-view-panel="templates">
             <div class="page-heading"><div><p class="eyebrow">CONTENT LIBRARY</p><h1>邮件模板</h1><p>根据客户所处阶段选择内容，不把重型图片邮件用作第一次触达。</p></div><a class="button button-secondary" href="/email-artwork-preview.html" target="_blank">打开完整预览 ↗</a></div>
             <div class="template-grid"><article class="template-card recommended"><div class="template-cover plain"><span>00</span><div><small>FIRST TOUCH</small><strong>A short introduction<br />for the right person.</strong></div></div><div class="template-info"><span class="template-tag">首封推荐</span><h2>轻量冷开发信</h2><p>60-100 个英文词，少链接、无价格表，以获得回复为唯一目标。</p></div></article><article class="template-card"><img src="/assets/email-banners/enclosed.jpg" alt="Enclosed power supply 邮件横幅" /><div class="template-info"><span class="template-tag neutral">兴趣后发送</span><h2>01 · 价格参考版</h2><p>客户表达采购兴趣后，提供系列和价格参考。</p></div></article><article class="template-card"><img src="/assets/email-banners/din-rail.jpg" alt="DIN rail power supply 邮件横幅" /><div class="template-info"><span class="template-tag neutral">第二次跟进</span><h2>02 · 产品分类版</h2><p>用产品分类帮助客户快速找到对应应用。</p></div></article><article class="template-card"><img src="/assets/email-banners/pcb.jpg" alt="PCB power supply 邮件横幅" /><div class="template-info"><span class="template-tag neutral">需求确认</span><h2>03 · 询价需求版</h2><p>客户回复后收集电压、功率、认证和应用需求。</p></div></article></div>
+          </section>
+
+          <section id="view-guide" class="view" data-view-panel="guide">
+            <div class="page-heading"><div><p class="eyebrow">OPERATING GUIDE</p><h1>使用说明</h1><p>首批 10 个客户按下面顺序试运行，所有邮件保持人工审核。</p></div><span class="mode-label">当前版本 · 只读与审核</span></div>
+            <div class="guide-layout">
+              <section class="guide-main">
+                <div class="section-heading compact"><div><p class="eyebrow">DAILY WORKFLOW</p><h2>一次完整操作</h2></div></div>
+                <ol class="guide-steps">
+                  <li><span>1</span><div><strong>进入客户池</strong><p>点击“同步孚盟”，优先查看状态为线索或意向、并且已有联系人邮箱的客户。</p><button class="text-button" type="button" data-go="customers">打开客户池 →</button></div></li>
+                  <li><span>2</span><div><strong>核对公司与联系人</strong><p>打开客户详情，确认公司、国家、行业、官网和收件邮箱。每家公司一次只选择一个联系人。</p></div></li>
+                  <li><span>3</span><div><strong>生成 AI 草稿</strong><p>进入 AI 审核中心，由中转站模型生成客户画像、产品建议和首封轻量开发信。</p></div></li>
+                  <li><span>4</span><div><strong>人工修改并提交飞书</strong><p>逐项检查客户事实、主题、正文、产品推荐和风险提示，确认后提交到飞书审核表。</p></div></li>
+                  <li><span>5</span><div><strong>批准后进入发送队列</strong><p>当前发送功能仍关闭。正式启用后，只有飞书中明确批准并允许发送的记录才会进入 n8n。</p><button class="text-button" type="button" data-go="queue">查看发送护栏 →</button></div></li>
+                </ol>
+              </section>
+
+              <aside class="guide-side">
+                <section>
+                  <p class="eyebrow">PILOT CHECKLIST</p><h2>10 客户试运行</h2>
+                  <ul class="checklist"><li><span>✓</span>仅选择线索或意向客户</li><li><span>✓</span>确认邮箱来自孚盟联系人</li><li><span>✓</span>每家公司只联系一个人</li><li><span>✓</span>逐封检查 AI 草稿</li><li><span>✓</span>回复、退信或退订后停止</li></ul>
+                </section>
+                <section>
+                  <p class="eyebrow">DATA BOUNDARY</p><h2>孚盟数据范围</h2>
+                  <dl class="guide-facts"><div><dt>普通客户</dt><dd>已连接</dd></div><div><dt>客户联系人</dt><dd>已连接</dd></div><div><dt>公海字段</dt><dd>接口支持</dd></div><div><dt>当前公海结果</dt><dd>0 条</dd></div></dl>
+                  <p class="guide-note">如果孚盟网页中实际存在公海客户，需要给开放平台 App 补充公海查看权限后再次测试。</p>
+                </section>
+                <section>
+                  <p class="eyebrow">ACCESS</p><h2>访问地址</h2>
+                  <p class="access-line"><span>本机</span><strong>127.0.0.1:8787</strong></p><p class="access-line"><span>局域网</span><strong>192.168.2.109:8787</strong></p>
+                </section>
+              </aside>
+            </div>
           </section>
 
           <section id="view-integrations" class="view" data-view-panel="integrations">

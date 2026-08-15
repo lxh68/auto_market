@@ -11,6 +11,7 @@ function jsonResponse(body, status = 200) {
 
 test('Fumeng client caches token and maps customer/contact records', async () => {
   let authCalls = 0;
+  let customerListBody;
   const fetchImpl = async (url, options) => {
     const body = JSON.parse(options.body);
     if (url.endsWith('/auth-server/open/acquire_token')) {
@@ -44,11 +45,12 @@ test('Fumeng client caches token and maps customer/contact records', async () =>
         data: { list: [{ key_id: 'c1', contName: 'Anika', mailAddress: 'anika@example.com' }] },
       });
     }
+    customerListBody = body;
     return jsonResponse({
       code: '0',
       data: {
         totalNum: 1,
-        list: [{ key_id: '1', billCode: 'IN001', custName: 'Test Power', countryId: 155, industry: 60, productRange: 7, custState: 2 }],
+        list: [{ key_id: '1', billCode: 'IN001', custName: 'Test Power', countryId: 155, industry: 60, productRange: 7, custState: 2, seasFlag: 0, seasGroup: 1 }],
       },
     });
   };
@@ -66,8 +68,43 @@ test('Fumeng client caches token and maps customer/contact records', async () =>
   assert.equal(customers.items[0].productRange, '电子产品');
   assert.equal(customers.items[0].customerStateId, '2');
   assert.equal(customers.items[0].customerState, '意向');
+  assert.equal(customers.items[0].isPublicSea, false);
+  assert.equal(customers.items[0].publicSeaGroupId, '1');
+  assert.deepEqual(customerListBody.seniorSelection.selectionItemList[0], {
+    fieldId: '1110078',
+    operatorId: '92',
+    itemValue: ['0'],
+  });
   assert.equal(customer.companyName, 'Test Power');
   assert.equal(contacts[0].email, 'anika@example.com');
   assert.equal(contacts[0].emailSource, 'fumeng_contact');
   assert.equal(authCalls, 1);
+});
+
+test('Fumeng customer list can query the public sea scope server-side', async () => {
+  let selection;
+  const fetchImpl = async (url, options) => {
+    const body = JSON.parse(options.body);
+    if (url.endsWith('/auth-server/open/acquire_token')) {
+      return jsonResponse({ code: '0', data: [{ accessToken: 'token', companyId: 930261 }] });
+    }
+    if (url.endsWith('/bill-server/pure/getControlValue') || url.endsWith('/bill-server/pure/getControlData')) {
+      return jsonResponse({ code: '0', data: [] });
+    }
+    selection = body.seniorSelection;
+    return jsonResponse({ code: '0', data: { totalNum: 0, list: [] } });
+  };
+  const client = new FumengClient(
+    { baseUrl: 'https://fumeng.example', appId: 'app', appSecret: 'secret' },
+    { fetchImpl },
+  );
+
+  const result = await client.listCustomers({ scope: 'public' });
+
+  assert.equal(result.scope, 'public');
+  assert.deepEqual(selection.selectionItemList[0], {
+    fieldId: '1110078',
+    operatorId: '92',
+    itemValue: ['1'],
+  });
 });

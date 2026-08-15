@@ -56,14 +56,14 @@ function makeDemoDraft(customer, contact) {
 
 const ids = [
   'page-breadcrumb','global-search','nav-customer-count','metric-customers','metric-customer-note','metric-candidates','metric-review','process-customers','process-ai','process-review','priority-list','system-status-list','start-pilot',
-  'reload-customers','customer-search','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
+  'reload-customers','customer-search','customer-scope-filter','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
   'review-model','review-empty','review-workspace','review-customer-name','review-customer-facts','contact-select','generate-draft','research-option','research-website','draft-loading','draft-result','qualification-badge','qualification-title','qualification-reason','profile-facts','customer-profile','recommended-products','draft-warnings','model-name','email-subject','email-body','preview-subject','preview-message','signature-team-name','signature-email','signature-website','sync-status','sync-feishu',
   'queue-pending','queue-approved','queue-list','refresh-queue','integration-list','check-integrations',
   'customer-drawer','drawer-code','drawer-name','drawer-website','drawer-facts','drawer-contacts','drawer-generate','toast',
 ];
 const elements = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
 
-const viewNames = { dashboard: '营销总览', customers: '客户池', review: 'AI 审核中心', queue: '发送队列', templates: '邮件模板', integrations: '系统连接' };
+const viewNames = { dashboard: '营销总览', customers: '客户池', review: 'AI 审核中心', queue: '发送队列', templates: '邮件模板', guide: '使用说明', integrations: '系统连接' };
 const capabilityInfo = [
   { key: 'fumeng', name: '孚盟 CRM', symbol: 'FM', detail: '客户与联系人数据源' },
   { key: 'openai', name: 'AI 中转站', symbol: 'AI', detail: 'OpenAI 兼容模型，用于画像和邮件草稿' },
@@ -169,11 +169,14 @@ function renderSystemStatus() {
 
 function filteredCustomers() {
   const query = elements['customer-search'].value.trim().toLowerCase();
+  const scopeFilter = elements['customer-scope-filter'].value;
   const stateFilter = elements['customer-state-filter'].value;
   const contactFilter = elements['customer-contact-filter'].value;
   return state.customers.filter((customer) => {
     const haystack = [customer.companyName, customer.billCode, customer.country, customer.industry, customer.mainContactName].filter(Boolean).join(' ').toLowerCase();
     if (query && !haystack.includes(query)) return false;
+    if (state.demoMode && scopeFilter === 'public' && !customer.isPublicSea) return false;
+    if (state.demoMode && scopeFilter === 'private' && customer.isPublicSea) return false;
     if (stateFilter === 'eligible' && !customerIsEligible(customer)) return false;
     if (!['eligible', 'all'].includes(stateFilter) && String(customer.customerStateId) !== stateFilter) return false;
     if (contactFilter === 'email' && !customer.mainContactEmail) return false;
@@ -216,7 +219,8 @@ async function loadCustomers({ reset = false } = {}) {
   if (reset) { state.from = 0; state.customers = []; }
   elements['reload-customers'].disabled = true;
   try {
-    const result = await api(`/api/customers?from=${state.from}&size=${state.pageSize}`);
+    const scope = elements['customer-scope-filter'].value;
+    const result = await api(`/api/customers?from=${state.from}&size=${state.pageSize}&scope=${encodeURIComponent(scope)}`);
     state.total = Number(result.total || 0);
     const existing = new Set(state.customers.map((item) => item.id));
     state.customers.push(...(result.items || []).filter((item) => !existing.has(item.id)));
@@ -360,6 +364,7 @@ async function init() {
 elements['reload-customers'].addEventListener('click', () => loadCustomers({ reset: true }));
 elements['load-more'].addEventListener('click', () => loadCustomers());
 elements['customer-search'].addEventListener('input', renderCustomers); elements['customer-state-filter'].addEventListener('change', renderCustomers); elements['customer-contact-filter'].addEventListener('change', renderCustomers);
+elements['customer-scope-filter'].addEventListener('change', () => loadCustomers({ reset: true }));
 elements['global-search'].addEventListener('input', (event) => { elements['customer-search'].value = event.target.value; if (event.target.value.trim()) { goTo('customers'); renderCustomers(); } });
 elements['start-pilot'].addEventListener('click', () => goTo('customers'));
 elements['drawer-generate'].addEventListener('click', openReviewForCustomer);

@@ -48,6 +48,11 @@ function mapCustomer(
     quotationCreateDate: customer.quotationCreateDate || '',
     orderCreateDate: customer.orderCreateDate || '',
     businessCreateDate: customer.businessCreateDate || '',
+    isPublicSea: normalizeBoolean(customer.seasFlag),
+    publicSeaGroupId: customer.seasGroup ? String(customer.seasGroup) : '',
+    inSeaDate: customer.inSeaDate || '',
+    willInSeaDate: customer.willInSeaDate || '',
+    inSeaReason: customer.inseaReason || '',
     modifyDate: customer.modifyDate || '',
     ownerContactId: customer.ownerCtId ? String(customer.ownerCtId) : '',
     ownerDepartmentKey: customer.ownerDeptKey ? String(customer.ownerDeptKey) : '',
@@ -178,10 +183,25 @@ export class FumengClient {
     return { countries, industries, productRanges, customerStates };
   }
 
-  async listCustomers({ from = 0, size = 10 } = {}) {
+  async listCustomers({ from = 0, size = 10, scope = 'private' } = {}) {
     const token = await this.getAccessToken();
     const pageSize = Math.min(Math.max(Number(size) || 10, 1), 50);
     const offset = Math.max(Number(from) || 0, 0);
+    const normalizedScope = ['all', 'private', 'public'].includes(scope) ? scope : 'private';
+    const scopeSelection = normalizedScope === 'all'
+      ? {}
+      : {
+          seniorSelection: {
+            link: 0,
+            selectionItemList: [
+              {
+                fieldId: '1110078',
+                operatorId: '92',
+                itemValue: [normalizedScope === 'public' ? '1' : '0'],
+              },
+            ],
+          },
+        };
     const [result, lookups] = await Promise.all([
       this.post(
         '/bill-server/pure/get_page_list',
@@ -191,6 +211,7 @@ export class FumengClient {
           page: { from: offset, size: pageSize },
           withoutRight: true,
           orderBy: { desc: 'desc', realFieldName: 'modify_date', tableCode: '1' },
+          ...scopeSelection,
         },
         token,
       ),
@@ -201,6 +222,7 @@ export class FumengClient {
       total: Number(result.data?.totalNum || 0),
       from: offset,
       size: pageSize,
+      scope: normalizedScope,
       items: normalizeArray(result.data?.list).map((item) => mapCustomer(item, lookups)),
     };
   }

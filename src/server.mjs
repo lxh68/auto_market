@@ -68,6 +68,7 @@ async function handleApi(request, response, url) {
     const result = await fumeng.listCustomers({
       from: url.searchParams.get('from'),
       size: url.searchParams.get('size'),
+      scope: url.searchParams.get('scope'),
     });
     return sendJson(response, 200, result);
   }

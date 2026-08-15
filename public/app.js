@@ -432,9 +432,16 @@ function renderDelivery() {
   elements['delivery-delivered'].textContent = String(summary.delivered || 0);
   elements['delivery-opened'].textContent = String(summary.opened || 0);
   elements['delivery-failed'].textContent = String(summary.failed || 0);
-  const ready = state.delivery.webhookConfigured && state.delivery.publicUrlConfigured;
-  elements['delivery-webhook-state'].className = `connection-chip ${ready ? 'ready' : 'waiting'}`;
-  elements['delivery-webhook-state'].textContent = ready ? 'Webhook 已配置' : state.delivery.webhookConfigured ? '等待公网地址' : 'Webhook 待配置';
+  const configured = state.delivery.webhookConfigured && state.delivery.publicUrlConfigured;
+  const receiving = configured && Number(summary.eventTotal || 0) > 0;
+  elements['delivery-webhook-state'].className = `connection-chip ${receiving ? 'ready' : 'waiting'}`;
+  elements['delivery-webhook-state'].textContent = receiving
+    ? '状态回传正常'
+    : configured
+      ? '等待首个事件'
+      : state.delivery.webhookConfigured
+        ? '等待公网地址'
+        : 'Webhook 待配置';
 
   const filter = elements['delivery-status-filter'].value;
   const items = (state.delivery.items || []).filter((item) => filter === 'all' || item.status === filter);

@@ -23,7 +23,7 @@
 
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
-body { margin: 0; min-width: 320px; min-height: 100vh; color: var(--ink); background: var(--paper); }
+body { margin: 0; min-width: 320px; min-height: 100vh; overflow-x: hidden; color: var(--ink); background: var(--paper); }
 button, input, select, textarea { font: inherit; letter-spacing: 0; }
 button, select { cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.48; }
@@ -145,6 +145,11 @@ select { min-height: 38px; padding: 7px 10px; }
 .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
 .data-table { width: 100%; min-width: 1050px; border-collapse: collapse; }
 .data-table th { padding: 11px 14px; color: var(--muted); background: #f4f6f5; border-bottom: 1px solid var(--line); font-size: 10px; font-weight: 700; text-align: left; }
+.sort-button { width: 100%; min-height: 24px; display: inline-flex; align-items: center; justify-content: space-between; gap: 7px; padding: 0; color: inherit; background: transparent; border: 0; font: inherit; text-align: left; }
+.sort-button i { width: 12px; flex: 0 0 12px; color: #9ba8a1; font-size: 11px; font-style: normal; text-align: center; }
+.sort-button:hover, .sort-button.is-active { color: var(--green-dark); }
+.sort-button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; border-radius: 2px; }
+.sort-button.is-active i { color: var(--green); }
 .data-table td { padding: 14px; border-bottom: 1px solid var(--line); font-size: 11px; vertical-align: middle; }
 .data-table th:nth-child(2), .data-table td:nth-child(2) { width: 90px; white-space: nowrap; }
 .data-table tbody tr:last-child td { border-bottom: 0; }

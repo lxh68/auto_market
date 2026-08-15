@@ -4,6 +4,8 @@ const state = {
   total: 0,
   from: 0,
   pageSize: 50,
+  sortBy: 'modified',
+  sortDirection: 'desc',
   selectedCustomer: null,
   contacts: [],
   draftBundle: null,
@@ -64,6 +66,7 @@ const ids = [
 const elements = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
 
 const viewNames = { dashboard: '营销总览', customers: '客户池', review: 'AI 审核中心', queue: '发送队列', templates: '邮件模板', guide: '使用说明', integrations: '系统连接' };
+const sortLabels = { company: '公司', owner: '所属人', country: '国家/地区', state: '客户状态', industry: '行业', contact: '主联系人', lastTrack: '最后跟进' };
 const capabilityInfo = [
   { key: 'fumeng', name: '孚盟 CRM', symbol: 'FM', detail: '客户与联系人数据源' },
   { key: 'openai', name: 'AI 中转站', symbol: 'AI', detail: 'OpenAI 兼容模型，用于画像和邮件草稿' },
@@ -200,12 +203,35 @@ function updateCategoryFilter(id, label, values) {
   select.value = options.includes(current) ? current : 'all';
 }
 
+function sortDemoCustomers(customers) {
+  if (state.sortBy === 'modified') return customers;
+  const fields = {
+    company: 'companyName', owner: 'ownerName', country: 'country', state: 'customerState',
+    industry: 'industry', contact: 'mainContactName', lastTrack: 'lastTrackDate',
+  };
+  const field = fields[state.sortBy];
+  const direction = state.sortDirection === 'asc' ? 1 : -1;
+  return [...customers].sort((left, right) => text(left[field], '').localeCompare(text(right[field], ''), 'zh-CN', { numeric: true }) * direction);
+}
+
+function updateSortHeaders() {
+  document.querySelectorAll('[data-sort-column]').forEach((header) => {
+    const key = header.dataset.sortColumn;
+    const active = key === state.sortBy;
+    header.setAttribute('aria-sort', active ? (state.sortDirection === 'asc' ? 'ascending' : 'descending') : 'none');
+    const icon = header.querySelector('.sort-button i');
+    if (icon) icon.textContent = active ? (state.sortDirection === 'asc' ? '↑' : '↓') : '↕';
+    header.querySelector('.sort-button')?.classList.toggle('is-active', active);
+  });
+}
+
 function renderCustomers() {
   updateCategoryFilter('customer-owner-filter', '全部所属人', state.customers.map((item) => item.ownerName));
   updateCategoryFilter('customer-country-filter', '全部国家/地区', state.customers.map((item) => item.country));
   updateCategoryFilter('customer-industry-filter', '全部行业', state.customers.map((item) => item.industry));
-  const customers = filteredCustomers();
-  elements['customer-meta'].textContent = `显示 ${customers.length} · 已加载 ${state.customers.length} · 实时总量 ${state.total.toLocaleString()}`;
+  const customers = state.demoMode ? sortDemoCustomers(filteredCustomers()) : filteredCustomers();
+  const sortSummary = sortLabels[state.sortBy] ? ` · ${sortLabels[state.sortBy]}${state.sortDirection === 'asc' ? '升序' : '降序'}` : '';
+  elements['customer-meta'].textContent = `显示 ${customers.length} · 已加载 ${state.customers.length} · 实时总量 ${state.total.toLocaleString()}${sortSummary}`;
   elements['customer-empty'].classList.toggle('hidden', customers.length > 0);
   elements['customer-table-body'].replaceChildren(...customers.map((customer) => {
     const row = document.createElement('tr');
@@ -239,7 +265,7 @@ async function loadCustomers({ reset = false } = {}) {
   elements['reload-customers'].disabled = true;
   try {
     const scope = elements['customer-scope-filter'].value;
-    const result = await api(`/api/customers?from=${state.from}&size=${state.pageSize}&scope=${encodeURIComponent(scope)}`);
+    const result = await api(`/api/customers?from=${state.from}&size=${state.pageSize}&scope=${encodeURIComponent(scope)}&sortBy=${encodeURIComponent(state.sortBy)}&sortDirection=${encodeURIComponent(state.sortDirection)}`);
     state.total = Number(result.total || 0);
     const existing = new Set(state.customers.map((item) => item.id));
     state.customers.push(...(result.items || []).filter((item) => !existing.has(item.id)));
@@ -384,6 +410,13 @@ elements['reload-customers'].addEventListener('click', () => loadCustomers({ res
 elements['load-more'].addEventListener('click', () => loadCustomers());
 elements['customer-search'].addEventListener('input', renderCustomers); elements['customer-owner-filter'].addEventListener('change', renderCustomers); elements['customer-country-filter'].addEventListener('change', renderCustomers); elements['customer-industry-filter'].addEventListener('change', renderCustomers); elements['customer-state-filter'].addEventListener('change', renderCustomers); elements['customer-contact-filter'].addEventListener('change', renderCustomers);
 elements['customer-scope-filter'].addEventListener('change', () => loadCustomers({ reset: true }));
+document.querySelectorAll('[data-sort]').forEach((button) => button.addEventListener('click', async () => {
+  const nextSort = button.dataset.sort;
+  if (state.sortBy === nextSort) state.sortDirection = state.sortDirection === 'asc' ? 'desc' : 'asc';
+  else { state.sortBy = nextSort; state.sortDirection = nextSort === 'lastTrack' ? 'desc' : 'asc'; }
+  updateSortHeaders();
+  await loadCustomers({ reset: true });
+}));
 elements['global-search'].addEventListener('input', (event) => { elements['customer-search'].value = event.target.value; if (event.target.value.trim()) { goTo('customers'); renderCustomers(); } });
 elements['start-pilot'].addEventListener('click', () => goTo('customers'));
 elements['drawer-generate'].addEventListener('click', openReviewForCustomer);
@@ -392,4 +425,5 @@ elements['refresh-queue'].addEventListener('click', loadQueue); elements['check-
 window.addEventListener('hashchange', () => goTo(location.hash.replace('#', ''), { updateHash: false }));
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeDrawer(); });
 
+updateSortHeaders();
 init();

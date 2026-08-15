@@ -1,6 +1,16 @@
 import { AppError, readJsonResponse, requireConfiguration } from './errors.mjs';
 
 const TOKEN_LIFETIME_MS = 110 * 60 * 1000;
+const CUSTOMER_SORT_FIELDS = {
+  company: 'cust_name',
+  owner: 'owner_ct_id',
+  country: 'country_id',
+  state: 'cust_state',
+  industry: 'industry',
+  contact: 'cont_name',
+  lastTrack: 'last_track_date',
+  modified: 'modify_date',
+};
 
 function normalizeArray(value) {
   if (Array.isArray(value)) return value;
@@ -184,11 +194,13 @@ export class FumengClient {
     return { countries, industries, productRanges, customerStates };
   }
 
-  async listCustomers({ from = 0, size = 10, scope = 'private' } = {}) {
+  async listCustomers({ from = 0, size = 10, scope = 'private', sortBy = 'modified', sortDirection = 'desc' } = {}) {
     const token = await this.getAccessToken();
     const pageSize = Math.min(Math.max(Number(size) || 10, 1), 50);
     const offset = Math.max(Number(from) || 0, 0);
     const normalizedScope = ['all', 'private', 'public'].includes(scope) ? scope : 'private';
+    const normalizedSortBy = CUSTOMER_SORT_FIELDS[sortBy] ? sortBy : 'modified';
+    const normalizedSortDirection = sortDirection === 'asc' ? 'asc' : 'desc';
     if (normalizedScope !== 'all') {
       requireConfiguration(
         { FUMENG_PUBLIC_SEA_OWNER_ID: this.config.publicSeaOwnerId },
@@ -217,7 +229,11 @@ export class FumengClient {
           optCode: 'otview',
           page: { from: offset, size: pageSize },
           withoutRight: true,
-          orderBy: { desc: 'desc', realFieldName: 'modify_date', tableCode: '1' },
+          orderBy: {
+            desc: normalizedSortDirection,
+            realFieldName: CUSTOMER_SORT_FIELDS[normalizedSortBy],
+            tableCode: '1',
+          },
           ...scopeSelection,
         },
         token,
@@ -230,6 +246,8 @@ export class FumengClient {
       from: offset,
       size: pageSize,
       scope: normalizedScope,
+      sortBy: normalizedSortBy,
+      sortDirection: normalizedSortDirection,
       items: normalizeArray(result.data?.list).map((item) => mapCustomer(item, lookups)),
     };
   }

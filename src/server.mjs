@@ -69,6 +69,8 @@ async function handleApi(request, response, url) {
       from: url.searchParams.get('from'),
       size: url.searchParams.get('size'),
       scope: url.searchParams.get('scope'),
+      sortBy: url.searchParams.get('sortBy'),
+      sortDirection: url.searchParams.get('sortDirection'),
     });
     return sendJson(response, 200, result);
   }

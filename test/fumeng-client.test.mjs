@@ -76,14 +76,20 @@ test('Fumeng client caches token and maps customer/contact records', async () =>
     operatorId: '73',
     itemValue: ['13284664'],
   });
+  assert.deepEqual(customerListBody.orderBy, {
+    desc: 'desc',
+    realFieldName: 'modify_date',
+    tableCode: '1',
+  });
   assert.equal(customer.companyName, 'Test Power');
   assert.equal(contacts[0].email, 'anika@example.com');
   assert.equal(contacts[0].emailSource, 'fumeng_contact');
   assert.equal(authCalls, 1);
 });
 
-test('Fumeng customer list can query the public sea scope server-side', async () => {
+test('Fumeng customer list can query and sort the public sea scope server-side', async () => {
   let selection;
+  let orderBy;
   const fetchImpl = async (url, options) => {
     const body = JSON.parse(options.body);
     if (url.endsWith('/auth-server/open/acquire_token')) {
@@ -93,6 +99,7 @@ test('Fumeng customer list can query the public sea scope server-side', async ()
       return jsonResponse({ code: '0', data: [] });
     }
     selection = body.seniorSelection;
+    orderBy = body.orderBy;
     return jsonResponse({ code: '0', data: { totalNum: 0, list: [] } });
   };
   const client = new FumengClient(
@@ -100,13 +107,20 @@ test('Fumeng customer list can query the public sea scope server-side', async ()
     { fetchImpl },
   );
 
-  const result = await client.listCustomers({ scope: 'public' });
+  const result = await client.listCustomers({ scope: 'public', sortBy: 'country', sortDirection: 'asc' });
 
   assert.equal(result.scope, 'public');
   assert.deepEqual(selection.selectionItemList[0], {
     fieldId: '1110018',
     operatorId: '72',
     itemValue: ['13284664'],
+  });
+  assert.equal(result.sortBy, 'country');
+  assert.equal(result.sortDirection, 'asc');
+  assert.deepEqual(orderBy, {
+    desc: 'asc',
+    realFieldName: 'country_id',
+    tableCode: '1',
   });
 });
 

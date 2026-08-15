@@ -1,8 +1,10 @@
 import http from 'node:http';
+import { loadEnv } from '../src/config.mjs';
 
+const env = { ...loadEnv(), ...process.env };
 const host = '127.0.0.1';
-const port = Number(process.env.BREVO_GATEWAY_PORT || 8790);
-const target = new URL(process.env.BREVO_GATEWAY_TARGET || 'http://127.0.0.1:8787/api/webhooks/brevo');
+const port = Number(env.BREVO_GATEWAY_PORT || 8790);
+const target = new URL(env.BREVO_GATEWAY_TARGET || 'http://127.0.0.1:8787/api/webhooks/brevo');
 
 const server = http.createServer((request, response) => {
   if (request.method !== 'POST' || request.url !== '/api/webhooks/brevo') {

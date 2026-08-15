@@ -89,16 +89,26 @@ marketing@kulon.com
 
 ```dotenv
 BREVO_WEBHOOK_TOKEN=随机长字符串
-BREVO_WEBHOOK_PUBLIC_URL=https://your-public-host.example/api/webhooks/brevo
+BREVO_WEBHOOK_PUBLIC_URL=https://brevo-webhook.example.com/api/webhooks/brevo
 DELIVERY_DATABASE_PATH=.data/delivery.sqlite
+BREVO_TUNNEL_ID=Cloudflare-Tunnel-ID
+CLOUDFLARED_ORIGIN_CERT=/Users/your-name/.cloudflared/cert.pem
 ```
 
-公网地址必须只把 `/api/webhooks/brevo` 转发到本机 `8787`。配置完成后注册 Webhook：
+公网地址必须只把 `/api/webhooks/brevo` 转发到隔离网关 `127.0.0.1:8790`；网关再把通过鉴权的请求转发给本机 `8787`。配置完成后注册 Webhook：
 
 ```bash
 npm run brevo:webhook -- --dry-run
 npm run brevo:webhook
 ```
+
+完成一次 `cloudflared tunnel login` 授权后，可用一条命令启动控制台、隔离网关和 Tunnel：
+
+```bash
+npm run start:tracking
+```
+
+启动脚本通过本机 Cloudflare 凭证动态获取 Tunnel token，不会把 token 写入 `.env` 或仓库。该命令需要保持运行；电脑重启后需重新执行。
 
 Brevo 通过 Bearer Token 调用回调接口。重复事件会按消息、事件、时间和链接自动去重；硬退信、无效邮箱、拦截、退订和投诉会标记为停止发送。普通邮件回复不属于 Brevo 出站事件，后续需单独连接 `marketing@kulon.com` 收件箱。
 

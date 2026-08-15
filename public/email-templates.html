@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>KULON 邮件模板预览</title>
+    <link rel="stylesheet" href="/email-templates.css">
+  </head>
+  <body>
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">KULON EMAIL CONCEPTS</p>
+        <h1>外贸开发信模板预览</h1>
+        <p class="header-note">三个方向均使用可复制的 HTML 文本和表格，不接入发送。</p>
+      </div>
+      <a href="/" class="back-link">返回营销工作台</a>
+    </header>
+
+    <main>
+      <section class="concept" aria-labelledby="concept-one">
+        <div class="concept-heading">
+          <div>
+            <span class="concept-number">01</span>
+            <h2 id="concept-one">轻量开发信 + 价格参考</h2>
+          </div>
+          <span class="usage">首次触达 · 推荐</span>
+        </div>
+        <div class="mail-shell">
+          <div class="mail-subject">Subject: Selected MEAN WELL power supply prices for your review</div>
+          <div class="email email-one">
+            <table class="email-table" role="presentation">
+              <tr>
+                <td class="topbar">
+                  <img src="/assets/kulon-logo.png" width="190" alt="KULON Electronics">
+                  <span>POWER SUPPLY SOLUTIONS</span>
+                </td>
+              </tr>
+              <tr>
+                <td class="content-cell">
+                  <p class="greeting">Dear {{contactName}},</p>
+                  <p>We noticed that {{companyName}} works with industrial power and automation products in {{country}}.</p>
+                  <p>We supply MEAN WELL power supplies and can support distributors with product selection, stable lead times and technical assistance.</p>
+                  <div class="price-intro">
+                    <strong>Selected price reference</strong>
+                    <span>USD / PC &nbsp; · &nbsp; Indicative lead time: 3-5 days</span>
+                  </div>
+                  <table class="price-table" role="table" aria-label="Selected MEAN WELL price reference">
+                    <thead>
+                      <tr><th>Model</th><th>USD/PC</th><th>EUR/PC</th><th>Lead time</th></tr>
+                    </thead>
+                    <tbody>
+                      <tr><td>RSP-100-24</td><td>25.35</td><td>23.38</td><td>3-5 days</td></tr>
+                      <tr><td>RSP-150-5</td><td>28.79</td><td>26.54</td><td>3-5 days</td></tr>
+                      <tr><td>RSP-150-24</td><td>25.79</td><td>23.78</td><td>3-5 days</td></tr>
+                      <tr><td>HRP-150-24</td><td>41.02</td><td>37.82</td><td>3-5 days</td></tr>
+                      <tr><td>HRP-300-12</td><td>62.68</td><td>57.79</td><td>3-5 days</td></tr>
+                      <tr><td>NSP-1600-12</td><td>245.60</td><td>226.46</td><td>3-5 days</td></tr>
+                    </tbody>
+                  </table>
+                  <p class="fine-print">Prices are for reference only and should be reconfirmed before quotation. Other brands and models are also available.</p>
+                  <p>Would you like us to prepare a model list for your current customer applications?</p>
+                  <p class="cta-line"><a class="text-cta" href="mailto:Marketing@kulon.com">Reply to this email to discuss</a></p>
+                  <p class="signoff">Best regards,<br><strong>MEAN WELL KULON TEAM</strong><br><a href="mailto:Sales@kulon.com">Sales@kulon.com</a> &nbsp; | &nbsp; <a href="https://meanwell-led.com/">meanwell-led.com</a></p>
+                </td>
+              </tr>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="concept" aria-labelledby="concept-two">
+        <div class="concept-heading">
+          <div>
+            <span class="concept-number">02</span>
+            <h2 id="concept-two">品牌产品卡片</h2>
+          </div>
+          <span class="usage">第二次触达 · 产品推荐</span>
+        </div>
+        <div class="mail-shell">
+          <div class="mail-subject">Subject: A focused power supply list for {{companyName}}</div>
+          <div class="email email-two">
+            <table class="email-table" role="presentation">
+              <tr>
+                <td class="hero-band">
+                  <img src="/assets/kulon-logo.png" width="205" alt="KULON Electronics">
+                  <p class="hero-kicker">MEAN WELL DISTRIBUTION SUPPORT</p>
+                  <h3>Power solutions<br><span>ready for your next quote</span></h3>
+                  <p class="hero-copy">A practical selection of industrial power supply categories for distributors, system integrators and project buyers.</p>
+                </td>
+              </tr>
+              <tr>
+                <td class="content-cell card-content">
+                  <p class="greeting">Dear {{contactName}},</p>
+                  <p>Following up with a short selection that may fit {{companyName}}'s current sourcing needs.</p>
+                  <table class="feature-grid" role="presentation">
+                    <tr>
+                      <td><strong>Enclosed</strong><span>RSP / HRP series<br>Industrial equipment</span></td>
+                      <td><strong>DIN-rail</strong><span>HDR / NDR series<br>Automation panels</span></td>
+                      <td><strong>Open-frame</strong><span>Low-profile options<br>Compact equipment</span></td>
+                    </tr>
+                  </table>
+                  <div class="offer-strip">
+                    <span class="offer-label">CURRENT REFERENCE</span>
+                    <strong>RSP-100-24&nbsp;&nbsp; USD 25.35 / PC</strong>
+                    <span>Lead time 3-5 days</span>
+                  </div>
+                  <p>We can also help compare specifications, recommend alternatives and prepare a quotation based on your target quantity and destination.</p>
+                  <p class="button-wrap"><a class="button-cta" href="mailto:Marketing@kulon.com">Send us your requirement</a></p>
+                  <p class="signoff">Best regards,<br><strong>MEAN WELL KULON TEAM</strong><br><a href="mailto:Sales@kulon.com">Sales@kulon.com</a> &nbsp; | &nbsp; <a href="https://meanwell-led.com/">meanwell-led.com</a></p>
+                </td>
+              </tr>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="concept" aria-labelledby="concept-three">
+        <div class="concept-heading">
+          <div>
+            <span class="concept-number">03</span>
+            <h2 id="concept-three">采购需求 / 报价单式</h2>
+          </div>
+          <span class="usage">明确需求 · 询价跟进</span>
+        </div>
+        <div class="mail-shell">
+          <div class="mail-subject">Subject: Power supply options and pricing for {{companyName}}</div>
+          <div class="email email-three">
+            <table class="email-table" role="presentation">
+              <tr>
+                <td class="inquiry-header">
+                  <img src="/assets/kulon-logo.png" width="180" alt="KULON Electronics">
+                  <div><strong>POWER SUPPLY SOURCING NOTE</strong><span>Prepared for {{companyName}}</span></div>
+                </td>
+              </tr>
+              <tr>
+                <td class="content-cell inquiry-content">
+                  <h3>Let's match the right power supply to your application</h3>
+                  <p class="muted-intro">A concise starting point for your next industrial power supply enquiry.</p>
+                  <table class="inquiry-table" role="presentation">
+                    <tr><td>Suggested categories</td><td>Enclosed / DIN-rail / Open-frame</td></tr>
+                    <tr><td>Reference models</td><td>RSP-100-24, HRP-150-24, NSP-1600-12</td></tr>
+                    <tr><td>Reference lead time</td><td>3-5 days, subject to confirmation</td></tr>
+                    <tr><td>Support available</td><td>Model comparison, technical selection and quotation</td></tr>
+                  </table>
+                  <div class="reply-box">
+                    <strong>To prepare an accurate quote, please reply with:</strong>
+                    <ul><li>Required model or specification</li><li>Estimated quantity</li><li>Destination country</li></ul>
+                  </div>
+                  <p class="button-wrap"><a class="button-cta green-button" href="mailto:Marketing@kulon.com">Request a quotation</a></p>
+                  <p class="signoff">Best regards,<br><strong>MEAN WELL KULON TEAM</strong><br><a href="mailto:Sales@kulon.com">Sales@kulon.com</a> &nbsp; | &nbsp; <a href="https://meanwell-led.com/">meanwell-led.com</a></p>
+                </td>
+              </tr>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

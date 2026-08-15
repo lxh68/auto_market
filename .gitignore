@@ -32,3 +32,6 @@ sync_gemini_prompt_only.mjs
 
 # Local screenshots / binary captures
 image.png
+
+# Duplicate source archives copied into test/ are not test fixtures.
+test/*.zip

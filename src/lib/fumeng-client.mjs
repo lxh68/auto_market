@@ -13,11 +13,17 @@ function normalizeBoolean(value) {
 
 function mapCustomer(
   customer,
-  { countries = new Map(), industries = new Map(), productRanges = new Map() } = {},
+  {
+    countries = new Map(),
+    industries = new Map(),
+    productRanges = new Map(),
+    customerStates = new Map(),
+  } = {},
 ) {
   const country = countries.get(String(customer.countryId)) || '';
   const industryId = customer.industry ? String(customer.industry) : '';
   const productRangeId = customer.productRange ? String(customer.productRange) : '';
+  const customerStateId = customer.custState ? String(customer.custState) : '';
   return {
     id: String(customer.key_id || ''),
     billCode: customer.billCode || '',
@@ -29,6 +35,8 @@ function mapCustomer(
     industry: industries.get(industryId) || customer.industry || '',
     productRangeId,
     productRange: productRanges.get(productRangeId) || customer.productRange || '',
+    customerStateId,
+    customerState: customerStates.get(customerStateId) || customer.custState || '',
     mainContactId: customer.contId ? String(customer.contId) : '',
     mainContactName: customer.contName || '',
     mainContactEmail: customer.mailAddress || '',
@@ -36,6 +44,10 @@ function mapCustomer(
     customerLevel: customer.custLevel || '',
     lastTrackDate: customer.lastTrackDate || '',
     lastTrackInfo: customer.lastTrackInfo || '',
+    nextTrackDate: customer.nextTrackDate || '',
+    quotationCreateDate: customer.quotationCreateDate || '',
+    orderCreateDate: customer.orderCreateDate || '',
+    businessCreateDate: customer.businessCreateDate || '',
     modifyDate: customer.modifyDate || '',
     ownerContactId: customer.ownerCtId ? String(customer.ownerCtId) : '',
     ownerDepartmentKey: customer.ownerDeptKey ? String(customer.ownerDeptKey) : '',
@@ -50,6 +62,7 @@ function mapContact(contact) {
     email: contact.mailAddress || '',
     jobRole: contact.jobs || contact._convert?.customint2 || '',
     primary: normalizeBoolean(contact.primaryContact),
+    emailSource: contact.mailAddress ? 'fumeng_contact' : '',
     whatsapp: contact.whatsapp || contact.realWp || '',
     linkedin: contact.linkedin || '',
     modifyDate: contact.modifyDate || '',
@@ -156,12 +169,13 @@ export class FumengClient {
   }
 
   async getCustomerLookups() {
-    const [countries, industries, productRanges] = await Promise.all([
+    const [countries, industries, productRanges, customerStates] = await Promise.all([
       this.getCountries().catch(() => new Map()),
       this.getDictionary(38).catch(() => new Map()),
       this.getDictionary(915).catch(() => new Map()),
+      this.getDictionary(7).catch(() => new Map()),
     ]);
-    return { countries, industries, productRanges };
+    return { countries, industries, productRanges, customerStates };
   }
 
   async listCustomers({ from = 0, size = 10 } = {}) {
@@ -211,23 +225,40 @@ export class FumengClient {
     return mapCustomer(customer, lookups);
   }
 
-  async listContacts(customerId, { size = 50 } = {}) {
+  async listContacts(customerId, { size = 100, max = 1000 } = {}) {
     const token = await this.getAccessToken();
-    const result = await this.post(
-      '/bill-server/pure/get_page_list',
-      {
-        moduleCode: 'NewBF003',
-        optCode: 'otview',
-        page: { from: 0, size: Math.min(Math.max(Number(size) || 50, 1), 100) },
-        withoutRight: true,
-        subBill: {
-          keyId: String(customerId),
-          originModuleCode: 'NewBF001',
-          targetModuleCode: 'NewBF003',
+    const pageSize = Math.min(Math.max(Number(size) || 100, 1), 100);
+    const maxItems = Math.max(Number(max) || 1000, pageSize);
+    const contacts = [];
+    let from = 0;
+    let total = null;
+
+    while (contacts.length < maxItems) {
+      const result = await this.post(
+        '/bill-server/pure/get_page_list',
+        {
+          moduleCode: 'NewBF003',
+          optCode: 'otview',
+          page: { from, size: pageSize },
+          withoutRight: true,
+          subBill: {
+            keyId: String(customerId),
+            originModuleCode: 'NewBF001',
+            targetModuleCode: 'NewBF003',
+          },
         },
-      },
-      token,
-    );
-    return normalizeArray(result.data?.list).map(mapContact);
+        token,
+      );
+      const page = normalizeArray(result.data?.list);
+      contacts.push(...page);
+      total = Number.isFinite(Number(result.data?.totalNum))
+        ? Number(result.data.totalNum)
+        : null;
+      from += page.length;
+
+      if (!page.length || page.length < pageSize || (total !== null && from >= total)) break;
+    }
+
+    return contacts.slice(0, maxItems).map(mapContact);
   }
 }

@@ -1,119 +1,91 @@
 const state = {
   health: null,
   customers: [],
+  total: 0,
+  from: 0,
+  pageSize: 20,
   selectedCustomer: null,
   contacts: [],
   draftBundle: null,
   signature: null,
-  from: 0,
-  pageSize: 10,
+  queue: { items: [], summary: { total: 0, byReviewStatus: {}, bySendPermission: { allowed: 0, blocked: 0 } } },
   demoMode: new URLSearchParams(window.location.search).get('demo') === '1',
 };
 
-const demoBundle = {
-  customer: {
-    id: 'demo-customer',
-    billCode: 'DEMO-001',
-    companyName: 'Sample Industrial Power Trading Co.',
-    website: 'example.invalid',
-    country: 'India',
-    industry: 'Industrial power supply distribution',
-  },
-  contact: {
-    id: 'demo-contact',
-    name: 'Mr. Patel',
-    email: 'patel@example.invalid',
-    jobRole: 'Director',
-  },
-  draft: {
-    qualified: true,
-    qualificationReason: 'The synthetic customer profile matches an industrial power distributor.',
-    country: 'India',
-    region: 'Asia',
-    industry: 'Industrial power supply distribution',
-    customerType: 'distributor',
-    customerProfile: 'A synthetic Indian distributor serving industrial power and automation customers.',
-    painPoints: ['product fit', 'lead-time visibility'],
-    recommendedProducts: [
-      { name: 'LRS series', reason: 'General enclosed power supply category for industrial distribution.' },
-      { name: 'HDR series', reason: 'DIN-rail category for compact automation applications.' },
-    ],
-    emailSubject: 'MEAN WELL power supply portfolio for your distribution business',
-    emailBody: `Dear Sample Industrial Power Trading Team,
+const demoCustomers = [
+  { id: 'demo-1', billCode: 'IN-26001', companyName: 'Apex Industrial Controls Pvt. Ltd.', website: 'example.invalid', country: 'India', industry: 'Industrial automation', customerStateId: '2', customerState: '意向', mainContactId: 'contact-1', mainContactName: 'Raj Patel', mainContactEmail: 'raj@example.invalid', lastTrackDate: '2026-08-12' },
+  { id: 'demo-2', billCode: 'DE-26008', companyName: 'Nordlicht Power Systems GmbH', website: 'example.invalid', country: 'Germany', industry: 'Electrical distribution', customerStateId: '1', customerState: '线索', mainContactId: 'contact-2', mainContactName: 'Anna Weber', mainContactEmail: 'anna@example.invalid', lastTrackDate: '2026-08-10' },
+  { id: 'demo-3', billCode: 'AE-26012', companyName: 'Orbit Technical Trading LLC', website: '', country: 'United Arab Emirates', industry: 'Power supply trading', customerStateId: '1', customerState: '线索', mainContactId: '', mainContactName: '', mainContactEmail: '', lastTrackDate: '2026-08-08' },
+  { id: 'demo-4', billCode: 'BR-25119', companyName: 'Matriz Engenharia Eletrica', website: 'example.invalid', country: 'Brazil', industry: 'System integration', customerStateId: '3', customerState: '成交', mainContactId: 'contact-4', mainContactName: 'Lucas Silva', mainContactEmail: 'lucas@example.invalid', lastTrackDate: '2026-07-26' },
+];
 
-I am reaching out regarding your distribution portfolio of industrial power supplies and automation components in India.
-
-MEAN WELL offers a broad range of power solutions that may complement your product offering, including enclosed and DIN-rail power supply categories. The right series would depend on the required voltage, wattage, enclosure, certifications, and application details.
-
-Could you share which power supply formats or customer applications are currently most important for your business? We would be glad to suggest suitable options for your evaluation.
-
-Would a brief introductory discussion be convenient?`,
-    personalizationNotes: ['Synthetic CRM fields only'],
-    riskFlags: ['Demo data only; no website research was used.'],
-    compliance: { approved: true, issues: [] },
-    reviewRequired: true,
-    debug: { model: 'synthetic-preview' },
-  },
+const demoContacts = {
+  'demo-1': [{ id: 'contact-1', name: 'Raj Patel', email: 'raj@example.invalid', jobRole: 'Managing Director', primary: true, emailSource: 'fumeng_contact' }],
+  'demo-2': [{ id: 'contact-2', name: 'Anna Weber', email: 'anna@example.invalid', jobRole: 'Purchasing Manager', primary: true, emailSource: 'fumeng_contact' }],
+  'demo-3': [],
+  'demo-4': [{ id: 'contact-4', name: 'Lucas Silva', email: 'lucas@example.invalid', jobRole: 'Project Manager', primary: true, emailSource: 'fumeng_contact' }],
 };
 
-const elements = Object.fromEntries(
-  [
-    'capabilities',
-    'setup-feishu',
-    'reload-customers',
-    'customer-meta',
-    'customer-list',
-    'load-more',
-    'empty-state',
-    'customer-detail',
-    'detail-code',
-    'detail-name',
-    'detail-website',
-    'detail-facts',
-    'contact-select',
-    'research-option',
-    'research-website',
-    'generate-draft',
-    'draft-loading',
-    'draft-result',
-    'qualification-title',
-    'qualification-reason',
-    'profile-facts',
-    'customer-profile',
-    'recommended-products',
-    'model-name',
-    'email-subject',
-    'email-body',
-    'preview-subject',
-    'preview-message',
-    'signature-team-name',
-    'signature-email',
-    'signature-website',
-    'draft-warnings',
-    'sync-status',
-    'sync-feishu',
-    'toast',
-  ].map((id) => [id, document.getElementById(id)]),
-);
+function makeDemoDraft(customer, contact) {
+  return {
+    customer,
+    contact,
+    draft: {
+      qualified: true,
+      qualificationReason: 'The CRM profile indicates a relevant industrial power and automation business.',
+      country: customer.country,
+      region: 'Asia',
+      industry: customer.industry,
+      customerType: 'distributor',
+      customerProfile: `${customer.companyName} appears in the CRM as an industrial power prospect. This preview uses synthetic fields only.`,
+      painPoints: ['product fit', 'lead-time visibility'],
+      recommendedProducts: [
+        { name: 'LRS series', reason: 'A practical enclosed power supply category for industrial distribution.' },
+        { name: 'HDR series', reason: 'A compact DIN-rail category for automation applications.' },
+      ],
+      emailSubject: 'Power supply options for your industrial projects',
+      emailBody: `Dear ${contact.name || customer.companyName + ' Team'},\n\nI am reaching out from MEAN WELL KULON regarding your industrial power supply business. We support international partners with a broad MEAN WELL portfolio, including enclosed and DIN-rail solutions for automation and control applications.\n\nWould it be useful if I sent a short selection based on the voltage, wattage, and certifications your customers request most often?`,
+      personalizationNotes: ['Synthetic preview data only'],
+      riskFlags: ['Demo mode: no real customer data or website research was used.'],
+      compliance: { approved: true, issues: [] },
+      reviewRequired: true,
+      debug: { model: 'synthetic-preview' },
+    },
+  };
+}
+
+const ids = [
+  'page-breadcrumb','global-search','nav-customer-count','metric-customers','metric-customer-note','metric-candidates','metric-review','process-customers','process-ai','process-review','priority-list','system-status-list','start-pilot',
+  'reload-customers','customer-search','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
+  'review-model','review-empty','review-workspace','review-customer-name','review-customer-facts','contact-select','generate-draft','research-option','research-website','draft-loading','draft-result','qualification-badge','qualification-title','qualification-reason','profile-facts','customer-profile','recommended-products','draft-warnings','model-name','email-subject','email-body','preview-subject','preview-message','signature-team-name','signature-email','signature-website','sync-status','sync-feishu',
+  'queue-pending','queue-approved','queue-list','refresh-queue','integration-list','check-integrations',
+  'customer-drawer','drawer-code','drawer-name','drawer-website','drawer-facts','drawer-contacts','drawer-generate','toast',
+];
+const elements = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
+
+const viewNames = { dashboard: '营销总览', customers: '客户池', review: 'AI 审核中心', queue: '发送队列', templates: '邮件模板', integrations: '系统连接' };
+const capabilityInfo = [
+  { key: 'fumeng', name: '孚盟 CRM', symbol: 'FM', detail: '客户与联系人数据源' },
+  { key: 'openai', name: 'AI 中转站', symbol: 'AI', detail: 'OpenAI 兼容模型，用于画像和邮件草稿' },
+  { key: 'feishu', name: '飞书多维表格', symbol: 'FS', detail: '人工审核记录与跟进镜像' },
+  { key: 'signature', name: '邮件身份', symbol: '@', detail: 'marketing@kulon.com 与团队签名' },
+  { key: 'sending', name: 'n8n + Brevo', symbol: '→', detail: '异步排期、发送与事件回传' },
+];
 
 async function api(path, options = {}) {
-  const response = await fetch(path, {
-    ...options,
-    headers: { 'content-type': 'application/json', ...(options.headers || {}) },
-  });
+  const response = await fetch(path, { ...options, headers: { 'content-type': 'application/json', ...(options.headers || {}) } });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     const error = new Error(body.error?.message || `请求失败（${response.status}）`);
+    error.code = body.error?.code;
     error.details = body.error?.details;
     throw error;
   }
   return body;
 }
 
-function setHidden(element, hidden) {
-  element.classList.toggle('hidden', hidden);
-}
-
+function setHidden(element, hidden) { element?.classList.toggle('hidden', hidden); }
+function text(value, fallback = '-') { return value === undefined || value === null || value === '' ? fallback : String(value); }
 function toast(message, type = 'info') {
   elements.toast.textContent = message;
   elements.toast.dataset.type = type;
@@ -122,306 +94,278 @@ function toast(message, type = 'info') {
   toast.timer = setTimeout(() => setHidden(elements.toast, true), 4200);
 }
 
-function renderCapabilities() {
-  const labels = [
-    ['fumeng', '孚盟'],
-    ['openai', '大模型'],
-    ['feishu', '飞书'],
-    ['signature', '邮件签名'],
-  ];
-  elements.capabilities.replaceChildren(
-    ...labels.map(([key, label]) => {
-      const item = document.createElement('span');
-      item.className = `capability ${state.health.capabilities[key] ? 'is-ready' : 'is-missing'}`;
-      item.textContent = `${label} ${state.health.capabilities[key] ? '已连接' : '待配置'}`;
-      return item;
-    }),
-  );
-  elements['setup-feishu'].disabled = !state.health.capabilities.feishu;
-  elements['sync-feishu'].disabled = !state.health.capabilities.feishu;
-  elements['generate-draft'].title = state.health.capabilities.openai
-    ? state.health.capabilities.signature
-      ? ''
-      : '邮件签名未配置，草稿会保留占位符'
-    : '请先在 .env 配置中转站';
-  setHidden(elements['research-option'], !state.health.capabilities.webSearch);
+function goTo(view, { updateHash = true } = {}) {
+  const target = viewNames[view] ? view : 'dashboard';
+  document.querySelectorAll('[data-view-panel]').forEach((panel) => panel.classList.toggle('is-active', panel.dataset.viewPanel === target));
+  document.querySelectorAll('[data-view]').forEach((button) => button.classList.toggle('is-active', button.dataset.view === target));
+  elements['page-breadcrumb'].textContent = viewNames[target];
+  if (updateHash) history.replaceState(null, '', `#${target}`);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-function renderSignature() {
-  if (!state.signature) return;
-  const signature = state.signature;
-  elements['signature-team-name'].textContent = signature.teamName;
-  elements['signature-email'].textContent = signature.email;
-  elements['signature-email'].href = `mailto:${signature.email}`;
-  elements['signature-website'].textContent = signature.websiteLabel;
-  elements['signature-website'].href = signature.website;
+function customerIsEligible(customer) { return ['1', '2'].includes(String(customer.customerStateId || '')); }
+function customerStateClass(customer) {
+  if (customerIsEligible(customer)) return 'eligible';
+  if (['5', '6'].includes(String(customer.customerStateId))) return 'blocked';
+  return 'closed';
 }
 
-function updateEmailPreview() {
-  elements['preview-subject'].textContent = elements['email-subject'].value.trim() || 'Untitled email';
-  elements['preview-message'].textContent = elements['email-body'].value.trim();
+function renderDashboard() {
+  const eligible = state.customers.filter(customerIsEligible);
+  elements['metric-customers'].textContent = state.total ? state.total.toLocaleString() : state.customers.length.toLocaleString();
+  elements['metric-customer-note'].textContent = state.demoMode ? '示例数据，不读取孚盟' : `当前已加载 ${state.customers.length} 条`;
+  elements['metric-candidates'].textContent = eligible.length.toLocaleString();
+  const pendingReviews = state.queue.summary?.byReviewStatus?.['待审核'] || 0;
+  elements['metric-review'].textContent = String(pendingReviews || (state.draftBundle ? 1 : 0));
+  elements['process-customers'].textContent = String(eligible.length);
+  elements['process-ai'].textContent = state.draftBundle ? '1' : '0';
+  elements['process-review'].textContent = String(pendingReviews);
+  elements['nav-customer-count'].textContent = String(state.customers.length);
+
+  const priority = eligible.slice(0, 5);
+  if (!priority.length) {
+    elements['priority-list'].innerHTML = '<div class="empty-inline"><strong>暂无可营销客户</strong><p>同步孚盟或调整客户状态后再试。</p></div>';
+  } else {
+    elements['priority-list'].replaceChildren(...priority.map((customer, index) => {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'priority-item';
+      const company = document.createElement('span'); company.className = 'priority-company';
+      const name = document.createElement('strong'); name.textContent = text(customer.companyName, '未命名客户');
+      const code = document.createElement('small'); code.textContent = text(customer.billCode, customer.id); company.append(name, code);
+      const location = document.createElement('span'); location.textContent = text(customer.country || customer.countryId);
+      const stage = document.createElement('span'); stage.textContent = text(customer.customerState, '线索/意向');
+      const rank = document.createElement('b'); rank.textContent = String(index + 1).padStart(2, '0');
+      button.append(company, location, stage, rank); button.addEventListener('click', () => openCustomer(customer));
+      return button;
+    }));
+  }
 }
 
-async function loadSignature() {
-  const result = await api('/api/email/signature');
-  state.signature = result.signature;
-  renderSignature();
+function renderSystemStatus() {
+  if (!state.health) return;
+  const capabilities = state.health.capabilities || {};
+  elements['system-status-list'].replaceChildren(...capabilityInfo.slice(0, 4).map((item) => {
+    const row = document.createElement('div'); row.className = 'status-item';
+    const dot = document.createElement('span'); dot.className = `status-dot ${capabilities[item.key] ? 'ready' : 'missing'}`;
+    const name = document.createElement('span'); name.textContent = item.name;
+    const status = document.createElement('small'); status.textContent = capabilities[item.key] ? '已连接' : '待配置';
+    row.append(dot, name, status); return row;
+  }));
+  elements['review-model'].textContent = state.demoMode ? 'synthetic-preview' : state.health.model || '模型待配置';
+  elements['integration-list'].replaceChildren(...capabilityInfo.map((item) => {
+    const ready = Boolean(capabilities[item.key]);
+    const row = document.createElement('div'); row.className = 'integration-row';
+    const symbol = document.createElement('span'); symbol.className = 'integration-symbol'; symbol.textContent = item.symbol;
+    const identity = document.createElement('div');
+    const title = document.createElement('strong'); title.textContent = item.name;
+    const sub = document.createElement('small'); sub.textContent = item.key === 'openai' ? text(state.health.model, item.detail) : item.detail; identity.append(title, sub);
+    const description = document.createElement('p'); description.textContent = ready ? '配置完整，服务可调用。' : item.key === 'sending' ? '将在试运行审核通过后启用。' : '请在本机 .env 中完成配置。';
+    const status = document.createElement('span'); status.className = `connection-state ${ready ? 'ready' : 'missing'}`; status.textContent = ready ? '● 已连接' : '○ 未连接';
+    row.append(symbol, identity, description, status); return row;
+  }));
+  setHidden(elements['research-option'], !capabilities.webSearch);
+  elements['sync-feishu'].disabled = !capabilities.feishu || state.demoMode;
 }
 
-function makeFact(label, value) {
-  const container = document.createElement('div');
-  const name = document.createElement('span');
-  const content = document.createElement('strong');
-  name.textContent = label;
-  content.textContent = value || '-';
-  container.append(name, content);
-  return container;
+function filteredCustomers() {
+  const query = elements['customer-search'].value.trim().toLowerCase();
+  const stateFilter = elements['customer-state-filter'].value;
+  const contactFilter = elements['customer-contact-filter'].value;
+  return state.customers.filter((customer) => {
+    const haystack = [customer.companyName, customer.billCode, customer.country, customer.industry, customer.mainContactName].filter(Boolean).join(' ').toLowerCase();
+    if (query && !haystack.includes(query)) return false;
+    if (stateFilter === 'eligible' && !customerIsEligible(customer)) return false;
+    if (!['eligible', 'all'].includes(stateFilter) && String(customer.customerStateId) !== stateFilter) return false;
+    if (contactFilter === 'email' && !customer.mainContactEmail) return false;
+    if (contactFilter === 'missing' && customer.mainContactEmail) return false;
+    return true;
+  });
 }
 
 function renderCustomers() {
-  elements['customer-meta'].textContent = `已加载 ${state.customers.length} / ${state.total || 0}`;
-  elements['customer-list'].replaceChildren(
-    ...state.customers.map((customer) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'customer-row';
-      if (customer.id === state.selectedCustomer?.id) button.classList.add('is-active');
-
-      const title = document.createElement('strong');
-      title.textContent = customer.companyName || '未命名客户';
-      const meta = document.createElement('span');
-      meta.textContent = [customer.billCode, customer.country || customer.countryId, customer.industry]
-        .filter(Boolean)
-        .join(' · ');
-      const contact = document.createElement('small');
-      contact.textContent = customer.mainContactName || '暂无主联系人';
-      button.append(title, meta, contact);
-      if (!state.demoMode) button.addEventListener('click', () => selectCustomer(customer));
-      return button;
-    }),
-  );
-  elements['load-more'].disabled = state.customers.length >= state.total;
+  const customers = filteredCustomers();
+  elements['customer-meta'].textContent = `显示 ${customers.length} / 已加载 ${state.customers.length}`;
+  elements['customer-empty'].classList.toggle('hidden', customers.length > 0);
+  elements['customer-table-body'].replaceChildren(...customers.map((customer) => {
+    const row = document.createElement('tr');
+    const company = document.createElement('td'); company.className = 'company-cell';
+    const name = document.createElement('strong'); name.textContent = text(customer.companyName, '未命名客户');
+    const code = document.createElement('small'); code.textContent = text(customer.billCode, customer.id); company.append(name, code);
+    const country = document.createElement('td'); country.textContent = text(customer.country || customer.countryId);
+    const stateCell = document.createElement('td'); const pill = document.createElement('span'); pill.className = `state-pill ${customerStateClass(customer)}`; pill.textContent = text(customer.customerState, customer.customerStateId); stateCell.append(pill);
+    const industry = document.createElement('td'); industry.textContent = text(customer.industry);
+    const contact = document.createElement('td'); contact.className = 'contact-cell';
+    const contactName = document.createElement('strong'); contactName.textContent = text(customer.mainContactName, '未填写');
+    const email = document.createElement('small'); email.textContent = text(customer.mainContactEmail, '主邮箱待补充'); contact.append(contactName, email);
+    const lastTrack = document.createElement('td'); lastTrack.textContent = text(customer.lastTrackDate);
+    const actionCell = document.createElement('td'); const action = document.createElement('button'); action.type = 'button'; action.className = 'row-action'; action.title = '查看客户'; action.setAttribute('aria-label', `查看 ${customer.companyName}`); action.textContent = '→'; action.addEventListener('click', () => openCustomer(customer)); actionCell.append(action);
+    row.append(company, country, stateCell, industry, contact, lastTrack, actionCell); row.addEventListener('dblclick', () => openCustomer(customer)); return row;
+  }));
+  elements['load-more'].disabled = state.demoMode || state.customers.length >= state.total;
+  renderDashboard();
 }
 
 async function loadCustomers({ reset = false } = {}) {
-  if (reset) {
-    state.from = 0;
-    state.customers = [];
+  if (state.demoMode) {
+    state.customers = demoCustomers; state.total = demoCustomers.length; state.from = demoCustomers.length; renderCustomers(); return;
   }
+  if (!state.health?.capabilities?.fumeng) {
+    elements['priority-list'].innerHTML = '<div class="empty-inline"><strong>孚盟尚未连接</strong><p>在系统连接中检查本机配置。</p></div>';
+    elements['customer-meta'].textContent = '孚盟待配置'; return;
+  }
+  if (reset) { state.from = 0; state.customers = []; }
   elements['reload-customers'].disabled = true;
   try {
     const result = await api(`/api/customers?from=${state.from}&size=${state.pageSize}`);
-    state.total = result.total;
-    state.customers.push(...result.items);
-    state.from += result.items.length;
+    state.total = Number(result.total || 0);
+    const existing = new Set(state.customers.map((item) => item.id));
+    state.customers.push(...(result.items || []).filter((item) => !existing.has(item.id)));
+    state.from += (result.items || []).length;
     renderCustomers();
-  } catch (error) {
-    toast(error.message, 'error');
-  } finally {
-    elements['reload-customers'].disabled = false;
-  }
+  } catch (error) { toast(error.message, 'error'); }
+  finally { elements['reload-customers'].disabled = false; }
 }
 
-function contactLabel(contact) {
-  return [contact.name || '未命名', contact.jobRole, contact.email || '无邮箱'].filter(Boolean).join(' · ');
+function makeFact(label, value, className = 'fact') {
+  const container = document.createElement('div'); container.className = className;
+  const name = document.createElement('span'); name.textContent = label;
+  const content = document.createElement('strong'); content.textContent = text(value);
+  container.append(name, content); return container;
 }
 
-async function selectCustomer(customer) {
-  state.selectedCustomer = customer;
-  state.draftBundle = null;
-  renderCustomers();
-  setHidden(elements['empty-state'], true);
-  setHidden(elements['customer-detail'], false);
-  setHidden(elements['draft-result'], true);
-  elements['detail-code'].textContent = customer.billCode || customer.id;
-  elements['detail-name'].textContent = customer.companyName;
-  elements['detail-website'].textContent = customer.website || '未填写官网';
-  elements['detail-website'].removeAttribute('href');
-  if (customer.website) {
-    const href = /^https?:\/\//i.test(customer.website) ? customer.website : `https://${customer.website}`;
-    elements['detail-website'].href = href;
-  }
-  elements['detail-facts'].replaceChildren(
-    makeFact('国家', customer.country || customer.countryId),
-    makeFact('行业', customer.industry),
-    makeFact('最后跟进', customer.lastTrackDate),
-  );
-  elements['contact-select'].replaceChildren(new Option('正在加载联系人...', ''));
-  elements['generate-draft'].disabled = true;
-  if (window.matchMedia('(max-width: 900px)').matches) {
-    elements['customer-detail'].scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
+function contactLabel(contact) { return [contact.name || '未命名', contact.jobRole, contact.email || '无邮箱'].filter(Boolean).join(' · '); }
 
+async function openCustomer(customer) {
+  state.selectedCustomer = customer; state.contacts = []; state.draftBundle = null;
+  elements['drawer-code'].textContent = customer.billCode || customer.id;
+  elements['drawer-name'].textContent = text(customer.companyName, '未命名客户');
+  elements['drawer-website'].textContent = text(customer.website, '未填写官网'); elements['drawer-website'].removeAttribute('href');
+  if (customer.website) elements['drawer-website'].href = /^https?:\/\//i.test(customer.website) ? customer.website : `https://${customer.website}`;
+  elements['drawer-facts'].replaceChildren(makeFact('国家', customer.country || customer.countryId, 'drawer-fact'), makeFact('客户状态', customer.customerState || customer.customerStateId, 'drawer-fact'), makeFact('行业', customer.industry, 'drawer-fact'), makeFact('最后跟进', customer.lastTrackDate, 'drawer-fact'));
+  elements['drawer-contacts'].innerHTML = '<div class="skeleton-row"></div><div class="skeleton-row"></div>';
+  setHidden(elements['customer-drawer'], false); document.body.style.overflow = 'hidden';
   try {
-    const result = await api(`/api/customers/${encodeURIComponent(customer.id)}/contacts`);
-    state.contacts = result.items;
-    elements['contact-select'].replaceChildren(
-      ...state.contacts.map((contact) => new Option(contactLabel(contact), contact.id)),
-    );
-    const preferred = state.contacts.find((contact) => contact.id === customer.mainContactId && contact.email) ||
-      state.contacts.find((contact) => contact.primary && contact.email) ||
-      state.contacts.find((contact) => contact.email);
-    if (preferred) elements['contact-select'].value = preferred.id;
-    elements['generate-draft'].disabled = !preferred || !state.health.capabilities.openai;
-    if (!preferred) toast('这个客户没有带邮箱的联系人', 'error');
-  } catch (error) {
-    toast(error.message, 'error');
-  }
+    const contacts = state.demoMode ? (demoContacts[customer.id] || []) : (await api(`/api/customers/${encodeURIComponent(customer.id)}/contacts`)).items;
+    state.contacts = contacts || [];
+    renderDrawerContacts();
+  } catch (error) { elements['drawer-contacts'].textContent = error.message; toast(error.message, 'error'); }
 }
 
-function addDefinition(list, term, value) {
-  const dt = document.createElement('dt');
-  const dd = document.createElement('dd');
-  dt.textContent = term;
-  dd.textContent = value || '-';
-  list.append(dt, dd);
+function renderDrawerContacts() {
+  if (!state.contacts.length) { elements['drawer-contacts'].innerHTML = '<div class="empty-inline"><strong>没有可用联系人</strong><p>请先在孚盟补充联系人邮箱。</p></div>'; return; }
+  elements['drawer-contacts'].replaceChildren(...state.contacts.map((contact) => {
+    const item = document.createElement('div'); item.className = 'drawer-contact';
+    const name = document.createElement('strong'); name.textContent = text(contact.name, '未命名联系人');
+    const email = document.createElement('span'); email.textContent = text(contact.email, '无邮箱');
+    const role = document.createElement('small'); role.textContent = [contact.jobRole, contact.primary ? '主联系人' : '', contact.emailSource === 'fumeng_contact' ? '孚盟邮箱' : ''].filter(Boolean).join(' · '); item.append(name, email, role); return item;
+  }));
 }
+
+function closeDrawer() { setHidden(elements['customer-drawer'], true); document.body.style.overflow = ''; }
+
+function openReviewForCustomer() {
+  if (!state.selectedCustomer) return;
+  closeDrawer(); goTo('review'); setHidden(elements['review-empty'], true); setHidden(elements['review-workspace'], false); setHidden(elements['draft-result'], true);
+  const customer = state.selectedCustomer;
+  elements['review-customer-name'].textContent = text(customer.companyName);
+  elements['review-customer-facts'].replaceChildren(makeFact('国家', customer.country || customer.countryId), makeFact('状态', customer.customerState || customer.customerStateId), makeFact('行业', customer.industry), makeFact('官网', customer.website));
+  elements['contact-select'].replaceChildren(...state.contacts.map((contact) => new Option(contactLabel(contact), contact.id)));
+  const preferred = state.contacts.find((item) => item.id === customer.mainContactId && item.email) || state.contacts.find((item) => item.primary && item.email) || state.contacts.find((item) => item.email);
+  if (preferred) elements['contact-select'].value = preferred.id;
+  elements['generate-draft'].disabled = !preferred || (!state.demoMode && !state.health?.capabilities?.openai);
+  if (!preferred) toast('这个客户没有带邮箱的联系人，请先在孚盟补充', 'error');
+}
+
+function addDefinition(list, term, value) { const dt = document.createElement('dt'); const dd = document.createElement('dd'); dt.textContent = term; dd.textContent = text(value); list.append(dt, dd); }
+function updateEmailPreview() { elements['preview-subject'].textContent = elements['email-subject'].value.trim() || 'Untitled email'; elements['preview-message'].textContent = elements['email-body'].value.trim(); }
 
 function renderDraft(bundle) {
   const { draft } = bundle;
-  elements['qualification-title'].textContent = draft.qualified ? '建议进入开发队列' : '建议暂缓';
-  elements['qualification-title'].dataset.qualified = String(draft.qualified);
-  elements['qualification-reason'].textContent = draft.qualificationReason;
-  elements['profile-facts'].replaceChildren();
-  addDefinition(elements['profile-facts'], '国家/区域', `${draft.country} / ${draft.region}`);
-  addDefinition(elements['profile-facts'], '行业', draft.industry);
-  addDefinition(elements['profile-facts'], '客户类型', draft.customerType);
-  elements['customer-profile'].textContent = draft.customerProfile;
-  elements['recommended-products'].replaceChildren(
-    ...draft.recommendedProducts.map((product) => {
-      const item = document.createElement('div');
-      item.className = 'product-item';
-      const name = document.createElement('strong');
-      const reason = document.createElement('p');
-      name.textContent = product.name;
-      reason.textContent = product.reason;
-      item.append(name, reason);
-      return item;
-    }),
-  );
-  elements['email-subject'].value = draft.emailSubject;
-  elements['email-body'].value = draft.emailBody;
-  updateEmailPreview();
-  elements['model-name'].textContent = draft.debug?.model || '';
-  const warnings = [...draft.riskFlags, ...(draft.compliance?.issues || [])];
-  elements['draft-warnings'].replaceChildren(
-    ...warnings.map((warning) => {
-      const item = document.createElement('p');
-      item.textContent = warning;
-      return item;
-    }),
-  );
-  elements['sync-status'].textContent = state.demoMode ? '示例模式，不写入飞书' : '尚未写入飞书';
-  elements['sync-feishu'].disabled = state.demoMode;
-  setHidden(elements['draft-result'], false);
-}
-
-function renderDemo() {
-  const { customer, contact } = demoBundle;
-  state.selectedCustomer = customer;
-  state.draftBundle = demoBundle;
-  state.customers = [customer];
-  state.total = 1;
-  renderCustomers();
-  elements['customer-meta'].textContent = '本地示例数据';
-  setHidden(elements['empty-state'], true);
-  setHidden(elements['customer-detail'], false);
-  elements['detail-code'].textContent = customer.billCode;
-  elements['detail-name'].textContent = customer.companyName;
-  elements['detail-website'].textContent = '示例域名';
-  elements['detail-website'].removeAttribute('href');
-  elements['detail-facts'].replaceChildren(
-    makeFact('国家', customer.country),
-    makeFact('行业', customer.industry),
-    makeFact('最后跟进', '-'),
-  );
-  elements['contact-select'].replaceChildren(new Option(contactLabel(contact), contact.id));
-  elements['contact-select'].disabled = true;
-  elements['generate-draft'].disabled = true;
-  renderDraft(demoBundle);
+  elements['qualification-badge'].textContent = draft.qualified ? '建议开发' : '建议暂缓';
+  elements['qualification-title'].textContent = draft.qualified ? '可进入人工审核' : '暂不进入发送队列';
+  elements['qualification-reason'].textContent = text(draft.qualificationReason);
+  elements['profile-facts'].replaceChildren(); addDefinition(elements['profile-facts'], '国家 / 区域', `${text(draft.country)} / ${text(draft.region)}`); addDefinition(elements['profile-facts'], '行业', draft.industry); addDefinition(elements['profile-facts'], '客户类型', draft.customerType);
+  elements['customer-profile'].textContent = text(draft.customerProfile);
+  elements['recommended-products'].replaceChildren(...(draft.recommendedProducts || []).map((product) => { const item = document.createElement('div'); item.className = 'product-item'; const name = document.createElement('strong'); name.textContent = product.name; const reason = document.createElement('p'); reason.textContent = product.reason; item.append(name, reason); return item; }));
+  const warnings = [...(draft.riskFlags || []), ...(draft.compliance?.issues || [])];
+  if (!warnings.length) elements['draft-warnings'].innerHTML = '<p class="no-warning">未发现明显风险，仍需人工核对事实。</p>';
+  else elements['draft-warnings'].replaceChildren(...warnings.map((warning) => { const item = document.createElement('p'); item.textContent = warning; return item; }));
+  elements['email-subject'].value = draft.emailSubject || ''; elements['email-body'].value = draft.emailBody || ''; elements['model-name'].textContent = draft.debug?.model || '';
+  elements['sync-status'].textContent = state.demoMode ? '示例模式，不写入飞书' : '尚未写入飞书'; elements['sync-feishu'].disabled = state.demoMode || !state.health?.capabilities?.feishu;
+  updateEmailPreview(); setHidden(elements['draft-result'], false); renderDashboard();
 }
 
 async function generateDraft() {
   if (!state.selectedCustomer) return;
-  elements['generate-draft'].disabled = true;
-  setHidden(elements['draft-loading'], false);
-  setHidden(elements['draft-result'], true);
+  const contact = state.contacts.find((item) => item.id === elements['contact-select'].value);
+  if (!contact?.email) { toast('请选择带邮箱的联系人', 'error'); return; }
+  elements['generate-draft'].disabled = true; setHidden(elements['draft-loading'], false); setHidden(elements['draft-result'], true);
   try {
-    const bundle = await api('/api/drafts/generate', {
-      method: 'POST',
-      body: JSON.stringify({
-        customerId: state.selectedCustomer.id,
-        contactId: elements['contact-select'].value,
-        researchWebsite: elements['research-website'].checked,
-      }),
-    });
-    state.draftBundle = bundle;
-    renderDraft(bundle);
-    if (!state.health.capabilities.signature) {
-      toast('草稿已生成，但邮件签名仍是占位符', 'info');
-    }
-  } catch (error) {
-    toast(error.message, 'error');
-  } finally {
-    elements['generate-draft'].disabled = false;
-    setHidden(elements['draft-loading'], true);
-  }
-}
-
-async function setupFeishu() {
-  elements['setup-feishu'].disabled = true;
-  try {
-    const result = await api('/api/feishu/schema');
-    toast(`飞书表结构正常：${result.requiredFieldCount} 个必要字段已就绪`, 'success');
-  } catch (error) {
-    toast(error.message, 'error');
-  } finally {
-    elements['setup-feishu'].disabled = false;
-  }
+    const bundle = state.demoMode ? makeDemoDraft(state.selectedCustomer, contact) : await api('/api/drafts/generate', { method: 'POST', body: JSON.stringify({ customerId: state.selectedCustomer.id, contactId: contact.id, researchWebsite: elements['research-website'].checked }) });
+    state.draftBundle = bundle; renderDraft(bundle);
+  } catch (error) { toast(error.message, 'error'); }
+  finally { elements['generate-draft'].disabled = false; setHidden(elements['draft-loading'], true); }
 }
 
 async function syncFeishu() {
-  if (!state.draftBundle) return;
-  state.draftBundle.draft.emailSubject = elements['email-subject'].value.trim();
-  state.draftBundle.draft.emailBody = elements['email-body'].value.trim();
-  elements['sync-feishu'].disabled = true;
-  elements['sync-status'].textContent = '正在写入...';
+  if (!state.draftBundle || state.demoMode) return;
+  state.draftBundle.draft.emailSubject = elements['email-subject'].value.trim(); state.draftBundle.draft.emailBody = elements['email-body'].value.trim();
+  elements['sync-feishu'].disabled = true; elements['sync-status'].textContent = '正在写入飞书...';
   try {
-    const result = await api('/api/feishu/drafts', {
-      method: 'POST',
-      body: JSON.stringify(state.draftBundle),
-    });
-    elements['sync-status'].textContent = `已写入飞书 ${result.record?.record_id || ''}`;
-    toast('草稿已进入飞书审核表', 'success');
-  } catch (error) {
-    elements['sync-status'].textContent = '写入失败';
-    toast(error.message, 'error');
-  } finally {
-    elements['sync-feishu'].disabled = false;
-  }
+    const result = await api('/api/feishu/drafts', { method: 'POST', body: JSON.stringify(state.draftBundle) });
+    elements['sync-status'].textContent = `已写入飞书 ${result.record?.record_id || ''}`; toast('草稿已进入飞书人工审核表', 'success'); await loadQueue();
+  } catch (error) { elements['sync-status'].textContent = '写入失败'; toast(error.message, 'error'); }
+  finally { elements['sync-feishu'].disabled = false; }
+}
+
+function renderSignature() {
+  if (!state.signature) return;
+  const signature = state.signature; elements['signature-team-name'].textContent = signature.teamName; elements['signature-email'].textContent = signature.email; elements['signature-email'].href = `mailto:${signature.email}`; elements['signature-website'].textContent = signature.websiteLabel; elements['signature-website'].href = signature.website;
+}
+
+async function loadQueue() {
+  if (state.demoMode || !state.health?.capabilities?.feishu) { renderQueue(); return; }
+  try { state.queue = await api('/api/feishu/drafts?limit=50'); }
+  catch (error) { if (error.code !== 'NOT_FOUND') toast(`审核记录读取失败：${error.message}`, 'error'); }
+  renderQueue();
+}
+
+function renderQueue() {
+  const summary = state.queue.summary || {};
+  elements['queue-pending'].textContent = String(summary.byReviewStatus?.['待审核'] || 0); elements['queue-approved'].textContent = String(summary.bySendPermission?.allowed || 0);
+  const approved = (state.queue.items || []).filter((item) => item.allowedToSend === true);
+  if (!approved.length) elements['queue-list'].innerHTML = '<strong>队列为空</strong><p>在飞书中审核并允许发送后，邮件会出现在这里。</p>';
+  else elements['queue-list'].replaceChildren(...approved.map((item) => { const row = document.createElement('div'); row.className = 'queue-record'; const company = document.createElement('div'); const name = document.createElement('strong'); name.textContent = text(item.companyName); const recipient = document.createElement('small'); recipient.textContent = text(item.contactEmail); company.append(name, recipient); const subject = document.createElement('small'); subject.textContent = text(item.emailSubject); const status = document.createElement('span'); status.className = 'state-pill eligible'; status.textContent = '已批准'; row.append(company, subject, status); return row; }));
+  renderDashboard();
+}
+
+async function checkHealth() {
+  state.health = state.demoMode ? { capabilities: { fumeng: true, openai: true, feishu: false, signature: true, sending: false, webSearch: false }, model: 'synthetic-preview' } : await api('/api/health');
+  renderSystemStatus();
 }
 
 async function init() {
+  document.querySelectorAll('[data-view]').forEach((button) => button.addEventListener('click', () => goTo(button.dataset.view)));
+  document.querySelectorAll('[data-go]').forEach((button) => button.addEventListener('click', () => goTo(button.dataset.go)));
+  document.querySelectorAll('[data-close-drawer]').forEach((button) => button.addEventListener('click', closeDrawer));
+  const initialView = location.hash.replace('#', ''); goTo(viewNames[initialView] ? initialView : 'dashboard', { updateHash: false });
   try {
-    state.health = await api('/api/health');
-    renderCapabilities();
-    await loadSignature();
-    if (state.demoMode) {
-      renderDemo();
-    } else if (state.health.capabilities.fumeng) {
-      await loadCustomers({ reset: true });
-    }
-  } catch (error) {
-    toast(error.message, 'error');
-  }
+    await checkHealth();
+    if (state.demoMode) state.signature = { teamName: 'MEAN WELL KULON TEAM', email: 'marketing@kulon.com', website: 'https://meanwell-led.com/', websiteLabel: 'meanwell-led.com' };
+    else state.signature = (await api('/api/email/signature')).signature;
+    renderSignature(); await loadCustomers({ reset: true }); await loadQueue();
+  } catch (error) { toast(error.message, 'error'); renderDashboard(); }
 }
 
 elements['reload-customers'].addEventListener('click', () => loadCustomers({ reset: true }));
 elements['load-more'].addEventListener('click', () => loadCustomers());
-elements['generate-draft'].addEventListener('click', generateDraft);
-elements['setup-feishu'].addEventListener('click', setupFeishu);
-elements['sync-feishu'].addEventListener('click', syncFeishu);
-elements['email-subject'].addEventListener('input', updateEmailPreview);
-elements['email-body'].addEventListener('input', updateEmailPreview);
+elements['customer-search'].addEventListener('input', renderCustomers); elements['customer-state-filter'].addEventListener('change', renderCustomers); elements['customer-contact-filter'].addEventListener('change', renderCustomers);
+elements['global-search'].addEventListener('input', (event) => { elements['customer-search'].value = event.target.value; if (event.target.value.trim()) { goTo('customers'); renderCustomers(); } });
+elements['start-pilot'].addEventListener('click', () => goTo('customers'));
+elements['drawer-generate'].addEventListener('click', openReviewForCustomer);
+elements['generate-draft'].addEventListener('click', generateDraft); elements['email-subject'].addEventListener('input', updateEmailPreview); elements['email-body'].addEventListener('input', updateEmailPreview); elements['sync-feishu'].addEventListener('click', syncFeishu);
+elements['refresh-queue'].addEventListener('click', loadQueue); elements['check-integrations'].addEventListener('click', async () => { try { await checkHealth(); toast('连接状态已更新', 'success'); } catch (error) { toast(error.message, 'error'); } });
+window.addEventListener('hashchange', () => goTo(location.hash.replace('#', ''), { updateHash: false }));
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeDrawer(); });
 
 init();

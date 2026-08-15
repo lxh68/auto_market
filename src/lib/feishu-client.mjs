@@ -18,6 +18,92 @@ export const FOLLOWUP_FIELDS = [
   '备注',
 ];
 
+const DEFAULT_DRAFT_LIMIT = 50;
+const MAX_DRAFT_LIMIT = 200;
+
+function fieldText(value) {
+  if (Array.isArray(value)) return value.map(fieldText).join('');
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string' || typeof value === 'number') return String(value);
+  if (typeof value === 'boolean') return value ? '是' : '否';
+  if (typeof value === 'object') {
+    if (value.text !== undefined) return fieldText(value.text);
+    if (value.name !== undefined) return fieldText(value.name);
+    if (value.value !== undefined) return fieldText(value.value);
+    if (value.link !== undefined) return fieldText(value.link);
+  }
+  return '';
+}
+
+function fieldLink(value) {
+  const item = Array.isArray(value) ? value[0] : value;
+  if (item && typeof item === 'object') {
+    return fieldText(item.link || item.url || item.text);
+  }
+  return fieldText(item);
+}
+
+function isAllowedToSend(value) {
+  if (value === true || value === 1) return true;
+  const normalized = fieldText(value).trim().toLowerCase();
+  return ['是', '允许', '允许发送', '已允许', 'yes', 'true', '1'].includes(normalized);
+}
+
+function normalizeTimestamp(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const numeric = Number(value);
+  const date = Number.isFinite(numeric)
+    ? new Date(numeric < 10_000_000_000 ? numeric * 1000 : numeric)
+    : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function recordTimestamp(record) {
+  return Number(record.last_modified_time || record.created_time || 0);
+}
+
+export function normalizeDraftRecord(record) {
+  const fields = record.fields || {};
+  const reviewStatus = fieldText(fields['人工审核状态']).trim() || '未设置';
+  return {
+    recordId: record.record_id || record.id || '',
+    companyName: fieldText(fields['公司名']),
+    customerId: fieldText(fields['孚盟客户ID']),
+    contactId: fieldText(fields['孚盟联系人ID']),
+    contactName: fieldText(fields['联系人姓名']),
+    contactEmail: fieldText(fields['联系人邮箱']),
+    country: fieldText(fields['国家']),
+    customerType: fieldText(fields['客户类型']),
+    website: fieldLink(fields['官网']),
+    customerProfile: fieldText(fields['客户画像']),
+    recommendedProducts: fieldText(fields['AI推荐产品']),
+    emailSubject: fieldText(fields['AI邮件主题']),
+    emailBody: fieldText(fields['AI邮件正文']),
+    reviewStatus,
+    allowedToSend: isAllowedToSend(fields['是否允许发送']),
+    notes: fieldText(fields['备注']),
+    createdAt: normalizeTimestamp(record.created_time),
+    updatedAt: normalizeTimestamp(record.last_modified_time),
+  };
+}
+
+export function summarizeDraftRecords(items) {
+  const byReviewStatus = {};
+  let allowedToSend = 0;
+  for (const item of items) {
+    byReviewStatus[item.reviewStatus] = (byReviewStatus[item.reviewStatus] || 0) + 1;
+    if (item.allowedToSend) allowedToSend += 1;
+  }
+  return {
+    total: items.length,
+    byReviewStatus,
+    bySendPermission: {
+      allowed: allowedToSend,
+      blocked: items.length - allowedToSend,
+    },
+  };
+}
+
 export class FeishuClient {
   constructor(config, { fetchImpl = fetch } = {}) {
     this.config = config;
@@ -109,6 +195,34 @@ export class FeishuClient {
       ok: true,
       fieldCount: existing.length,
       requiredFieldCount: FOLLOWUP_FIELDS.length,
+    };
+  }
+
+  async listDraftRecords({ limit = DEFAULT_DRAFT_LIMIT } = {}) {
+    const parsedLimit = Number.parseInt(limit, 10);
+    const safeLimit = Number.isFinite(parsedLimit)
+      ? Math.min(Math.max(parsedLimit, 1), MAX_DRAFT_LIMIT)
+      : DEFAULT_DRAFT_LIMIT;
+    const records = [];
+    let pageToken = '';
+
+    do {
+      const query = new URLSearchParams({ page_size: '100' });
+      if (pageToken) query.set('page_token', pageToken);
+      const data = await this.request(this.tablePath(`/records?${query}`));
+      const page = data.data || {};
+      records.push(...(page.items || []));
+      pageToken = page.has_more && page.page_token ? page.page_token : '';
+    } while (pageToken);
+
+    const items = records
+      .sort((left, right) => recordTimestamp(right) - recordTimestamp(left))
+      .slice(0, safeLimit)
+      .map(normalizeDraftRecord);
+
+    return {
+      items,
+      summary: summarizeDraftRecords(items),
     };
   }
 

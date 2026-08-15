@@ -23,6 +23,8 @@ const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
 };
 
 function sendJson(response, status, body) {
@@ -95,6 +97,11 @@ async function handleApi(request, response, url) {
 
   if (request.method === 'GET' && url.pathname === '/api/feishu/schema') {
     const result = await feishu.checkDraftFields();
+    return sendJson(response, 200, result);
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/feishu/drafts') {
+    const result = await feishu.listDraftRecords({ limit: url.searchParams.get('limit') });
     return sendJson(response, 200, result);
   }
 

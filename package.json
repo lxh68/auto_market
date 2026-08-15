@@ -1,9 +1,9 @@
 {
-  "name": "b2b-email-marketing-automation",
+  "name": "kulon-marketing-console",
   "version": "2.0.0-alpha.1",
   "private": true,
   "type": "module",
-  "description": "Fumeng + OpenAI + Feishu human-review workflow for B2B outbound email drafts",
+  "description": "Unified KULON console for Fumeng customers, AI-assisted email review, Feishu records, and guarded delivery planning",
   "scripts": {
     "start": "node src/server.mjs",
     "dev": "node --watch src/server.mjs",

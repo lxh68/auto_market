@@ -26,13 +26,15 @@ test('Fumeng client caches token and maps customer/contact records', async () =>
         data:
           body.dictCode === 38
             ? [{ dictionary_value_id: 60, cn_name: '电子电气' }]
-            : [{ dictionary_value_id: 7, cn_name: '电子产品' }],
+            : body.dictCode === 915
+              ? [{ dictionary_value_id: 7, cn_name: '电子产品' }]
+              : [{ dictionary_value_id: 2, cn_name: '意向' }],
       });
     }
     if (url.endsWith('/open-platform-server/pure/get_detail_info')) {
       return jsonResponse({
         code: '0',
-        data: [{ key_id: body.masterKeyId, billCode: 'IN001', custName: 'Test Power', countryId: 155, industry: 60, productRange: 7 }],
+        data: [{ key_id: body.masterKeyId, billCode: 'IN001', custName: 'Test Power', countryId: 155, industry: 60, productRange: 7, custState: 2 }],
       });
     }
     if (body.moduleCode === 'NewBF003') {
@@ -46,7 +48,7 @@ test('Fumeng client caches token and maps customer/contact records', async () =>
       code: '0',
       data: {
         totalNum: 1,
-        list: [{ key_id: '1', billCode: 'IN001', custName: 'Test Power', countryId: 155, industry: 60, productRange: 7 }],
+        list: [{ key_id: '1', billCode: 'IN001', custName: 'Test Power', countryId: 155, industry: 60, productRange: 7, custState: 2 }],
       },
     });
   };
@@ -62,7 +64,10 @@ test('Fumeng client caches token and maps customer/contact records', async () =>
   assert.equal(customers.items[0].country, 'INDIA');
   assert.equal(customers.items[0].industry, '电子电气');
   assert.equal(customers.items[0].productRange, '电子产品');
+  assert.equal(customers.items[0].customerStateId, '2');
+  assert.equal(customers.items[0].customerState, '意向');
   assert.equal(customer.companyName, 'Test Power');
   assert.equal(contacts[0].email, 'anika@example.com');
+  assert.equal(contacts[0].emailSource, 'fumeng_contact');
   assert.equal(authCalls, 1);
 });

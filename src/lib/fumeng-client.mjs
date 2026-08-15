@@ -55,6 +55,7 @@ function mapCustomer(
     inSeaReason: customer.inseaReason || '',
     modifyDate: customer.modifyDate || '',
     ownerContactId: customer.ownerCtId ? String(customer.ownerCtId) : '',
+    ownerName: customer._convert?.ownerCtId || '',
     ownerDepartmentKey: customer.ownerDeptKey ? String(customer.ownerDeptKey) : '',
     remarks: customer.remarks || '',
   };
@@ -145,7 +146,7 @@ export class FumengClient {
     this.countryCache = new Map(
       normalizeArray(result.data).map((country) => [
         String(country.countryid),
-        country.enname || country.cnname || country.shortname || '',
+        country.cnname || country.enname || country.shortname || '',
       ]),
     );
     return this.countryCache;
@@ -165,7 +166,7 @@ export class FumengClient {
     const dictionary = new Map(
       normalizeArray(result.data).map((item) => {
         const id = item.dictionary_value_id ?? item.id;
-        const name = item.en_name || item.cn_name || item.name || '';
+        const name = item.cn_name || item.en_name || item.name || '';
         return [String(id), name];
       }),
     );
@@ -188,6 +189,12 @@ export class FumengClient {
     const pageSize = Math.min(Math.max(Number(size) || 10, 1), 50);
     const offset = Math.max(Number(from) || 0, 0);
     const normalizedScope = ['all', 'private', 'public'].includes(scope) ? scope : 'private';
+    if (normalizedScope !== 'all') {
+      requireConfiguration(
+        { FUMENG_PUBLIC_SEA_OWNER_ID: this.config.publicSeaOwnerId },
+        '孚盟公海客户所属人',
+      );
+    }
     const scopeSelection = normalizedScope === 'all'
       ? {}
       : {
@@ -195,9 +202,9 @@ export class FumengClient {
             link: 0,
             selectionItemList: [
               {
-                fieldId: '1110078',
-                operatorId: '92',
-                itemValue: [normalizedScope === 'public' ? '1' : '0'],
+                fieldId: '1110018',
+                operatorId: normalizedScope === 'public' ? '72' : '73',
+                itemValue: [String(this.config.publicSeaOwnerId)],
               },
             ],
           },

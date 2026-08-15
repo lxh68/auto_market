@@ -41,6 +41,7 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
       baseUrl: (env.FUMENG_BASE_URL || 'https://opengw.fumamx.com').replace(/\/$/, ''),
       appId: env.FUMENG_APP_ID || '',
       appSecret: env.FUMENG_APP_SECRET || '',
+      publicSeaOwnerId: env.FUMENG_PUBLIC_SEA_OWNER_ID || '',
     },
     openai: {
       baseUrl: (env.OPENAI_BASE_URL || '').replace(/\/$/, ''),

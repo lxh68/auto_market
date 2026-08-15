@@ -3,7 +3,7 @@ const state = {
   customers: [],
   total: 0,
   from: 0,
-  pageSize: 20,
+  pageSize: 50,
   selectedCustomer: null,
   contacts: [],
   draftBundle: null,
@@ -13,10 +13,10 @@ const state = {
 };
 
 const demoCustomers = [
-  { id: 'demo-1', billCode: 'IN-26001', companyName: 'Apex Industrial Controls Pvt. Ltd.', website: 'example.invalid', country: 'India', industry: 'Industrial automation', customerStateId: '2', customerState: '意向', mainContactId: 'contact-1', mainContactName: 'Raj Patel', mainContactEmail: 'raj@example.invalid', lastTrackDate: '2026-08-12' },
-  { id: 'demo-2', billCode: 'DE-26008', companyName: 'Nordlicht Power Systems GmbH', website: 'example.invalid', country: 'Germany', industry: 'Electrical distribution', customerStateId: '1', customerState: '线索', mainContactId: 'contact-2', mainContactName: 'Anna Weber', mainContactEmail: 'anna@example.invalid', lastTrackDate: '2026-08-10' },
-  { id: 'demo-3', billCode: 'AE-26012', companyName: 'Orbit Technical Trading LLC', website: '', country: 'United Arab Emirates', industry: 'Power supply trading', customerStateId: '1', customerState: '线索', mainContactId: '', mainContactName: '', mainContactEmail: '', lastTrackDate: '2026-08-08' },
-  { id: 'demo-4', billCode: 'BR-25119', companyName: 'Matriz Engenharia Eletrica', website: 'example.invalid', country: 'Brazil', industry: 'System integration', customerStateId: '3', customerState: '成交', mainContactId: 'contact-4', mainContactName: 'Lucas Silva', mainContactEmail: 'lucas@example.invalid', lastTrackDate: '2026-07-26' },
+  { id: 'demo-1', billCode: 'IN-26001', companyName: 'Apex Industrial Controls Pvt. Ltd.', website: 'example.invalid', ownerName: '公海客户', country: '印度', industry: '工业自动化', customerStateId: '2', customerState: '意向', mainContactId: 'contact-1', mainContactName: 'Raj Patel', mainContactEmail: 'raj@example.invalid', lastTrackDate: '2026-08-12' },
+  { id: 'demo-2', billCode: 'DE-26008', companyName: 'Nordlicht Power Systems GmbH', website: 'example.invalid', ownerName: '公海客户', country: '德国', industry: '电气分销', customerStateId: '1', customerState: '线索', mainContactId: 'contact-2', mainContactName: 'Anna Weber', mainContactEmail: 'anna@example.invalid', lastTrackDate: '2026-08-10' },
+  { id: 'demo-3', billCode: 'AE-26012', companyName: 'Orbit Technical Trading LLC', website: '', ownerName: '亚洲D0', country: '阿联酋', industry: '电源贸易', customerStateId: '1', customerState: '线索', mainContactId: '', mainContactName: '', mainContactEmail: '', lastTrackDate: '2026-08-08' },
+  { id: 'demo-4', billCode: 'BR-25119', companyName: 'Matriz Engenharia Eletrica', website: 'example.invalid', ownerName: '南美D1', country: '巴西', industry: '系统集成', customerStateId: '3', customerState: '成交', mainContactId: 'contact-4', mainContactName: 'Lucas Silva', mainContactEmail: 'lucas@example.invalid', lastTrackDate: '2026-07-26' },
 ];
 
 const demoContacts = {
@@ -56,7 +56,7 @@ function makeDemoDraft(customer, contact) {
 
 const ids = [
   'page-breadcrumb','global-search','nav-customer-count','metric-customers','metric-customer-note','metric-candidates','metric-review','process-customers','process-ai','process-review','priority-list','system-status-list','start-pilot',
-  'reload-customers','customer-search','customer-scope-filter','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
+  'reload-customers','customer-search','customer-scope-filter','customer-owner-filter','customer-country-filter','customer-industry-filter','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
   'review-model','review-empty','review-workspace','review-customer-name','review-customer-facts','contact-select','generate-draft','research-option','research-website','draft-loading','draft-result','qualification-badge','qualification-title','qualification-reason','profile-facts','customer-profile','recommended-products','draft-warnings','model-name','email-subject','email-body','preview-subject','preview-message','signature-team-name','signature-email','signature-website','sync-status','sync-feishu',
   'queue-pending','queue-approved','queue-list','refresh-queue','integration-list','check-integrations',
   'customer-drawer','drawer-code','drawer-name','drawer-website','drawer-facts','drawer-contacts','drawer-generate','toast',
@@ -131,7 +131,7 @@ function renderDashboard() {
       button.type = 'button'; button.className = 'priority-item';
       const company = document.createElement('span'); company.className = 'priority-company';
       const name = document.createElement('strong'); name.textContent = text(customer.companyName, '未命名客户');
-      const code = document.createElement('small'); code.textContent = text(customer.billCode, customer.id); company.append(name, code);
+      const code = document.createElement('small'); code.textContent = [text(customer.billCode, customer.id), customer.ownerName].filter(Boolean).join(' · '); company.append(name, code);
       const location = document.createElement('span'); location.textContent = text(customer.country || customer.countryId);
       const stage = document.createElement('span'); stage.textContent = text(customer.customerState, '线索/意向');
       const rank = document.createElement('b'); rank.textContent = String(index + 1).padStart(2, '0');
@@ -170,39 +170,58 @@ function renderSystemStatus() {
 function filteredCustomers() {
   const query = elements['customer-search'].value.trim().toLowerCase();
   const scopeFilter = elements['customer-scope-filter'].value;
+  const ownerFilter = elements['customer-owner-filter'].value;
+  const countryFilter = elements['customer-country-filter'].value;
+  const industryFilter = elements['customer-industry-filter'].value;
   const stateFilter = elements['customer-state-filter'].value;
   const contactFilter = elements['customer-contact-filter'].value;
   return state.customers.filter((customer) => {
-    const haystack = [customer.companyName, customer.billCode, customer.country, customer.industry, customer.mainContactName].filter(Boolean).join(' ').toLowerCase();
+    const haystack = [customer.companyName, customer.billCode, customer.ownerName, customer.country, customer.industry, customer.mainContactName].filter(Boolean).join(' ').toLowerCase();
     if (query && !haystack.includes(query)) return false;
-    if (state.demoMode && scopeFilter === 'public' && !customer.isPublicSea) return false;
-    if (state.demoMode && scopeFilter === 'private' && customer.isPublicSea) return false;
+    if (state.demoMode && scopeFilter === 'public' && customer.ownerName !== '公海客户') return false;
+    if (state.demoMode && scopeFilter === 'private' && customer.ownerName === '公海客户') return false;
+    if (ownerFilter !== 'all' && customer.ownerName !== ownerFilter) return false;
+    if (countryFilter !== 'all' && customer.country !== countryFilter) return false;
+    if (industryFilter !== 'all' && String(customer.industry) !== industryFilter) return false;
     if (stateFilter === 'eligible' && !customerIsEligible(customer)) return false;
-    if (!['eligible', 'all'].includes(stateFilter) && String(customer.customerStateId) !== stateFilter) return false;
+    if (stateFilter === 'missing' && customer.customerStateId) return false;
+    if (!['eligible', 'all', 'missing'].includes(stateFilter) && String(customer.customerStateId) !== stateFilter) return false;
     if (contactFilter === 'email' && !customer.mainContactEmail) return false;
     if (contactFilter === 'missing' && customer.mainContactEmail) return false;
     return true;
   });
 }
 
+function updateCategoryFilter(id, label, values) {
+  const select = elements[id];
+  const current = select.value;
+  const options = [...new Set(values.filter(Boolean).map(String))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  select.replaceChildren(new Option(label, 'all'), ...options.map((value) => new Option(value, value)));
+  select.value = options.includes(current) ? current : 'all';
+}
+
 function renderCustomers() {
+  updateCategoryFilter('customer-owner-filter', '全部所属人', state.customers.map((item) => item.ownerName));
+  updateCategoryFilter('customer-country-filter', '全部国家/地区', state.customers.map((item) => item.country));
+  updateCategoryFilter('customer-industry-filter', '全部行业', state.customers.map((item) => item.industry));
   const customers = filteredCustomers();
-  elements['customer-meta'].textContent = `显示 ${customers.length} / 已加载 ${state.customers.length}`;
+  elements['customer-meta'].textContent = `显示 ${customers.length} · 已加载 ${state.customers.length} · 实时总量 ${state.total.toLocaleString()}`;
   elements['customer-empty'].classList.toggle('hidden', customers.length > 0);
   elements['customer-table-body'].replaceChildren(...customers.map((customer) => {
     const row = document.createElement('tr');
     const company = document.createElement('td'); company.className = 'company-cell';
     const name = document.createElement('strong'); name.textContent = text(customer.companyName, '未命名客户');
     const code = document.createElement('small'); code.textContent = text(customer.billCode, customer.id); company.append(name, code);
+    const owner = document.createElement('td'); owner.textContent = text(customer.ownerName);
     const country = document.createElement('td'); country.textContent = text(customer.country || customer.countryId);
-    const stateCell = document.createElement('td'); const pill = document.createElement('span'); pill.className = `state-pill ${customerStateClass(customer)}`; pill.textContent = text(customer.customerState, customer.customerStateId); stateCell.append(pill);
+    const stateCell = document.createElement('td'); const pill = document.createElement('span'); pill.className = `state-pill ${customerStateClass(customer)}`; pill.textContent = text(customer.customerState || customer.customerStateId, '未填写'); stateCell.append(pill);
     const industry = document.createElement('td'); industry.textContent = text(customer.industry);
     const contact = document.createElement('td'); contact.className = 'contact-cell';
     const contactName = document.createElement('strong'); contactName.textContent = text(customer.mainContactName, '未填写');
     const email = document.createElement('small'); email.textContent = text(customer.mainContactEmail, '主邮箱待补充'); contact.append(contactName, email);
     const lastTrack = document.createElement('td'); lastTrack.textContent = text(customer.lastTrackDate);
     const actionCell = document.createElement('td'); const action = document.createElement('button'); action.type = 'button'; action.className = 'row-action'; action.title = '查看客户'; action.setAttribute('aria-label', `查看 ${customer.companyName}`); action.textContent = '→'; action.addEventListener('click', () => openCustomer(customer)); actionCell.append(action);
-    row.append(company, country, stateCell, industry, contact, lastTrack, actionCell); row.addEventListener('dblclick', () => openCustomer(customer)); return row;
+    row.append(company, owner, country, stateCell, industry, contact, lastTrack, actionCell); row.addEventListener('dblclick', () => openCustomer(customer)); return row;
   }));
   elements['load-more'].disabled = state.demoMode || state.customers.length >= state.total;
   renderDashboard();
@@ -245,7 +264,7 @@ async function openCustomer(customer) {
   elements['drawer-name'].textContent = text(customer.companyName, '未命名客户');
   elements['drawer-website'].textContent = text(customer.website, '未填写官网'); elements['drawer-website'].removeAttribute('href');
   if (customer.website) elements['drawer-website'].href = /^https?:\/\//i.test(customer.website) ? customer.website : `https://${customer.website}`;
-  elements['drawer-facts'].replaceChildren(makeFact('国家', customer.country || customer.countryId, 'drawer-fact'), makeFact('客户状态', customer.customerState || customer.customerStateId, 'drawer-fact'), makeFact('行业', customer.industry, 'drawer-fact'), makeFact('最后跟进', customer.lastTrackDate, 'drawer-fact'));
+  elements['drawer-facts'].replaceChildren(makeFact('所属人', customer.ownerName, 'drawer-fact'), makeFact('国家/地区', customer.country || customer.countryId, 'drawer-fact'), makeFact('客户状态', customer.customerState || customer.customerStateId || '未填写', 'drawer-fact'), makeFact('行业', customer.industry, 'drawer-fact'), makeFact('最后跟进', customer.lastTrackDate, 'drawer-fact'));
   elements['drawer-contacts'].innerHTML = '<div class="skeleton-row"></div><div class="skeleton-row"></div>';
   setHidden(elements['customer-drawer'], false); document.body.style.overflow = 'hidden';
   try {
@@ -272,7 +291,7 @@ function openReviewForCustomer() {
   closeDrawer(); goTo('review'); setHidden(elements['review-empty'], true); setHidden(elements['review-workspace'], false); setHidden(elements['draft-result'], true);
   const customer = state.selectedCustomer;
   elements['review-customer-name'].textContent = text(customer.companyName);
-  elements['review-customer-facts'].replaceChildren(makeFact('国家', customer.country || customer.countryId), makeFact('状态', customer.customerState || customer.customerStateId), makeFact('行业', customer.industry), makeFact('官网', customer.website));
+  elements['review-customer-facts'].replaceChildren(makeFact('所属人', customer.ownerName), makeFact('国家/地区', customer.country || customer.countryId), makeFact('客户状态', customer.customerState || customer.customerStateId || '未填写'), makeFact('行业', customer.industry), makeFact('官网', customer.website));
   elements['contact-select'].replaceChildren(...state.contacts.map((contact) => new Option(contactLabel(contact), contact.id)));
   const preferred = state.contacts.find((item) => item.id === customer.mainContactId && item.email) || state.contacts.find((item) => item.primary && item.email) || state.contacts.find((item) => item.email);
   if (preferred) elements['contact-select'].value = preferred.id;
@@ -363,7 +382,7 @@ async function init() {
 
 elements['reload-customers'].addEventListener('click', () => loadCustomers({ reset: true }));
 elements['load-more'].addEventListener('click', () => loadCustomers());
-elements['customer-search'].addEventListener('input', renderCustomers); elements['customer-state-filter'].addEventListener('change', renderCustomers); elements['customer-contact-filter'].addEventListener('change', renderCustomers);
+elements['customer-search'].addEventListener('input', renderCustomers); elements['customer-owner-filter'].addEventListener('change', renderCustomers); elements['customer-country-filter'].addEventListener('change', renderCustomers); elements['customer-industry-filter'].addEventListener('change', renderCustomers); elements['customer-state-filter'].addEventListener('change', renderCustomers); elements['customer-contact-filter'].addEventListener('change', renderCustomers);
 elements['customer-scope-filter'].addEventListener('change', () => loadCustomers({ reset: true }));
 elements['global-search'].addEventListener('input', (event) => { elements['customer-search'].value = event.target.value; if (event.target.value.trim()) { goTo('customers'); renderCustomers(); } });
 elements['start-pilot'].addEventListener('click', () => goTo('customers'));

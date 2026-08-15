@@ -19,7 +19,7 @@ test('Fumeng client caches token and maps customer/contact records', async () =>
       return jsonResponse({ code: '0', data: [{ accessToken: 'token', companyId: 930261 }] });
     }
     if (url.endsWith('/bill-server/pure/getControlValue')) {
-      return jsonResponse({ code: '0', data: [{ countryid: 155, enname: 'INDIA' }] });
+      return jsonResponse({ code: '0', data: [{ countryid: 155, cnname: '印度', enname: 'INDIA' }] });
     }
     if (url.endsWith('/bill-server/pure/getControlData')) {
       return jsonResponse({
@@ -50,12 +50,12 @@ test('Fumeng client caches token and maps customer/contact records', async () =>
       code: '0',
       data: {
         totalNum: 1,
-        list: [{ key_id: '1', billCode: 'IN001', custName: 'Test Power', countryId: 155, industry: 60, productRange: 7, custState: 2, seasFlag: 0, seasGroup: 1 }],
+        list: [{ key_id: '1', billCode: 'IN001', custName: 'Test Power', countryId: 155, industry: 60, productRange: 7, custState: 2, seasFlag: 0, seasGroup: 1, ownerCtId: 13284664, _convert: { ownerCtId: '公海客户' } }],
       },
     });
   };
   const client = new FumengClient(
-    { baseUrl: 'https://fumeng.example', appId: 'app', appSecret: 'secret' },
+    { baseUrl: 'https://fumeng.example', appId: 'app', appSecret: 'secret', publicSeaOwnerId: '13284664' },
     { fetchImpl },
   );
 
@@ -63,17 +63,18 @@ test('Fumeng client caches token and maps customer/contact records', async () =>
   const customer = await client.getCustomer('1');
   const contacts = await client.listContacts('1');
 
-  assert.equal(customers.items[0].country, 'INDIA');
+  assert.equal(customers.items[0].country, '印度');
   assert.equal(customers.items[0].industry, '电子电气');
   assert.equal(customers.items[0].productRange, '电子产品');
   assert.equal(customers.items[0].customerStateId, '2');
   assert.equal(customers.items[0].customerState, '意向');
   assert.equal(customers.items[0].isPublicSea, false);
   assert.equal(customers.items[0].publicSeaGroupId, '1');
+  assert.equal(customers.items[0].ownerName, '公海客户');
   assert.deepEqual(customerListBody.seniorSelection.selectionItemList[0], {
-    fieldId: '1110078',
-    operatorId: '92',
-    itemValue: ['0'],
+    fieldId: '1110018',
+    operatorId: '73',
+    itemValue: ['13284664'],
   });
   assert.equal(customer.companyName, 'Test Power');
   assert.equal(contacts[0].email, 'anika@example.com');
@@ -95,7 +96,7 @@ test('Fumeng customer list can query the public sea scope server-side', async ()
     return jsonResponse({ code: '0', data: { totalNum: 0, list: [] } });
   };
   const client = new FumengClient(
-    { baseUrl: 'https://fumeng.example', appId: 'app', appSecret: 'secret' },
+    { baseUrl: 'https://fumeng.example', appId: 'app', appSecret: 'secret', publicSeaOwnerId: '13284664' },
     { fetchImpl },
   );
 
@@ -103,8 +104,35 @@ test('Fumeng customer list can query the public sea scope server-side', async ()
 
   assert.equal(result.scope, 'public');
   assert.deepEqual(selection.selectionItemList[0], {
-    fieldId: '1110078',
-    operatorId: '92',
-    itemValue: ['1'],
+    fieldId: '1110018',
+    operatorId: '72',
+    itemValue: ['13284664'],
+  });
+});
+
+test('Fumeng customer list can exclude the public sea owner server-side', async () => {
+  let selection;
+  const fetchImpl = async (url, options) => {
+    const body = JSON.parse(options.body);
+    if (url.endsWith('/auth-server/open/acquire_token')) {
+      return jsonResponse({ code: '0', data: [{ accessToken: 'token', companyId: 930261 }] });
+    }
+    if (url.endsWith('/bill-server/pure/getControlValue') || url.endsWith('/bill-server/pure/getControlData')) {
+      return jsonResponse({ code: '0', data: [] });
+    }
+    selection = body.seniorSelection;
+    return jsonResponse({ code: '0', data: { totalNum: 0, list: [] } });
+  };
+  const client = new FumengClient(
+    { baseUrl: 'https://fumeng.example', appId: 'app', appSecret: 'secret', publicSeaOwnerId: '13284664' },
+    { fetchImpl },
+  );
+
+  await client.listCustomers({ scope: 'private' });
+
+  assert.deepEqual(selection.selectionItemList[0], {
+    fieldId: '1110018',
+    operatorId: '73',
+    itemValue: ['13284664'],
   });
 });

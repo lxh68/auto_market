@@ -136,22 +136,23 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
 .safety-notice strong { font-size: 12px; }
 .safety-notice p { margin: 4px 0 0; font-size: 10px; line-height: 1.5; }
 
-.filter-bar { display: grid; grid-template-columns: minmax(220px, 1fr) 130px 150px 140px auto; align-items: center; gap: 10px; margin-bottom: 12px; }
+.filter-bar { display: grid; grid-template-columns: minmax(220px, 1.4fr) repeat(6,minmax(120px,.7fr)); align-items: center; gap: 10px; margin-bottom: 12px; }
 .table-search { min-height: 38px; padding: 8px 11px; background: var(--surface); }
 select, input, textarea { color: var(--ink); background: #fff; border: 1px solid var(--line-strong); border-radius: 4px; outline: none; }
 select:focus, input:focus, textarea:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(18,101,72,.09); }
 select { min-height: 38px; padding: 7px 10px; }
-.filter-result { color: var(--muted); font-size: 11px; text-align: right; }
+.filter-result { grid-column: 1 / -1; color: var(--muted); font-size: 11px; text-align: right; }
 .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
-.data-table { width: 100%; min-width: 900px; border-collapse: collapse; }
+.data-table { width: 100%; min-width: 1050px; border-collapse: collapse; }
 .data-table th { padding: 11px 14px; color: var(--muted); background: #f4f6f5; border-bottom: 1px solid var(--line); font-size: 10px; font-weight: 700; text-align: left; }
 .data-table td { padding: 14px; border-bottom: 1px solid var(--line); font-size: 11px; vertical-align: middle; }
+.data-table th:nth-child(2), .data-table td:nth-child(2) { width: 90px; white-space: nowrap; }
 .data-table tbody tr:last-child td { border-bottom: 0; }
 .data-table tbody tr:hover { background: #fafcfb; }
 .company-cell strong, .company-cell small, .contact-cell strong, .contact-cell small { display: block; }
 .company-cell strong, .contact-cell strong { font-size: 12px; }
 .company-cell small, .contact-cell small { margin-top: 4px; color: var(--muted); font-size: 9px; }
-.state-pill { display: inline-flex; padding: 4px 7px; border-radius: 3px; font-size: 10px; font-weight: 700; }
+.state-pill { display: inline-flex; padding: 4px 7px; border-radius: 3px; font-size: 10px; font-weight: 700; white-space: nowrap; }
 .state-pill.eligible { color: var(--green-dark); background: var(--green-soft); }
 .state-pill.closed { color: var(--muted); background: #e9edeb; }
 .state-pill.blocked { color: var(--red); background: var(--red-soft); }
@@ -166,9 +167,10 @@ select { min-height: 38px; padding: 7px 10px; }
 @keyframes drawerIn { from { transform: translateX(30px); opacity: .5; } }
 .drawer-close { position: absolute; top: 18px; right: 19px; width: 34px; height: 34px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 50%; font-size: 22px; line-height: 1; }
 .drawer-panel > h2 { margin: 0 45px 7px 0; font-size: 22px; }
-.drawer-panel > a { display: block; color: var(--green); font-size: 11px; text-decoration: none; }
+.drawer-panel > a { display: block; color: var(--green); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; text-decoration: none; }
 .drawer-facts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1px; margin: 24px 0; background: var(--line); border: 1px solid var(--line); }
 .drawer-fact { padding: 13px; background: #fff; }
+.drawer-fact:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .drawer-fact span, .drawer-fact strong { display: block; }
 .drawer-fact span { color: var(--muted); font-size: 9px; }
 .drawer-fact strong { margin-top: 4px; font-size: 11px; }
@@ -186,7 +188,7 @@ select { min-height: 38px; padding: 7px 10px; }
 .empty-workspace h2 { margin: 16px 0 7px; font-size: 18px; }
 .empty-workspace p { max-width: 390px; margin: 0 0 18px; color: var(--muted); font-size: 12px; }
 .review-context { padding: 20px; margin-bottom: 14px; }
-.fact-strip { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); margin-bottom: 16px; background: var(--line); border: 1px solid var(--line); gap: 1px; }
+.fact-strip { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); margin-bottom: 16px; background: var(--line); border: 1px solid var(--line); gap: 1px; }
 .fact { padding: 12px; background: #fff; }
 .fact span, .fact strong { display: block; }
 .fact span { color: var(--muted); font-size: 9px; }

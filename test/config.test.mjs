@@ -13,6 +13,10 @@ test('relay configuration defaults to chat completions', () => {
       OPENAI_MODEL: 'relay-model',
       BREVO_API_KEY: 'brevo-key',
       BREVO_WEBHOOK_TOKEN: 'webhook-token',
+      APOLLO_API_KEY: 'apollo-key',
+      AUTOMATION_TOKEN: 'automation-token',
+      FUMENG_WRITEBACK_ENABLED: 'true',
+      EMAIL_SENDING_ENABLED: 'true',
     },
   });
 
@@ -23,7 +27,11 @@ test('relay configuration defaults to chat completions', () => {
   assert.equal(getCapabilityStatus(config).signature, true);
   assert.equal(getCapabilityStatus(config).brevo, true);
   assert.equal(getCapabilityStatus(config).deliveryTracking, true);
-  assert.equal(getCapabilityStatus(config).sending, false);
+  assert.equal(getCapabilityStatus(config).apollo, true);
+  assert.equal(getCapabilityStatus(config).fumengWriteback, true);
+  assert.equal(getCapabilityStatus(config).automation, true);
+  assert.equal(getCapabilityStatus(config).sending, true);
+  assert.equal(config.marketing.dailySendLimit, 10);
 });
 
 test('signature configuration uses the approved team identity and supports overrides', () => {

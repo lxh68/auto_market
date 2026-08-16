@@ -6,18 +6,30 @@ import { fileURLToPath } from 'node:url';
 import { createConfig, getCapabilityStatus } from './config.mjs';
 import { AppError } from './lib/errors.mjs';
 import { buildEmailHtml, getPublicSignature } from './lib/email-composer.mjs';
-import { DeliveryStore } from './lib/delivery-store.mjs';
+import { DELIVERY_STATUS, DeliveryStore, normalizeBrevoEvent } from './lib/delivery-store.mjs';
+import { ApolloClient } from './lib/apollo-client.mjs';
+import { BrevoClient } from './lib/brevo-client.mjs';
 import { FeishuClient } from './lib/feishu-client.mjs';
 import { FumengClient } from './lib/fumeng-client.mjs';
+import { MarketingStore } from './lib/marketing-store.mjs';
 import { OpenAIClient } from './lib/openai-client.mjs';
 import { DraftService } from './services/draft-service.mjs';
+import { EnrichmentService } from './services/enrichment-service.mjs';
+import { MarketingService } from './services/marketing-service.mjs';
 
 const config = createConfig();
 const fumeng = new FumengClient(config.fumeng);
+const apollo = new ApolloClient(config.apollo);
 const openai = new OpenAIClient(config.openai);
 const feishu = new FeishuClient(config.feishu);
+const brevo = new BrevoClient(config.brevo);
 const drafts = new DraftService({ fumeng, openai, sales: config.sales });
 const delivery = new DeliveryStore({ databasePath: path.resolve(config.brevo.databasePath) });
+const marketingStore = new MarketingStore({ databasePath: path.resolve(config.marketing.databasePath) });
+const enrichment = new EnrichmentService({ apollo, fumeng, marketing: marketingStore, config });
+const marketing = new MarketingService({
+  fumeng, enrichment, drafts, marketing: marketingStore, brevo, config,
+});
 const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 
 const MIME_TYPES = {
@@ -54,6 +66,29 @@ async function readBody(request) {
     return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch {
     throw new AppError('请求不是有效 JSON', { status: 400, code: 'INVALID_JSON' });
+  }
+}
+
+function tokenMatches(candidate, expected) {
+  if (!candidate || !expected) return false;
+  const left = Buffer.from(String(candidate));
+  const right = Buffer.from(String(expected));
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+function requireAutomationAccess(request) {
+  if (!config.marketing.automationToken) {
+    throw new AppError('n8n 自动化 Token 尚未配置', {
+      status: 503,
+      code: 'AUTOMATION_NOT_CONFIGURED',
+    });
+  }
+  const authorization = String(request.headers.authorization || '');
+  const bearer = authorization.toLowerCase().startsWith('bearer ')
+    ? authorization.slice(7).trim()
+    : '';
+  if (!tokenMatches(bearer, config.marketing.automationToken)) {
+    throw new AppError('n8n 自动化请求未授权', { status: 401, code: 'UNAUTHORIZED' });
   }
 }
 
@@ -94,6 +129,13 @@ async function handleApi(request, response, url) {
     });
   }
 
+  if (request.method === 'GET' && url.pathname === '/api/marketing') {
+    return sendJson(response, 200, marketingStore.getDashboard({
+      limit: url.searchParams.get('limit'),
+      status: url.searchParams.get('status'),
+    }));
+  }
+
   if (request.method === 'POST' && url.pathname === '/api/webhooks/brevo') {
     if (!config.brevo.webhookToken) {
       throw new AppError('Brevo Webhook 尚未配置', {
@@ -106,13 +148,42 @@ async function handleApi(request, response, url) {
       ? authorization.slice(7).trim()
       : '';
     const candidate = bearer || String(request.headers['x-brevo-webhook-token'] || '').trim();
-    const expected = Buffer.from(config.brevo.webhookToken);
-    const received = Buffer.from(candidate);
-    if (!candidate || received.length !== expected.length || !crypto.timingSafeEqual(received, expected)) {
+    if (!tokenMatches(candidate, config.brevo.webhookToken)) {
       throw new AppError('Brevo Webhook 鉴权失败', { status: 401, code: 'UNAUTHORIZED' });
     }
-    const result = delivery.ingest(await readBody(request));
+    const body = await readBody(request);
+    const result = delivery.ingest(body);
+    for (const payload of Array.isArray(body) ? body : [body]) {
+      const event = normalizeBrevoEvent(payload);
+      if (event && DELIVERY_STATUS[event.eventType]?.stop && event.email) {
+        marketingStore.suppress(event.email, event.eventType, 'brevo_webhook');
+      }
+    }
     return sendJson(response, 202, { ok: true, ...result });
+  }
+
+  if (url.pathname.startsWith('/api/automation/')) {
+    requireAutomationAccess(request);
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/automation/candidates') {
+    const result = await marketing.listCandidates({ limit: url.searchParams.get('limit') });
+    return sendJson(response, 200, result);
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/automation/prepare') {
+    const body = await readBody(request);
+    const result = await marketing.prepareCustomer({
+      customerId: body.customerId,
+      researchWebsite: Boolean(body.researchWebsite),
+    });
+    return sendJson(response, 200, result);
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/automation/send-due') {
+    const body = await readBody(request);
+    const result = await marketing.sendDue({ limit: body.limit });
+    return sendJson(response, 200, result);
   }
 
   if (request.method === 'POST' && url.pathname === '/api/email/preview') {
@@ -203,6 +274,8 @@ const server = http.createServer(async (request, response) => {
 });
 
 server.listen(config.server.port, config.server.host, () => {
-  console.log(`V2 review service: http://${config.server.host}:${config.server.port}`);
-  console.log('Email sending and Fumeng write-back are disabled in this version.');
+  console.log(`KULON marketing service: http://${config.server.host}:${config.server.port}`);
+  console.log(`Apollo: ${config.apollo.apiKey ? 'configured' : 'waiting for API key'}`);
+  console.log(`Fumeng write-back: ${config.fumeng.writebackEnabled ? 'enabled' : 'disabled'}`);
+  console.log(`Email sending: ${config.brevo.sendingEnabled ? 'enabled' : 'disabled'}`);
 });

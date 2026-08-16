@@ -81,6 +81,10 @@ function mapContact(contact) {
     emailSource: contact.mailAddress ? 'fumeng_contact' : '',
     whatsapp: contact.whatsapp || contact.realWp || '',
     linkedin: contact.linkedin || '',
+    remarks: contact.remarks || '',
+    ownerContactId: contact.ownerCtId ? String(contact.ownerCtId) : '',
+    ownerDepartmentKey: contact.ownerDeptKey ? String(contact.ownerDeptKey) : '',
+    customerId: contact.custId ? String(contact.custId) : '',
     modifyDate: contact.modifyDate || '',
   };
 }
@@ -192,6 +196,121 @@ export class FumengClient {
       this.getDictionary(7).catch(() => new Map()),
     ]);
     return { countries, industries, productRanges, customerStates };
+  }
+
+  assertWritebackEnabled() {
+    if (!this.config.writebackEnabled) {
+      throw new AppError('孚盟回填开关尚未开启', {
+        status: 409,
+        code: 'FUMENG_WRITEBACK_DISABLED',
+      });
+    }
+  }
+
+  async updateFields(moduleCode, keyId, fields) {
+    this.assertWritebackEnabled();
+    const modify = Object.fromEntries(
+      Object.entries(fields || {}).filter(([, value]) => value !== undefined && value !== null && value !== ''),
+    );
+    if (!String(keyId || '').trim() || !Object.keys(modify).length) {
+      throw new AppError('孚盟字段更新缺少 keyId 或可写字段', {
+        status: 400,
+        code: 'VALIDATION_ERROR',
+      });
+    }
+    const token = await this.getAccessToken();
+    const result = await this.post(
+      '/bill-server/pure/modifyStructFieldData',
+      { keyId: String(keyId), modify, moduleCode, subModifyList: [] },
+      token,
+    );
+    return { keyId: String(keyId), fields: modify, data: result.data };
+  }
+
+  async updateCustomerFields(customerId, fields) {
+    const allowed = ['web', 'countryId', 'industry', 'productRange'];
+    const safe = Object.fromEntries(Object.entries(fields || {}).filter(([key]) => allowed.includes(key)));
+    return this.updateFields('NewBF001', customerId, safe);
+  }
+
+  async updateContactFields(contactId, fields) {
+    const allowed = ['contName', 'mailAddress', 'jobs', 'linkedin', 'remarks'];
+    const safe = Object.fromEntries(Object.entries(fields || {}).filter(([key]) => allowed.includes(key)));
+    return this.updateFields('NewBF003', contactId, safe);
+  }
+
+  async addContact(customer, contact) {
+    this.assertWritebackEnabled();
+    if (!customer?.id || !customer?.companyName || !customer?.ownerContactId || !customer?.ownerDepartmentKey) {
+      throw new AppError('孚盟新增联系人缺少客户主键、公司名、所属人或所属部门', {
+        status: 422,
+        code: 'FUMENG_CONTACT_OWNER_MISSING',
+      });
+    }
+    if (!contact?.name || !contact?.email) {
+      throw new AppError('孚盟新增联系人缺少姓名或邮箱', {
+        status: 400,
+        code: 'VALIDATION_ERROR',
+      });
+    }
+    const token = await this.getAccessToken();
+    const ownerCtId = String(customer.ownerContactId);
+    const ownerDeptKey = String(customer.ownerDepartmentKey);
+    const record = {
+      custId: String(customer.id),
+      custOwner: ownerCtId,
+      custName: customer.companyName,
+      contName: contact.name,
+      mailAddress: String(contact.email).trim().toLowerCase(),
+      jobs: contact.jobRole || '',
+      linkedin: contact.linkedin || '',
+      remarks: contact.remarks || '',
+      primaryContact: 0,
+      workStatus: 1,
+      ownerCtId,
+      ownerDeptKey,
+    };
+    const result = await this.post(
+      '/bill-server/pure/add_one',
+      { moduleCode: 'NewBF003', optCode: 'otNew', bill: { 1: [record] } },
+      token,
+    );
+    return { id: String(result.data || ''), ...mapContact({ ...record, key_id: result.data }) };
+  }
+
+  async addEmailFollowup({ customer, contact, subject, sentAt, messageId }) {
+    this.assertWritebackEnabled();
+    if (!customer?.id || !customer?.ownerContactId || !customer?.ownerDepartmentKey || !contact?.id) {
+      throw new AppError('孚盟邮件跟进缺少客户、所属人或联系人信息', {
+        status: 422,
+        code: 'FUMENG_FOLLOWUP_FIELDS_MISSING',
+      });
+    }
+    const token = await this.getAccessToken();
+    const timestamp = new Date(sentAt || Date.now()).toISOString().replace('T', ' ').slice(0, 19);
+    const record = {
+      custId: String(customer.id),
+      custName: customer.companyName,
+      custOwner: String(customer.ownerContactId),
+      contId: String(contact.id),
+      contName: contact.name,
+      ownerCtId: String(customer.ownerContactId),
+      ownerDeptKey: String(customer.ownerDepartmentKey),
+      sourceId: String(customer.id),
+      sourceCode: customer.billCode || '',
+      sourceModule: 'NewBF001',
+      trackDate: timestamp,
+      trackContent: `AI 营销邮件已发送\n主题：${subject}\nBrevo Message ID：${messageId}`,
+      nextTrackDate: '',
+      nextTrackDesc: '等待客户回复',
+      ...(this.config.emailTrackModeId ? { trackMode: String(this.config.emailTrackModeId) } : {}),
+    };
+    const result = await this.post(
+      '/bill-server/pure/add_one',
+      { moduleCode: 'NewBF004', optCode: 'otNew', bill: { 1: [record] } },
+      token,
+    );
+    return { id: String(result.data || '') };
   }
 
   async listCustomers({ from = 0, size = 10, scope = 'private', sortBy = 'modified', sortDirection = 'desc' } = {}) {

@@ -26,7 +26,7 @@
         </nav>
         <div class="sidebar-bottom">
           <button class="nav-item" type="button" data-view="integrations" aria-label="系统连接"><span class="nav-icon" aria-hidden="true">⚙</span><span>系统连接</span></button>
-          <div class="operator"><span class="operator-avatar">KT</span><span><strong>KULON TEAM</strong><small><i></i>人工审核模式</small></span></div>
+          <div class="operator"><span class="operator-avatar">KT</span><span><strong>KULON TEAM</strong><small><i></i>基础自动营销</small></span></div>
         </div>
       </aside>
 
@@ -48,15 +48,15 @@
             <div class="metric-grid" aria-label="营销关键指标">
               <article class="metric-card"><div class="metric-label"><span>孚盟客户</span><i class="metric-icon green">◎</i></div><strong id="metric-customers">-</strong><small id="metric-customer-note">正在读取孚盟</small></article>
               <article class="metric-card"><div class="metric-label"><span>可营销候选</span><i class="metric-icon amber">✓</i></div><strong id="metric-candidates">-</strong><small>线索 / 意向，已排除成交与拒联</small></article>
-              <article class="metric-card"><div class="metric-label"><span>待人工审核</span><i class="metric-icon blue">✦</i></div><strong id="metric-review">0</strong><small>AI 草稿不会自动发出</small></article>
-              <article class="metric-card"><div class="metric-label"><span>今日已发送</span><i class="metric-icon gray">→</i></div><strong><span id="metric-sent">0</span> <em>/ 10</em></strong><small>试运行限额，发送功能尚未启用</small></article>
+              <article class="metric-card"><div class="metric-label"><span>待发送队列</span><i class="metric-icon blue">→</i></div><strong id="metric-review">0</strong><small>已通过自动质量检查</small></article>
+              <article class="metric-card"><div class="metric-label"><span>今日已发送</span><i class="metric-icon gray">→</i></div><strong><span id="metric-sent">0</span> <em>/ 10</em></strong><small>由环境变量控制试运行限额</small></article>
             </div>
             <section class="process-section">
-              <div class="section-heading"><div><p class="eyebrow">工作流程</p><h2>当前营销流程</h2></div><span class="mode-label">人工审核 · 安全模式</span></div>
+              <div class="section-heading"><div><p class="eyebrow">工作流程</p><h2>当前营销流程</h2></div><span class="mode-label">n8n 调度 · 自动检查</span></div>
               <div class="process-track">
                 <button class="process-step is-ready" type="button" data-go="customers"><span class="step-number">1</span><span><strong>孚盟客户</strong><small>筛选线索与意向客户</small></span><b id="process-customers">-</b></button><span class="process-arrow">›</span>
-                <button class="process-step" type="button" data-go="review"><span class="step-number">2</span><span><strong>AI 分析</strong><small>画像、产品和轻量开发信</small></span><b id="process-ai">0</b></button><span class="process-arrow">›</span>
-                <button class="process-step" type="button" data-go="review"><span class="step-number">3</span><span><strong>人工审核</strong><small>逐封确认内容与收件人</small></span><b id="process-review">0</b></button><span class="process-arrow">›</span>
+                <button class="process-step" type="button" data-go="queue"><span class="step-number">2</span><span><strong>Apollo 补全</strong><small>公司、联系人与已验证邮箱</small></span><b id="process-ai">0</b></button><span class="process-arrow">›</span>
+                <button class="process-step" type="button" data-go="queue"><span class="step-number">3</span><span><strong>AI 生成</strong><small>自动质检后进入队列</small></span><b id="process-review">0</b></button><span class="process-arrow">›</span>
                 <button class="process-step" type="button" data-go="queue"><span class="step-number">4</span><span><strong>定时发送</strong><small>按客户当地工作时间</small></span><b>0</b></button><span class="process-arrow">›</span>
                 <button class="process-step" type="button" data-go="queue"><span class="step-number">5</span><span><strong>结果追踪</strong><small>送达、退信、回复与停止</small></span><b id="process-results">0</b></button>
               </div>
@@ -65,7 +65,7 @@
               <section class="work-section"><div class="section-heading compact"><div><p class="eyebrow">下一步</p><h2>优先处理</h2></div><button class="text-button" type="button" data-go="customers">查看全部 <span>→</span></button></div><div id="priority-list" class="priority-list"><div class="skeleton-row"></div><div class="skeleton-row"></div><div class="skeleton-row"></div></div></section>
               <aside class="activity-section"><div class="section-heading compact"><div><p class="eyebrow">系统状态</p><h2>运行状态</h2></div></div><div id="system-status-list" class="status-list"></div><button class="button button-secondary full-width" type="button" data-go="integrations">检查所有连接</button></aside>
             </div>
-            <div class="safety-notice"><span class="notice-icon">!</span><div><strong>试运行护栏已开启</strong><p>首批只选择 10 个真实客户，每封邮件必须人工批准。回复、退信、退订或投诉后将停止后续触达。</p></div><button class="text-button" type="button" data-go="queue">查看规则 →</button></div>
+            <div class="safety-notice"><span class="notice-icon">!</span><div><strong>试运行护栏已开启</strong><p>首批每日最多 10 封，一家公司一个联系人。退信、退订或投诉后自动停止，客户回复由你在邮箱中手动处理。</p></div><button class="text-button" type="button" data-go="queue">查看规则 →</button></div>
           </section>
 
           <section id="view-customers" class="view" data-view-panel="customers">
@@ -89,9 +89,9 @@
           </section>
 
           <section id="view-queue" class="view" data-view-panel="queue">
-            <div class="page-heading"><div><p class="eyebrow">发送控制</p><h1>发送队列</h1><p>审核通过的邮件将在这里排期，n8n 负责后台执行。</p></div><span class="mode-label muted">发送功能暂未启用</span></div>
-            <div class="queue-summary"><div><span>待审核</span><strong id="queue-pending">0</strong></div><div><span>已批准</span><strong id="queue-approved">0</strong></div><div><span>已发送</span><strong id="delivery-total">0</strong></div><div><span>已送达</span><strong id="delivery-delivered">0</strong></div><div><span>已打开</span><strong id="delivery-opened">0</strong></div><div><span>异常 / 停止</span><strong id="delivery-failed">0</strong></div></div>
-            <section class="queue-board"><div class="queue-rules"><div class="section-heading compact"><div><p class="eyebrow">试运行规则</p><h2>发送护栏</h2></div></div><ul><li><span>每日试运行上限</span><strong>10 封</strong></li><li><span>同一公司</span><strong>每天最多 1 封</strong></li><li><span>首封后等待</span><strong>4-5 个工作日</strong></li><li><span>停止条件</span><strong>回复 / 退信 / 退订 / 投诉</strong></li></ul></div><div class="queue-list-section"><div class="section-heading compact"><div><p class="eyebrow">已批准草稿</p><h2>待发送邮件</h2></div><button id="refresh-queue" class="text-button" type="button">刷新</button></div><div id="queue-list" class="empty-inline"><strong>队列为空</strong><p>在飞书中审核并允许发送后，邮件会出现在这里。</p></div></div></section>
+            <div class="page-heading"><div><p class="eyebrow">发送控制</p><h1>发送队列</h1><p>Apollo 补全、孚盟回填和 AI 质检通过后自动排期，n8n 负责后台执行。</p></div><span class="mode-label muted">环境开关控制发送</span></div>
+            <div class="queue-summary"><div><span>已补全</span><strong id="queue-pending">0</strong></div><div><span>待发送</span><strong id="queue-approved">0</strong></div><div><span>已发送</span><strong id="delivery-total">0</strong></div><div><span>已送达</span><strong id="delivery-delivered">0</strong></div><div><span>已打开</span><strong id="delivery-opened">0</strong></div><div><span>异常 / 停止</span><strong id="delivery-failed">0</strong></div></div>
+            <section class="queue-board"><div class="queue-rules"><div class="section-heading compact"><div><p class="eyebrow">试运行规则</p><h2>发送护栏</h2></div></div><ul><li><span>每日试运行上限</span><strong>10 封</strong></li><li><span>同一公司</span><strong>首轮只发 1 人</strong></li><li><span>客户冷却期</span><strong>7 天</strong></li><li><span>停止条件</span><strong>退信 / 退订 / 投诉</strong></li></ul></div><div class="queue-list-section"><div class="section-heading compact"><div><p class="eyebrow">自动化队列</p><h2>营销任务</h2></div><button id="refresh-queue" class="text-button" type="button">刷新</button></div><div id="queue-list" class="empty-inline"><strong>队列为空</strong><p>n8n 准备完成首个客户后，任务会出现在这里。</p></div></div></section>
             <section class="delivery-panel">
               <div class="section-heading compact"><div><p class="eyebrow">Brevo 实时事件</p><h2>邮件状态</h2></div><div class="delivery-tools"><span id="delivery-webhook-state" class="connection-chip">检查中</span><select id="delivery-status-filter" aria-label="筛选邮件状态"><option value="all">全部状态</option><option value="delivered">已送达</option><option value="opened">已打开</option><option value="clicked">已点击</option><option value="soft_bounce">软退信</option><option value="hard_bounce">硬退信</option><option value="blocked">被拦截</option><option value="spam">垃圾邮件投诉</option><option value="unsubscribed">已退订</option><option value="error">发送错误</option></select><button id="refresh-delivery" class="button button-secondary" type="button"><span aria-hidden="true">↻</span>刷新状态</button></div></div>
               <div class="delivery-list-header"><span>邮件 / 收件人</span><span>当前状态</span><span>最后更新</span><span>事件</span></div>
@@ -106,23 +106,23 @@
           </section>
 
           <section id="view-guide" class="view" data-view-panel="guide">
-            <div class="page-heading"><div><p class="eyebrow">操作指南</p><h1>使用说明</h1><p>首批 10 个客户按下面顺序试运行，所有邮件保持人工审核。</p></div><span class="mode-label">当前版本 · 只读与审核</span></div>
+            <div class="page-heading"><div><p class="eyebrow">操作指南</p><h1>使用说明</h1><p>首批每日 10 个客户，先验证基础营销链路和收件效果。</p></div><span class="mode-label">基础自动营销</span></div>
             <div class="guide-layout">
               <section class="guide-main">
                 <div class="section-heading compact"><div><p class="eyebrow">日常流程</p><h2>一次完整操作</h2></div></div>
                 <ol class="guide-steps">
-                  <li><span>1</span><div><strong>进入客户池</strong><p>点击“同步孚盟”，优先查看状态为线索或意向、并且已有联系人邮箱的客户。</p><button class="text-button" type="button" data-go="customers">打开客户池 →</button></div></li>
-                  <li><span>2</span><div><strong>核对公司与联系人</strong><p>打开客户详情，确认公司、国家、行业、官网和收件邮箱。每家公司一次只选择一个联系人。</p></div></li>
-                  <li><span>3</span><div><strong>生成 AI 草稿</strong><p>进入 AI 审核中心，由中转站模型生成客户画像、产品建议和首封轻量开发信。</p></div></li>
-                  <li><span>4</span><div><strong>人工修改并提交飞书</strong><p>逐项检查客户事实、主题、正文、产品推荐和风险提示，确认后提交到飞书审核表。</p></div></li>
-                  <li><span>5</span><div><strong>批准后进入发送队列</strong><p>当前发送功能仍关闭。正式启用后，只有飞书中明确批准并允许发送的记录才会进入 n8n。</p><button class="text-button" type="button" data-go="queue">查看发送护栏 →</button></div></li>
+                  <li><span>1</span><div><strong>孚盟筛选客户</strong><p>n8n 读取“公海客户”所属人下的线索和意向客户，自动排除成交、停业和拒联。</p></div></li>
+                  <li><span>2</span><div><strong>Apollo 补全并回填</strong><p>匹配公司、搜索合适联系人、解锁已验证邮箱，只将新增或空白字段回填孚盟。</p></div></li>
+                  <li><span>3</span><div><strong>AI 生成与自动质检</strong><p>中转站模型生成首封开发信，系统检查收件人、事实、占位符、字数和合规状态。</p></div></li>
+                  <li><span>4</span><div><strong>n8n 按时区发送</strong><p>邮件进入客户当地工作时间队列，Brevo 从 marketing@kulon.com 发送。</p></div></li>
+                  <li><span>5</span><div><strong>查看收件结果</strong><p>网页展示送达、打开、点击和退信。客户回复后，你直接在企业邮箱中判断是否继续跟进。</p><button class="text-button" type="button" data-go="queue">查看发送队列 →</button></div></li>
                 </ol>
               </section>
 
               <aside class="guide-side">
                 <section>
                   <p class="eyebrow">试运行检查</p><h2>10 客户试运行</h2>
-                  <ul class="checklist"><li><span>✓</span>仅选择线索或意向客户</li><li><span>✓</span>确认邮箱来自孚盟联系人</li><li><span>✓</span>每家公司只联系一个人</li><li><span>✓</span>逐封检查 AI 草稿</li><li><span>✓</span>回复、退信或退订后停止</li></ul>
+                  <ul class="checklist"><li><span>✓</span>仅选择线索或意向客户</li><li><span>✓</span>优先使用 Apollo 已验证邮箱</li><li><span>✓</span>每家公司只联系一个人</li><li><span>✓</span>每日最多 10 封</li><li><span>✓</span>退信、退订或投诉后停止</li></ul>
                 </section>
                 <section>
                   <p class="eyebrow">数据边界</p><h2>孚盟数据范围</h2>
@@ -138,7 +138,7 @@
           </section>
 
           <section id="view-integrations" class="view" data-view-panel="integrations">
-            <div class="page-heading"><div><p class="eyebrow">系统健康</p><h1>系统连接</h1><p>只显示连接状态，不在网页中暴露或编辑密钥。</p></div><button id="check-integrations" class="button button-secondary" type="button">重新检查</button></div><div id="integration-list" class="integration-list"></div><div class="architecture-band"><div><span>数据源</span><strong>孚盟 CRM</strong></div><i>→</i><div><span>业务控制台</span><strong>KULON Marketing</strong></div><i>→</i><div><span>智能分析</span><strong>OpenAI 兼容中转站</strong></div><i>→</i><div><span>审核记录</span><strong>飞书多维表格</strong></div><i>→</i><div><span>后台发送</span><strong>n8n + Brevo</strong></div></div>
+            <div class="page-heading"><div><p class="eyebrow">系统健康</p><h1>系统连接</h1><p>只显示连接状态，不在网页中暴露或编辑密钥。</p></div><button id="check-integrations" class="button button-secondary" type="button">重新检查</button></div><div id="integration-list" class="integration-list"></div><div class="architecture-band"><div><span>数据源</span><strong>孚盟 CRM</strong></div><i>→</i><div><span>客户补全</span><strong>Apollo</strong></div><i>→</i><div><span>内容生成</span><strong>OpenAI 兼容中转站</strong></div><i>→</i><div><span>后台调度</span><strong>n8n</strong></div><i>→</i><div><span>发送与追踪</span><strong>Brevo</strong></div></div>
           </section>
         </main>
       </div>

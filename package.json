@@ -13,7 +13,10 @@
     "brevo:tunnel": "node scripts/run-brevo-tunnel.mjs",
     "start:tracking": "node scripts/start-tracking-stack.mjs",
     "smoke:fumeng": "node scripts/fumeng-smoke-test.mjs",
-    "smoke:relay": "node scripts/relay-smoke-test.mjs"
+    "smoke:relay": "node scripts/relay-smoke-test.mjs",
+    "smoke:apollo": "node scripts/apollo-smoke-test.mjs",
+    "n8n:validate": "node scripts/validate-n8n-workflows.mjs",
+    "n8n:prepare-import": "node scripts/prepare-n8n-import.mjs"
   },
   "engines": {
     "node": ">=22.13"

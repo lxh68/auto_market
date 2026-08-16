@@ -1,0 +1,297 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+const ACTIVE_STATUSES = ['queued', 'retry', 'processing', 'sent'];
+
+function clean(value) {
+  return value === undefined || value === null ? '' : String(value).trim();
+}
+
+function email(value) {
+  return clean(value).replace(/^mailto:/i, '').toLowerCase();
+}
+
+function parseJson(value, fallback) {
+  try { return value ? JSON.parse(value) : fallback; } catch { return fallback; }
+}
+
+function mapJob(row) {
+  return {
+    id: row.id,
+    campaign: row.campaign,
+    customerId: row.customer_id,
+    contactId: row.contact_id,
+    companyName: row.company_name,
+    contactName: row.contact_name,
+    email: row.email,
+    country: row.country,
+    timeZone: row.time_zone,
+    subject: row.subject,
+    htmlContent: row.html_content,
+    textContent: row.text_content,
+    status: row.status,
+    score: Number(row.score),
+    scheduledAt: row.scheduled_at,
+    attempts: Number(row.attempts),
+    maxAttempts: Number(row.max_attempts),
+    messageId: row.message_id,
+    failureReason: row.failure_reason,
+    apollo: parseJson(row.apollo_json, {}),
+    draft: parseJson(row.draft_json, {}),
+    writeback: parseJson(row.writeback_json, {}),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    sentAt: row.sent_at,
+  };
+}
+
+function mapPublicJob(row) {
+  const job = mapJob(row);
+  return {
+    id: job.id,
+    campaign: job.campaign,
+    customerId: job.customerId,
+    contactId: job.contactId,
+    companyName: job.companyName,
+    contactName: job.contactName,
+    email: job.email,
+    country: job.country,
+    timeZone: job.timeZone,
+    subject: job.subject,
+    status: job.status,
+    score: job.score,
+    scheduledAt: job.scheduledAt,
+    attempts: job.attempts,
+    messageId: job.messageId,
+    failureReason: job.failureReason,
+    createdAt: job.createdAt,
+    updatedAt: job.updatedAt,
+    sentAt: job.sentAt,
+  };
+}
+
+export class MarketingStore {
+  constructor({ databasePath }) {
+    fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+    this.db = new DatabaseSync(databasePath);
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS marketing_jobs (
+        id TEXT PRIMARY KEY, campaign TEXT NOT NULL, dedupe_key TEXT NOT NULL UNIQUE,
+        customer_id TEXT NOT NULL, contact_id TEXT NOT NULL DEFAULT '', company_name TEXT NOT NULL,
+        contact_name TEXT NOT NULL DEFAULT '', email TEXT NOT NULL, country TEXT NOT NULL DEFAULT '',
+        time_zone TEXT NOT NULL DEFAULT 'UTC', subject TEXT NOT NULL, html_content TEXT NOT NULL,
+        text_content TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, score INTEGER NOT NULL DEFAULT 0,
+        scheduled_at TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 3,
+        message_id TEXT NOT NULL DEFAULT '', failure_reason TEXT NOT NULL DEFAULT '',
+        apollo_json TEXT NOT NULL DEFAULT '{}', draft_json TEXT NOT NULL DEFAULT '{}',
+        writeback_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        sent_at TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS marketing_jobs_due_idx ON marketing_jobs(status, scheduled_at);
+      CREATE INDEX IF NOT EXISTS marketing_jobs_customer_idx ON marketing_jobs(customer_id, created_at);
+      CREATE INDEX IF NOT EXISTS marketing_jobs_email_idx ON marketing_jobs(email, created_at);
+      CREATE TABLE IF NOT EXISTS marketing_suppressions (
+        email TEXT PRIMARY KEY, reason TEXT NOT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS enrichment_runs (
+        id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, company_name TEXT NOT NULL,
+        status TEXT NOT NULL, confidence INTEGER NOT NULL DEFAULT 0, contact_email TEXT NOT NULL DEFAULT '',
+        contact_name TEXT NOT NULL DEFAULT '', apollo_org_id TEXT NOT NULL DEFAULT '',
+        apollo_person_id TEXT NOT NULL DEFAULT '', changes_json TEXT NOT NULL DEFAULT '[]',
+        details_json TEXT NOT NULL DEFAULT '{}', error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS enrichment_customer_idx ON enrichment_runs(customer_id, created_at);
+      CREATE TABLE IF NOT EXISTS marketing_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, event TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+        FOREIGN KEY(job_id) REFERENCES marketing_jobs(id)
+      );
+    `);
+  }
+
+  suppress(recipient, reason, source = 'system') {
+    const normalized = email(recipient);
+    if (!normalized) return;
+    this.db.prepare(`
+      INSERT INTO marketing_suppressions(email, reason, source, created_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(email) DO UPDATE SET reason = excluded.reason, source = excluded.source,
+        created_at = excluded.created_at
+    `).run(normalized, clean(reason) || 'stopped', clean(source), new Date().toISOString());
+    this.db.prepare(`
+      UPDATE marketing_jobs SET status = 'cancelled', failure_reason = ?, updated_at = ?
+      WHERE email = ? AND status IN ('queued', 'retry')
+    `).run(`Suppressed: ${clean(reason) || 'stopped'}`, new Date().toISOString(), normalized);
+  }
+
+  isSuppressed(recipient) {
+    return Boolean(this.db.prepare('SELECT 1 FROM marketing_suppressions WHERE email = ?').get(email(recipient)));
+  }
+
+  canContact({ customerId, recipient, cooldownDays = 7 }) {
+    const normalized = email(recipient);
+    if (!normalized || this.isSuppressed(normalized)) return false;
+    const cutoff = new Date(Date.now() - Number(cooldownDays) * 86_400_000).toISOString();
+    const placeholders = ACTIVE_STATUSES.map(() => '?').join(',');
+    return !this.db.prepare(`
+      SELECT 1 FROM marketing_jobs
+      WHERE (customer_id = ? OR email = ?) AND status IN (${placeholders}) AND created_at >= ? LIMIT 1
+    `).get(clean(customerId), normalized, ...ACTIVE_STATUSES, cutoff);
+  }
+
+  hasRecentCustomerJob(customerId, cooldownDays = 7) {
+    const cutoff = new Date(Date.now() - Number(cooldownDays) * 86_400_000).toISOString();
+    const placeholders = ACTIVE_STATUSES.map(() => '?').join(',');
+    return Boolean(this.db.prepare(`
+      SELECT 1 FROM marketing_jobs WHERE customer_id = ? AND status IN (${placeholders})
+      AND created_at >= ? LIMIT 1
+    `).get(clean(customerId), ...ACTIVE_STATUSES, cutoff));
+  }
+
+  enqueue(input) {
+    const now = new Date().toISOString();
+    const campaign = clean(input.campaign) || 'initial_outreach_v1';
+    const normalizedEmail = email(input.email);
+    const dedupeKey = crypto.createHash('sha256')
+      .update([campaign, clean(input.customerId), normalizedEmail].join('|')).digest('hex');
+    const existing = this.db.prepare('SELECT * FROM marketing_jobs WHERE dedupe_key = ?').get(dedupeKey);
+    if (existing) return { created: false, job: mapJob(existing) };
+    const id = crypto.randomUUID();
+    this.db.prepare(`
+      INSERT INTO marketing_jobs (
+        id, campaign, dedupe_key, customer_id, contact_id, company_name, contact_name, email,
+        country, time_zone, subject, html_content, text_content, status, score, scheduled_at,
+        max_attempts, apollo_json, draft_json, writeback_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, campaign, dedupeKey, clean(input.customerId), clean(input.contactId), clean(input.companyName),
+      clean(input.contactName), normalizedEmail, clean(input.country), clean(input.timeZone) || 'UTC',
+      clean(input.subject), clean(input.htmlContent), clean(input.textContent), clean(input.status) || 'queued',
+      Number(input.score) || 0, clean(input.scheduledAt) || now, Number(input.maxAttempts) || 3,
+      JSON.stringify(input.apollo || {}), JSON.stringify(input.draft || {}),
+      JSON.stringify(input.writeback || {}), now, now,
+    );
+    this.addEvent(id, 'queued', `Scheduled for ${clean(input.scheduledAt) || now}`);
+    return { created: true, job: this.getJob(id) };
+  }
+
+  getJob(id) {
+    const row = this.db.prepare('SELECT * FROM marketing_jobs WHERE id = ?').get(clean(id));
+    return row ? mapJob(row) : null;
+  }
+
+  addEvent(jobId, event, detail = '') {
+    this.db.prepare('INSERT INTO marketing_events(job_id, event, detail, created_at) VALUES (?, ?, ?, ?)')
+      .run(clean(jobId), clean(event), clean(detail), new Date().toISOString());
+  }
+
+  reserveDue({ limit = 10, dailyLimit = 10, now = new Date() } = {}) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 10, 1), 50);
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    const sentToday = Number(this.db.prepare(
+      "SELECT COUNT(*) AS count FROM marketing_jobs WHERE status = 'sent' AND sent_at >= ?",
+    ).get(start.toISOString()).count);
+    const available = Math.max(Math.min(safeLimit, Number(dailyLimit) - sentToday), 0);
+    if (!available) return [];
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const rows = this.db.prepare(`
+        SELECT j.* FROM marketing_jobs j
+        LEFT JOIN marketing_suppressions s ON s.email = j.email
+        WHERE j.status IN ('queued', 'retry') AND j.scheduled_at <= ? AND s.email IS NULL
+        ORDER BY j.scheduled_at ASC, j.created_at ASC LIMIT ?
+      `).all(now.toISOString(), available);
+      const update = this.db.prepare(
+        "UPDATE marketing_jobs SET status = 'processing', attempts = attempts + 1, updated_at = ? WHERE id = ?",
+      );
+      for (const row of rows) update.run(new Date().toISOString(), row.id);
+      this.db.exec('COMMIT');
+      return rows.map((row) => mapJob({ ...row, status: 'processing', attempts: Number(row.attempts) + 1 }));
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  markSent(id, messageId, sentAt = new Date().toISOString()) {
+    this.db.prepare(`
+      UPDATE marketing_jobs SET status = 'sent', message_id = ?, sent_at = ?, failure_reason = '', updated_at = ?
+      WHERE id = ?
+    `).run(clean(messageId), sentAt, sentAt, clean(id));
+    this.addEvent(id, 'sent', messageId);
+    return this.getJob(id);
+  }
+
+  markFailed(id, error, { retryDelayMinutes = 30 } = {}) {
+    const job = this.getJob(id);
+    if (!job) return null;
+    const retry = job.attempts < job.maxAttempts;
+    const scheduledAt = retry
+      ? new Date(Date.now() + Number(retryDelayMinutes) * 60_000).toISOString()
+      : job.scheduledAt;
+    this.db.prepare(`
+      UPDATE marketing_jobs SET status = ?, failure_reason = ?, scheduled_at = ?, updated_at = ? WHERE id = ?
+    `).run(retry ? 'retry' : 'failed', clean(error?.message || error), scheduledAt, new Date().toISOString(), clean(id));
+    this.addEvent(id, retry ? 'retry' : 'failed', clean(error?.message || error));
+    return this.getJob(id);
+  }
+
+  markCancelled(id, reason) {
+    this.db.prepare(`
+      UPDATE marketing_jobs SET status = 'cancelled', failure_reason = ?, updated_at = ? WHERE id = ?
+    `).run(clean(reason), new Date().toISOString(), clean(id));
+    this.addEvent(id, 'cancelled', clean(reason));
+    return this.getJob(id);
+  }
+
+  recordEnrichment(input) {
+    const id = crypto.randomUUID();
+    const createdAt = new Date().toISOString();
+    this.db.prepare(`
+      INSERT INTO enrichment_runs (
+        id, customer_id, company_name, status, confidence, contact_email, contact_name,
+        apollo_org_id, apollo_person_id, changes_json, details_json, error, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, clean(input.customerId), clean(input.companyName), clean(input.status), Number(input.confidence) || 0,
+      email(input.contactEmail), clean(input.contactName), clean(input.apolloOrgId), clean(input.apolloPersonId),
+      JSON.stringify(input.changes || []), JSON.stringify(input.details || {}), clean(input.error), createdAt,
+    );
+    return { id, createdAt };
+  }
+
+  getDashboard({ limit = 100, status = '' } = {}) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
+    const rows = status
+      ? this.db.prepare('SELECT * FROM marketing_jobs WHERE status = ? ORDER BY updated_at DESC LIMIT ?').all(clean(status), safeLimit)
+      : this.db.prepare('SELECT * FROM marketing_jobs ORDER BY updated_at DESC LIMIT ?').all(safeLimit);
+    const byStatus = Object.fromEntries(this.db.prepare(
+      'SELECT status, COUNT(*) AS count FROM marketing_jobs GROUP BY status',
+    ).all().map((row) => [row.status, Number(row.count)]));
+    const enrichments = this.db.prepare(
+      'SELECT * FROM enrichment_runs ORDER BY created_at DESC LIMIT ?',
+    ).all(Math.min(safeLimit, 100)).map((row) => ({
+      id: row.id, customerId: row.customer_id, companyName: row.company_name, status: row.status,
+      confidence: Number(row.confidence), contactEmail: row.contact_email, contactName: row.contact_name,
+      changes: parseJson(row.changes_json, []), error: row.error, createdAt: row.created_at,
+    }));
+    return {
+      summary: {
+        total: Number(this.db.prepare('SELECT COUNT(*) AS count FROM marketing_jobs').get().count),
+        queued: (byStatus.queued || 0) + (byStatus.retry || 0),
+        sent: byStatus.sent || 0,
+        failed: byStatus.failed || 0,
+        suppressed: Number(this.db.prepare('SELECT COUNT(*) AS count FROM marketing_suppressions').get().count),
+        enriched: Number(this.db.prepare("SELECT COUNT(*) AS count FROM enrichment_runs WHERE status = 'enriched'").get().count),
+        byStatus,
+      },
+      items: rows.map(mapPublicJob),
+      enrichments,
+    };
+  }
+
+  close() { this.db.close(); }
+}

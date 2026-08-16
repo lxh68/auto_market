@@ -10,7 +10,7 @@ const state = {
   contacts: [],
   draftBundle: null,
   signature: null,
-  queue: { items: [], summary: { total: 0, byReviewStatus: {}, bySendPermission: { allowed: 0, blocked: 0 } } },
+  queue: { items: [], enrichments: [], summary: { total: 0, queued: 0, sent: 0, failed: 0, enriched: 0, suppressed: 0, byStatus: {} } },
   delivery: { summary: { total: 0, sentToday: 0, delivered: 0, opened: 0, failed: 0, stopped: 0 }, items: [], webhookConfigured: false, publicUrlConfigured: false },
   demoMode: new URLSearchParams(window.location.search).get('demo') === '1',
 };
@@ -91,11 +91,13 @@ const viewNames = { dashboard: '营销总览', customers: '客户池', review: '
 const sortLabels = { company: '公司', owner: '所属人', country: '国家/地区', state: '客户状态', industry: '行业', contact: '主联系人', lastTrack: '最后跟进' };
 const capabilityInfo = [
   { key: 'fumeng', name: '孚盟 CRM', symbol: 'FM', detail: '客户与联系人数据源' },
+  { key: 'apollo', name: 'Apollo', symbol: 'AP', detail: '公司、联系人与邮箱补全' },
+  { key: 'fumengWriteback', name: '孚盟回填', symbol: '↺', detail: '只回填空字段和新联系人' },
   { key: 'openai', name: 'AI 中转站', symbol: 'AI', detail: 'OpenAI 兼容模型，用于画像和邮件草稿' },
-  { key: 'feishu', name: '飞书多维表格', symbol: 'FS', detail: '人工审核记录与跟进镜像' },
   { key: 'deliveryTracking', name: 'Brevo 状态回传', symbol: 'BR', detail: '送达、打开、点击、退信与停止事件' },
   { key: 'signature', name: '邮件身份', symbol: '@', detail: 'marketing@kulon.com 与团队签名' },
-  { key: 'sending', name: 'n8n + Brevo', symbol: '→', detail: '异步排期、发送与事件回传' },
+  { key: 'automation', name: 'n8n 调度', symbol: 'N8', detail: '定时选客、补全、排队与触发发送' },
+  { key: 'sending', name: 'Brevo 发送', symbol: '→', detail: '发送开关和每日限额均已配置时才可执行' },
 ];
 
 async function api(path, options = {}) {
@@ -147,11 +149,12 @@ function renderDashboard() {
   elements['metric-customers'].textContent = state.total ? state.total.toLocaleString() : state.customers.length.toLocaleString();
   elements['metric-customer-note'].textContent = state.demoMode ? '示例数据，不读取孚盟' : `当前已加载 ${state.customers.length} 条`;
   elements['metric-candidates'].textContent = eligible.length.toLocaleString();
-  const pendingReviews = state.queue.summary?.byReviewStatus?.['待审核'] || 0;
-  elements['metric-review'].textContent = String(pendingReviews || (state.draftBundle ? 1 : 0));
+  const queued = state.queue.summary?.queued || 0;
+  const attention = state.queue.summary?.byStatus?.needs_attention || 0;
+  elements['metric-review'].textContent = String(queued);
   elements['process-customers'].textContent = String(eligible.length);
-  elements['process-ai'].textContent = state.draftBundle ? '1' : '0';
-  elements['process-review'].textContent = String(pendingReviews);
+  elements['process-ai'].textContent = String(state.queue.summary?.enriched || 0);
+  elements['process-review'].textContent = String(queued + attention);
   elements['metric-sent'].textContent = String(state.delivery.summary?.sentToday || 0);
   elements['process-results'].textContent = String(state.delivery.summary?.eventTotal || 0);
   elements['nav-customer-count'].textContent = String(state.customers.length);
@@ -193,7 +196,7 @@ function renderSystemStatus() {
     const identity = document.createElement('div');
     const title = document.createElement('strong'); title.textContent = item.name;
     const sub = document.createElement('small'); sub.textContent = item.key === 'openai' ? text(state.health.model, item.detail) : item.detail; identity.append(title, sub);
-    const description = document.createElement('p'); description.textContent = ready ? '配置完整，服务可调用。' : item.key === 'sending' ? '将在试运行审核通过后启用。' : '请在本机 .env 中完成配置。';
+    const description = document.createElement('p'); description.textContent = ready ? '配置完整，服务可调用。' : item.key === 'sending' ? '正式发送开关仍关闭。' : '请在本机 .env 中完成配置。';
     const status = document.createElement('span'); status.className = `connection-state ${ready ? 'ready' : 'missing'}`; status.textContent = ready ? '● 已连接' : '○ 未连接';
     row.append(symbol, identity, description, status); return row;
   }));
@@ -404,18 +407,34 @@ function renderSignature() {
 }
 
 async function loadQueue() {
-  if (state.demoMode || !state.health?.capabilities?.feishu) { renderQueue(); return; }
-  try { state.queue = await api('/api/feishu/drafts?limit=50'); }
-  catch (error) { if (error.code !== 'NOT_FOUND') toast(`审核记录读取失败：${error.message}`, 'error'); }
+  if (state.demoMode) { renderQueue(); return; }
+  try { state.queue = await api('/api/marketing?limit=100'); }
+  catch (error) { toast(`营销队列读取失败：${error.message}`, 'error'); }
   renderQueue();
 }
 
 function renderQueue() {
   const summary = state.queue.summary || {};
-  elements['queue-pending'].textContent = String(summary.byReviewStatus?.['待审核'] || 0); elements['queue-approved'].textContent = String(summary.bySendPermission?.allowed || 0);
-  const approved = (state.queue.items || []).filter((item) => item.allowedToSend === true);
-  if (!approved.length) elements['queue-list'].innerHTML = '<strong>队列为空</strong><p>在飞书中审核并允许发送后，邮件会出现在这里。</p>';
-  else elements['queue-list'].replaceChildren(...approved.map((item) => { const row = document.createElement('div'); row.className = 'queue-record'; const company = document.createElement('div'); const name = document.createElement('strong'); name.textContent = text(item.companyName); const recipient = document.createElement('small'); recipient.textContent = text(item.contactEmail); company.append(name, recipient); const subject = document.createElement('small'); subject.textContent = text(item.emailSubject); const status = document.createElement('span'); status.className = 'state-pill eligible'; status.textContent = '已批准'; row.append(company, subject, status); return row; }));
+  elements['queue-pending'].textContent = String(summary.enriched || 0);
+  elements['queue-approved'].textContent = String(summary.queued || 0);
+  const jobs = state.queue.items || [];
+  const statusLabels = {
+    queued: '待发送', retry: '等待重试', processing: '发送中', sent: '已发送',
+    needs_attention: '自动检查未通过', failed: '发送失败', cancelled: '已取消',
+  };
+  if (!jobs.length) elements['queue-list'].innerHTML = '<strong>队列为空</strong><p>n8n 准备完成首个客户后，任务会出现在这里。</p>';
+  else elements['queue-list'].replaceChildren(...jobs.map((item) => {
+    const row = document.createElement('div'); row.className = 'queue-record';
+    const company = document.createElement('div');
+    const name = document.createElement('strong'); name.textContent = text(item.companyName);
+    const recipient = document.createElement('small'); recipient.textContent = [item.contactName, item.email].filter(Boolean).join(' · '); company.append(name, recipient);
+    const subject = document.createElement('small'); subject.textContent = `${text(item.subject)} · ${text(item.timeZone, 'UTC')} · ${formatEventTime(item.scheduledAt)}`;
+    const status = document.createElement('span');
+    const blocked = ['failed', 'cancelled', 'needs_attention'].includes(item.status);
+    status.className = `state-pill ${blocked ? 'blocked' : 'eligible'}`;
+    status.textContent = statusLabels[item.status] || item.status;
+    row.append(company, subject, status); return row;
+  }));
   renderDashboard();
 }
 
@@ -485,7 +504,7 @@ async function loadDelivery() {
 }
 
 async function checkHealth() {
-  state.health = state.demoMode ? { capabilities: { fumeng: true, openai: true, feishu: false, signature: true, sending: false, webSearch: false }, model: 'synthetic-preview' } : await api('/api/health');
+  state.health = state.demoMode ? { capabilities: { fumeng: true, apollo: true, fumengWriteback: true, openai: true, deliveryTracking: true, automation: true, signature: true, sending: false, webSearch: false }, model: 'synthetic-preview' } : await api('/api/health');
   renderSystemStatus();
 }
 

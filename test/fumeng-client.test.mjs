@@ -150,3 +150,36 @@ test('Fumeng customer list can exclude the public sea owner server-side', async 
     itemValue: ['13284664'],
   });
 });
+
+test('Fumeng write-back only sends allowed fields and creates an attached contact', async () => {
+  const requests = [];
+  const fetchImpl = async (url, options) => {
+    const body = JSON.parse(options.body);
+    if (url.endsWith('/auth-server/open/acquire_token')) {
+      return jsonResponse({ code: '0', data: [{ accessToken: 'token', companyId: 1 }] });
+    }
+    requests.push({ url, body });
+    return jsonResponse({ code: '0', data: url.endsWith('/add_one') ? 'contact-new' : true });
+  };
+  const client = new FumengClient({
+    baseUrl: 'https://fumeng.example', appId: 'app', appSecret: 'secret',
+    publicSeaOwnerId: 'owner', writebackEnabled: true,
+  }, { fetchImpl });
+
+  await client.updateCustomerFields('customer-1', { web: 'https://example.com', custName: 'blocked' });
+  const contact = await client.addContact({
+    id: 'customer-1', companyName: 'Example', ownerContactId: 'owner-1', ownerDepartmentKey: 'dept-1',
+  }, {
+    name: 'Alex Buyer', email: 'Alex@Example.com', jobRole: 'Purchasing Manager',
+    linkedin: 'https://linkedin.example/alex', remarks: 'Data source: Apollo',
+  });
+
+  assert.deepEqual(requests[0].body.modify, { web: 'https://example.com' });
+  assert.equal(requests[0].body.moduleCode, 'NewBF001');
+  const added = requests[1].body.bill['1'][0];
+  assert.equal(added.custId, 'customer-1');
+  assert.equal(added.ownerCtId, 'owner-1');
+  assert.equal(added.ownerDeptKey, 'dept-1');
+  assert.equal(added.mailAddress, 'alex@example.com');
+  assert.equal(contact.id, 'contact-new');
+});

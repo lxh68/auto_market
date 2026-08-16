@@ -87,7 +87,6 @@ function parseDraft(outputText, responseId) {
   try {
     const draft = JSON.parse(text);
     validateDraft(draft, responseId);
-    draft.reviewRequired = true;
     return draft;
   } catch {
     throw new AppError('大模型中转站返回的草稿不是有效 JSON', {

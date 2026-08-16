@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { ApolloClient, normalizeDomain } from '../src/lib/apollo-client.mjs';
+
+function response(body, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+}
+
+test('Apollo client uses header authentication and maps company and people results', async () => {
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    calls.push({ url, options, body: JSON.parse(options.body) });
+    if (url.endsWith('/organizations/enrich')) {
+      return response({ organization: { id: 'org-1', name: 'Example Ltd', primary_domain: 'www.example.com', country: 'India' } });
+    }
+    if (url.endsWith('/mixed_people/api_search')) {
+      return response({ people: [{ id: 'person-1', first_name: 'Asha', last_name: 'Rao', title: 'Procurement Manager' }] });
+    }
+    return response({ person: { id: 'person-1', name: 'Asha Rao', title: 'Procurement Manager', email: 'asha@example.com', email_status: 'verified' } });
+  };
+  const client = new ApolloClient({ baseUrl: 'https://api.apollo.test', apiKey: 'secret' }, { fetchImpl });
+
+  const organization = await client.enrichOrganization('https://www.example.com/about');
+  const people = await client.searchPeople({ domain: organization.domain });
+  const person = await client.matchPerson({ id: people[0].id });
+
+  assert.equal(normalizeDomain('https://www.example.com/about'), 'example.com');
+  assert.equal(organization.domain, 'example.com');
+  assert.equal(person.emailStatus, 'verified');
+  assert.equal(calls[0].options.headers['x-api-key'], 'secret');
+  assert.equal(calls[1].body.q_organization_domains_list[0], 'example.com');
+  assert.equal(calls[2].body.reveal_personal_emails, false);
+});

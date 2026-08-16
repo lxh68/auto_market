@@ -42,6 +42,14 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
       appId: env.FUMENG_APP_ID || '',
       appSecret: env.FUMENG_APP_SECRET || '',
       publicSeaOwnerId: env.FUMENG_PUBLIC_SEA_OWNER_ID || '',
+      writebackEnabled: parseBoolean(env.FUMENG_WRITEBACK_ENABLED, false),
+      emailTrackModeId: env.FUMENG_EMAIL_TRACK_MODE_ID || '',
+    },
+    apollo: {
+      baseUrl: (env.APOLLO_BASE_URL || 'https://api.apollo.io').replace(/\/$/, ''),
+      apiKey: env.APOLLO_API_KEY || '',
+      maxPeoplePerCompany: Math.min(Math.max(Number(env.APOLLO_MAX_PEOPLE_PER_COMPANY || 3), 1), 10),
+      minimumCompanyScore: Math.min(Math.max(Number(env.APOLLO_MINIMUM_COMPANY_SCORE || 75), 0), 100),
     },
     openai: {
       baseUrl: (env.OPENAI_BASE_URL || '').replace(/\/$/, ''),
@@ -66,6 +74,16 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
       webhookToken: env.BREVO_WEBHOOK_TOKEN || '',
       webhookPublicUrl: env.BREVO_WEBHOOK_PUBLIC_URL || '',
       databasePath: env.DELIVERY_DATABASE_PATH || '.data/delivery.sqlite',
+      sendingEnabled: parseBoolean(env.EMAIL_SENDING_ENABLED, false),
+    },
+    marketing: {
+      databasePath: env.MARKETING_DATABASE_PATH || '.data/marketing.sqlite',
+      automationToken: env.AUTOMATION_TOKEN || '',
+      dailySendLimit: Math.min(Math.max(Number(env.DAILY_SEND_LIMIT || 10), 1), 300),
+      companyCooldownDays: Math.min(Math.max(Number(env.COMPANY_COOLDOWN_DAYS || 7), 1), 90),
+      sendWindowStartHour: Math.min(Math.max(Number(env.SEND_WINDOW_START_HOUR || 9), 0), 23),
+      sendWindowEndHour: Math.min(Math.max(Number(env.SEND_WINDOW_END_HOUR || 16), 1), 24),
+      autoApproveScore: Math.min(Math.max(Number(env.AUTO_APPROVE_SCORE || 85), 0), 100),
     },
     sales: {
       teamName: env.SALES_TEAM_NAME || 'MEAN WELL KULON TEAM',
@@ -81,6 +99,10 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
 export function getCapabilityStatus(config) {
   return {
     fumeng: Boolean(config.fumeng.appId && config.fumeng.appSecret),
+    fumengWriteback: Boolean(
+      config.fumeng.appId && config.fumeng.appSecret && config.fumeng.writebackEnabled,
+    ),
+    apollo: Boolean(config.apollo.apiKey),
     openai: Boolean(config.openai.baseUrl && config.openai.apiKey && config.openai.model),
     feishu: Boolean(
       config.feishu.appId &&
@@ -102,6 +124,7 @@ export function getCapabilityStatus(config) {
         config.sales.website &&
         config.sales.signatureBackgroundUrl,
     ),
-    sending: false,
+    sending: Boolean(config.brevo.apiKey && config.brevo.sendingEnabled),
+    automation: Boolean(config.marketing.automationToken),
   };
 }

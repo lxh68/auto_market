@@ -23,7 +23,7 @@ Hard requirements:
 - For a factory, emphasize cost control, technical support, and customization.
 - For a contractor/system integrator, emphasize technical support, project fit, and after-sales support.
 - For a trader/distributor, emphasize cost, lead time, customs support, and selected-country duty-free channels, without promising availability.
-- reviewRequired must always be true in this pilot.
+- Set reviewRequired to true only when customer identity, recipient fit, or factual support is uncertain.
 - compliance.approved must be false if the draft contains an unsupported factual claim or a guaranteed commercial outcome.`;
 }
 
@@ -91,6 +91,16 @@ export class DraftService {
       });
     }
 
+    return this.generateFromData({ customer, contact, researchWebsite });
+  }
+
+  async generateFromData({ customer, contact, researchWebsite = false }) {
+    if (!customer?.id || !contact?.email) {
+      throw new AppError('生成草稿缺少客户或联系人邮箱', {
+        status: 400,
+        code: 'VALIDATION_ERROR',
+      });
+    }
     const draft = await this.openai.createOutboundDraft({
       instructions: buildInstructions(this.sales),
       input: buildInput(customer, contact, researchWebsite),

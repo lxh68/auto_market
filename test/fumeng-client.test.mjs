@@ -183,3 +183,20 @@ test('Fumeng write-back only sends allowed fields and creates an attached contac
   assert.equal(added.mailAddress, 'alex@example.com');
   assert.equal(contact.id, 'contact-new');
 });
+
+test('Fumeng client exposes structured upstream error messages', async () => {
+  const client = new FumengClient(
+    { baseUrl: 'https://fumeng.example', appId: 'app', appSecret: 'secret' },
+    {
+      fetchImpl: async () => jsonResponse({
+        code: '1007',
+        msg: { errorMessage: '数据校验错误 %s', data: 'trackMode' },
+      }),
+    },
+  );
+
+  await assert.rejects(
+    client.getAccessToken(),
+    (error) => error.code === 'FUMENG_API_ERROR' && error.message.includes('数据校验错误 %s trackMode'),
+  );
+});

@@ -29,6 +29,7 @@ KULON 外贸营销控制台。项目将孚盟客户、Apollo 补全、AI 邮件�
 - SQLite 持久化发送队列、幂等、客户冷却期、每日限额和退信抑制。
 - Brevo Transactional API 发送与 Webhook 状态回传。
 - 两条已导入但默认未激活的 n8n 工作流。
+- 候选扫描覆盖整个孚盟营销公海池，补全失败的客户也会进入 7 天冷却，避免每天重复消耗 Apollo Credits。
 
 **默认不会误发。** `FUMENG_WRITEBACK_ENABLED` 和 `EMAIL_SENDING_ENABLED` 默认为 `false`；两条 n8n 工作流默认未激活。先完成 10 客户试运行，再开启正式写入和发送。
 
@@ -75,6 +76,12 @@ FUMENG_PUBLIC_SEA_OWNER_ID=所属人ID
 
 详细配置、边界和 10 客户试运行步骤见 [`docs/V2试运行说明.md`](docs/V2试运行说明.md)。
 
+在创建 Apollo Key 之前，可确认其他配置已就绪：
+
+```bash
+npm run preflight -- --allow-missing-apollo
+```
+
 ## Apollo 与基础自动化
 
 在 `.env` 填入 Apollo Key 后先运行烟囱测试：
@@ -87,9 +94,12 @@ DAILY_SEND_LIMIT=10
 ```
 
 ```bash
+npm run preflight
 npm run smoke:apollo
 npm test
 ```
+
+`smoke:apollo` 会依次验证 Organization Enrichment、Organization Search、People Search 和 People Match，确保 Key 具备完整流程权限。测试不输出邮箱或 Key，People Match 最多消耗 1 个 Apollo 邮箱 Credit。
 
 n8n 中已导入：
 

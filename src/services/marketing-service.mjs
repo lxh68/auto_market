@@ -53,20 +53,27 @@ export class MarketingService {
     const safeLimit = Math.min(Math.max(Number(limit) || 10, 1), 50);
     const items = [];
     let from = 0;
-    for (let page = 0; page < 20 && items.length < safeLimit; page += 1) {
+    let total = Number.POSITIVE_INFINITY;
+    let scanned = 0;
+    while (items.length < safeLimit && from < total) {
       const result = await this.fumeng.listCustomers({
         from, size: 50, scope: 'public', sortBy: 'lastTrack', sortDirection: 'asc',
       });
+      total = Number(result.total || 0);
+      scanned += result.items.length;
       for (const customer of result.items) {
         if (!['1', '2'].includes(String(customer.customerStateId || ''))) continue;
-        if (this.marketing.hasRecentCustomerJob(customer.id, this.config.marketing.companyCooldownDays)) continue;
+        if (this.marketing.hasRecentCustomerActivity(
+          customer.id,
+          this.config.marketing.companyCooldownDays,
+        )) continue;
         items.push(customer);
         if (items.length >= safeLimit) break;
       }
       from += result.items.length;
-      if (!result.items.length || from >= result.total) break;
+      if (!result.items.length) break;
     }
-    return { total: items.length, items };
+    return { total: items.length, scanned, sourceTotal: Number.isFinite(total) ? total : 0, items };
   }
 
   async prepareCustomer({ customerId, researchWebsite = false } = {}) {

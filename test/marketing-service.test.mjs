@@ -80,3 +80,33 @@ test('send dispatcher does not reserve jobs while sending is disabled', async ()
   assert.equal(result.skipped, 'sending_disabled');
   assert.equal(reserved, false);
 });
+
+test('candidate selection scans beyond the first 1000 records and skips recent enrichment attempts', async () => {
+  let calls = 0;
+  const service = new MarketingService({
+    fumeng: {
+      listCustomers: async ({ from, size }) => {
+        calls += 1;
+        const items = Array.from({ length: Math.min(size, 1051 - from) }, (_, index) => {
+          const position = from + index;
+          return {
+            id: `customer-${position}`,
+            customerStateId: position >= 1000 ? '1' : '3',
+          };
+        });
+        return { total: 1051, items };
+      },
+    },
+    enrichment: {}, drafts: {}, brevo: {},
+    marketing: {
+      hasRecentCustomerActivity: (customerId) => customerId === 'customer-1000',
+    },
+    config: { marketing: { companyCooldownDays: 7 } },
+  });
+
+  const result = await service.listCandidates({ limit: 2 });
+  assert.deepEqual(result.items.map((item) => item.id), ['customer-1001', 'customer-1002']);
+  assert.equal(result.scanned, 1050);
+  assert.equal(result.sourceTotal, 1051);
+  assert.equal(calls, 21);
+});

@@ -133,7 +133,7 @@
     "拆分客户": { "main": [[{ "node": "逐个处理", "type": "main", "index": 0 }]] },
     "逐个处理": { "main": [[], [{ "node": "Apollo补全回填并生成邮件", "type": "main", "index": 0 }]] },
     "Apollo补全回填并生成邮件": { "main": [[{ "node": "限速5秒", "type": "main", "index": 0 }]] },
-    "限速5秒": { "main": [[{ "node": "逐个处理", "type": "main", "index": 1 }]] }
+    "限速5秒": { "main": [[{ "node": "逐个处理", "type": "main", "index": 0 }]] }
   },
   "settings": { "executionOrder": "v1", "timezone": "Asia/Shanghai", "saveManualExecutions": true },
   "active": false,

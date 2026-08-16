@@ -21,6 +21,16 @@ function normalizeBoolean(value) {
   return value === true || value === 1 || ['1', 'true', 'yes'].includes(String(value).toLowerCase());
 }
 
+function upstreamMessage(data) {
+  const value = data?.msg ?? data?.message ?? data?.code;
+  if (typeof value === 'string' || typeof value === 'number') return String(value);
+  if (value?.errorMessage) {
+    const detail = value.data === undefined || value.data === null ? '' : ` ${String(value.data)}`;
+    return `${value.errorMessage}${detail}`.trim();
+  }
+  try { return JSON.stringify(value); } catch { return String(data?.code || '未知错误'); }
+}
+
 function mapCustomer(
   customer,
   {
@@ -112,7 +122,7 @@ export class FumengClient {
     });
     const data = await readJsonResponse(response, '孚盟 API');
     if (String(data.code) !== '0') {
-      throw new AppError(`孚盟 API 返回错误：${data.msg || data.message || data.code}`, {
+      throw new AppError(`孚盟 API 返回错误：${upstreamMessage(data)}`, {
         status: 502,
         code: 'FUMENG_API_ERROR',
         details: { upstreamCode: data.code },

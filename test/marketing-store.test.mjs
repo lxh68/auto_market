@@ -40,3 +40,15 @@ test('marketing queue is idempotent, enforces daily capacity, and suppresses sto
   assert.equal(store.getDashboard().summary.suppressed, 1);
   assert.equal(store.getDashboard().items.find((item) => item.email === 'blocked@example.com').status, 'cancelled');
 });
+
+test('recent enrichment attempts apply customer cooldown even when no job was queued', (t) => {
+  const store = makeStore(t);
+  assert.equal(store.hasRecentCustomerActivity('customer-1', 7), false);
+  store.recordEnrichment({
+    customerId: 'customer-1',
+    companyName: 'Example',
+    status: 'contact_not_found',
+  });
+  assert.equal(store.hasRecentCustomerActivity('customer-1', 7), true);
+  assert.equal(store.hasRecentCustomerActivity('customer-2', 7), false);
+});

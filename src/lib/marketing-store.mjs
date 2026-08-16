@@ -150,6 +150,21 @@ export class MarketingStore {
     `).get(clean(customerId), ...ACTIVE_STATUSES, cutoff));
   }
 
+  hasRecentCustomerActivity(customerId, cooldownDays = 7) {
+    const normalizedCustomerId = clean(customerId);
+    if (!normalizedCustomerId) return false;
+    const cutoff = new Date(Date.now() - Number(cooldownDays) * 86_400_000).toISOString();
+    const job = this.db.prepare(`
+      SELECT 1 FROM marketing_jobs
+      WHERE customer_id = ? AND created_at >= ? LIMIT 1
+    `).get(normalizedCustomerId, cutoff);
+    if (job) return true;
+    return Boolean(this.db.prepare(`
+      SELECT 1 FROM enrichment_runs
+      WHERE customer_id = ? AND created_at >= ? LIMIT 1
+    `).get(normalizedCustomerId, cutoff));
+  }
+
   enqueue(input) {
     const now = new Date().toISOString();
     const campaign = clean(input.campaign) || 'initial_outreach_v1';

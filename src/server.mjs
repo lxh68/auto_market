@@ -16,6 +16,9 @@ import { OpenAIClient } from './lib/openai-client.mjs';
 import { DraftService } from './services/draft-service.mjs';
 import { EnrichmentService } from './services/enrichment-service.mjs';
 import { MarketingService } from './services/marketing-service.mjs';
+import { getRelaySettings, updateRelaySettings } from './lib/relay-settings.mjs';
+import { getMarketingSettings, updateMarketingSettings } from './lib/marketing-settings.mjs';
+import { isPrivateNetworkAddress } from './lib/network-access.mjs';
 
 const config = createConfig();
 const fumeng = new FumengClient(config.fumeng);
@@ -28,8 +31,9 @@ const delivery = new DeliveryStore({ databasePath: path.resolve(config.brevo.dat
 const marketingStore = new MarketingStore({ databasePath: path.resolve(config.marketing.databasePath) });
 const enrichment = new EnrichmentService({ apollo, fumeng, marketing: marketingStore, config });
 const marketing = new MarketingService({
-  fumeng, enrichment, drafts, marketing: marketingStore, brevo, config,
+  fumeng, enrichment, drafts, marketing: marketingStore, brevo, feishu, config,
 });
+let dailyMarketingRun = null;
 const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 
 const MIME_TYPES = {
@@ -92,13 +96,84 @@ function requireAutomationAccess(request) {
   }
 }
 
+function requireSettingsAccess(request) {
+  const expected = config.marketing.settingsAdminToken;
+  if (!expected) {
+    if (!isPrivateNetworkAddress(request.socket.remoteAddress)) {
+      throw new AppError('网页配置接口仅允许本机或私有局域网访问', {
+        status: 403,
+        code: 'SETTINGS_LOCAL_ONLY',
+      });
+    }
+    return;
+  }
+  const authorization = String(request.headers.authorization || '');
+  const bearer = authorization.toLowerCase().startsWith('bearer ')
+    ? authorization.slice(7).trim()
+    : String(request.headers['x-settings-token'] || '').trim();
+  if (!tokenMatches(bearer, expected)) {
+    throw new AppError('网页配置接口未授权', { status: 401, code: 'UNAUTHORIZED' });
+  }
+}
+
+function requireMarketingSettingsAccess(request) {
+  requireSettingsAccess(request);
+}
+
+function runDailyMarketingSafely(options = {}) {
+  if (dailyMarketingRun) return dailyMarketingRun;
+  dailyMarketingRun = marketing.runDailyMarketing(options)
+    .finally(() => { dailyMarketingRun = null; });
+  return dailyMarketingRun;
+}
+
+function runMarketingBatchSafely() {
+  return runDailyMarketingSafely({
+    researchLimit: Math.min(config.marketing.dailyResearchLimit, 10),
+  });
+}
+
 async function handleApi(request, response, url) {
   if (request.method === 'GET' && url.pathname === '/api/health') {
+    const dailyStats = marketingStore.getDailyMarketingStats();
     return sendJson(response, 200, {
       ok: true,
       capabilities: getCapabilityStatus(config),
       model: config.openai.model,
+      dailySendLimit: config.marketing.dailySendLimit,
+      marketing: getMarketingSettings(config, dailyStats),
       bind: `${config.server.host}:${config.server.port}`,
+    });
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/settings/relay') {
+    requireSettingsAccess(request);
+    return sendJson(response, 200, getRelaySettings(config));
+  }
+
+  if (request.method === 'PUT' && url.pathname === '/api/settings/relay') {
+    requireSettingsAccess(request);
+    const body = await readBody(request);
+    const settings = await updateRelaySettings(config, body);
+    return sendJson(response, 200, settings);
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/settings/marketing') {
+    requireMarketingSettingsAccess(request);
+    return sendJson(response, 200, getMarketingSettings(config, marketingStore.getDailyMarketingStats()));
+  }
+
+  if (request.method === 'PUT' && url.pathname === '/api/settings/marketing') {
+    requireMarketingSettingsAccess(request);
+    const body = await readBody(request);
+    const settings = await updateMarketingSettings(config, body);
+    const requestedEnabled = body.enabled === true || ['1', 'true', 'yes', 'on'].includes(String(body.enabled || '').toLowerCase());
+    if (settings.enabled && requestedEnabled) {
+      void runMarketingBatchSafely().catch((error) => console.error('Marketing batch start failed:', error));
+    }
+    return sendJson(response, 200, {
+      ...settings,
+      starting: Boolean(settings.enabled && requestedEnabled),
     });
   }
 
@@ -171,6 +246,59 @@ async function handleApi(request, response, url) {
     return sendJson(response, 200, result);
   }
 
+  if (request.method === 'POST' && url.pathname === '/api/automation/run-daily') {
+    const body = await readBody(request);
+    const result = await runDailyMarketingSafely({ companyLimit: body.companyLimit, researchLimit: body.researchLimit });
+    return sendJson(response, 200, result);
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/automation/run-validation') {
+    const body = await readBody(request);
+    const researchLimit = Number(body.researchLimit || 10);
+    if (!Number.isInteger(researchLimit) || researchLimit < 1 || researchLimit > 10) {
+      throw new AppError('安全试跑客户数必须是 1-10 的整数', {
+        status: 400,
+        code: 'VALIDATION_ERROR',
+      });
+    }
+    if (config.brevo.sendingEnabled) {
+      throw new AppError('安全试跑要求先关闭邮件发送开关', {
+        status: 409,
+        code: 'VALIDATION_REQUIRES_SENDING_DISABLED',
+      });
+    }
+    const result = await runDailyMarketingSafely({
+      companyLimit: 300,
+      researchLimit,
+      allowWhenPaused: true,
+    });
+    return sendJson(response, 200, {
+      ...result,
+      validationMode: true,
+      sendingDisabled: true,
+    });
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/automation/validate-customer') {
+    const body = await readBody(request);
+    if (config.brevo.sendingEnabled) {
+      throw new AppError('安全试跑要求先关闭邮件发送开关', {
+        status: 409,
+        code: 'VALIDATION_REQUIRES_SENDING_DISABLED',
+      });
+    }
+    const result = await marketing.prepareCustomer({
+      customerId: body.customerId,
+      researchWebsite: true,
+      allowWhenPaused: true,
+    });
+    return sendJson(response, 200, {
+      ...result,
+      validationMode: true,
+      sendingDisabled: true,
+    });
+  }
+
   if (request.method === 'POST' && url.pathname === '/api/automation/prepare') {
     const body = await readBody(request);
     const result = await marketing.prepareCustomer({
@@ -224,7 +352,16 @@ async function handleApi(request, response, url) {
       });
     }
     const record = await feishu.createDraftRecord(body);
-    return sendJson(response, 201, { record });
+    const recordId = record?.record_id || record?.recordId || record?.id || '';
+    const queued = recordId
+      ? await marketing.queueManualDraft({
+        customer: body.customer,
+        contact: body.contact,
+        draft: body.draft,
+        feishuRecordId: recordId,
+      })
+      : null;
+    return sendJson(response, 201, { record, queued });
   }
 
   throw new AppError('接口不存在', { status: 404, code: 'NOT_FOUND' });
@@ -278,4 +415,9 @@ server.listen(config.server.port, config.server.host, () => {
   console.log(`Apollo: ${config.apollo.apiKey ? 'configured' : 'waiting for API key'}`);
   console.log(`Fumeng write-back: ${config.fumeng.writebackEnabled ? 'enabled' : 'disabled'}`);
   console.log(`Email sending: ${config.brevo.sendingEnabled ? 'enabled' : 'disabled'}`);
+  if (config.marketing.enabled) {
+    setTimeout(() => {
+      void runMarketingBatchSafely().catch((error) => console.error('Startup marketing batch failed:', error));
+    }, 1000).unref();
+  }
 });

@@ -7,12 +7,27 @@ function clean(value) {
 export function normalizeDomain(value) {
   const source = clean(value).toLowerCase();
   if (!source) return '';
-  try {
-    const url = new URL(/^https?:\/\//.test(source) ? source : `https://${source}`);
-    return url.hostname.replace(/^www\./, '');
-  } catch {
-    return source.replace(/^https?:\/\//, '').split('/')[0].replace(/^www\./, '');
+  const candidates = source.split(/[,;|\s]+/).filter(Boolean);
+  const nonSocial = candidates.filter((candidate) =>
+    !/(linkedin\.com|youtube\.com|facebook\.com|instagram\.com|twitter\.com|x\.com)/.test(candidate));
+  for (const candidate of [...nonSocial, ...candidates]) {
+    try {
+      const url = new URL(/^https?:\/\//.test(candidate) ? candidate : `https://${candidate}`);
+      if (/^(?:www\.)?google\./.test(url.hostname) && url.pathname === '/url') {
+        const target = url.searchParams.get('url') || url.searchParams.get('q');
+        if (target) {
+          const targetUrl = new URL(/^https?:\/\//.test(target) ? target : `https://${target}`);
+          const targetHostname = targetUrl.hostname.replace(/^www\./, '');
+          if (targetHostname && targetHostname.includes('.')) return targetHostname;
+        }
+      }
+      const hostname = url.hostname.replace(/^www\./, '');
+      if (hostname && hostname.includes('.')) return hostname;
+    } catch {
+      // Try the next website-like value from the CRM field.
+    }
   }
+  return '';
 }
 
 function mapOrganization(raw = {}) {
@@ -25,6 +40,8 @@ function mapOrganization(raw = {}) {
     countryCode: clean(raw.country_code),
     city: clean(raw.city),
     industry: clean(raw.industry),
+    description: clean(raw.short_description || raw.seo_description || raw.description),
+    keywords: Array.isArray(raw.keywords) ? raw.keywords.map(clean).filter(Boolean) : [],
     employeeCount: Number(raw.estimated_num_employees || raw.employee_count || 0),
     linkedinUrl: clean(raw.linkedin_url),
     raw,

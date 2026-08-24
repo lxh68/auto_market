@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildEmailHtml,
+  buildFirstTouchEmailHtml,
   buildEmailSignatureHtml,
   getPublicSignature,
 } from '../src/lib/email-composer.mjs';
@@ -36,4 +37,21 @@ test('email HTML escapes editable body content before appending the signature', 
   assert.match(html, /&lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt;/);
   assert.doesNotMatch(html, /<script>/);
   assert.match(html, /Sales@kulon\.com/);
+});
+
+test('first-touch HTML uses the approved layout around AI copy', () => {
+  const html = buildFirstTouchEmailHtml({
+    body: 'Dear Buyer,\n\nWe can review your requirement and suggest suitable categories.',
+    sales,
+    customer: { companyName: 'Example Power', country: 'India' },
+    contact: { name: 'Buyer' },
+  });
+
+  assert.match(html, /KULON/);
+  assert.match(html, /Selected price reference/);
+  assert.match(html, /RSP-100-24/);
+  assert.match(html, /Dear Buyer,/);
+  assert.match(html, /We can review your requirement/);
+  assert.doesNotMatch(html, /Dear Buyer,.*Dear Buyer,/s);
+  assert.match(html, /mailto:Sales@kulon\.com\?subject=Power%20supply%20requirement/);
 });

@@ -1,4 +1,5 @@
 {
+  "id": "d8f3b7a2-6c14-4e09-9a52-2c7d1e5b4f02",
   "name": "KULON 02 - 按时区发送已排期邮件",
   "nodes": [
     {
@@ -37,7 +38,7 @@
           "conditions": [
             {
               "id": "f6bfedc8-0680-4948-ae68-c6f39a7fe45b",
-              "leftValue": "={{ Boolean($json.capabilities.sending && $json.capabilities.automation) }}",
+              "leftValue": "={{ Boolean($json.capabilities.sending && $json.capabilities.feishu && $json.capabilities.automation) }}",
               "rightValue": true,
               "operator": { "type": "boolean", "operation": "true", "singleValue": true }
             }
@@ -64,7 +65,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ { limit: 10 } }}",
+        "jsonBody": "={{ { limit: 300 } }}",
         "options": { "timeout": 180000 }
       },
       "id": "6fe15f7b-4905-453a-baca-72b94dd2d51a",

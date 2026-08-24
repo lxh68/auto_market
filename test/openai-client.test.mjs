@@ -83,3 +83,21 @@ test('relay client falls back to json_object when strict schema is unsupported',
   assert.equal(calls, 2);
   assert.equal(result.qualified, true);
 });
+
+test('relay client retries when structured output contains internal reasoning text', async () => {
+  let calls = 0;
+  const client = new OpenAIClient(
+    { baseUrl: 'https://relay.example/v1', apiKey: 'key', model: 'relay-model', apiStyle: 'chat_completions' },
+    { fetchImpl: async () => {
+      calls += 1;
+      const body = calls === 1
+        ? { ...draft, qualificationReason: `${'final answer. '.repeat(120)} analysis channel` }
+        : draft;
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(body) } }] }), { status: 200 });
+    } },
+  );
+
+  const result = await client.createOutboundDraft({ instructions: 'Draft', input: '{}', customerId: '1' });
+  assert.equal(calls, 2);
+  assert.equal(result.qualificationReason, draft.qualificationReason);
+});

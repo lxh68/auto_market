@@ -1,4 +1,5 @@
 import { AppError } from '../lib/errors.mjs';
+import { researchWebsite as fetchWebsiteEvidence } from '../lib/website-research.mjs';
 
 function buildInstructions(sales) {
   return `You are a B2B outbound research and email drafting agent for a long-term MEAN WELL power supply distributor.
@@ -14,6 +15,13 @@ Business facts you may use:
 Hard requirements:
 - Return only the requested structured data.
 - Never invent facts about the customer, seller, certifications, prices, inventory, projects, or website content.
+- Judge company fit independently from whether Apollo found a company record, contact, or email.
+- Set qualified=true only when the supplied CRM or official-website evidence shows a direct commercial or application fit for power supplies: power/electrical/electronics distribution, industrial automation or controls, control cabinets, LED lighting/drivers, system integration, telecom/security equipment, or equipment manufacturing that visibly uses AC/DC power products.
+- A generic factory, retailer, consultancy, financial company, textile company, or other unrelated business is not qualified merely because every business uses electricity.
+- If the official website is missing, unreadable, too sparse, or the company identity is uncertain, set qualified=false and reviewRequired=true. Explain that evidence is insufficient; do not claim the company is definitively irrelevant.
+- Contact quality may appear in recipient risk flags, but it must never change the company-fit conclusion.
+- Set reviewRequired based on uncertain company identity or weak factual support, not merely because a recipient has a generic role or mailbox.
+- Every returned string must contain only the requested final audit or email content. Never include hidden reasoning, channel names, drafting instructions, self-talk, or phrases such as "final answer".
 - If evidence is weak, say so in personalizationNotes/riskFlags and use careful language in the email.
 - Recommend at most two MEAN WELL series or product categories. Do not invent exact model numbers when voltage, wattage, enclosure, dimming, certifications, and application details are unknown.
 - The email must be professional English, 120-190 words, without Markdown.
@@ -23,17 +31,18 @@ Hard requirements:
 - For a factory, emphasize cost control, technical support, and customization.
 - For a contractor/system integrator, emphasize technical support, project fit, and after-sales support.
 - For a trader/distributor, emphasize cost, lead time, customs support, and selected-country duty-free channels, without promising availability.
-- Set reviewRequired to true only when customer identity, recipient fit, or factual support is uncertain.
+- Set reviewRequired to true only when customer identity or factual support is uncertain.
 - compliance.approved must be false if the draft contains an unsupported factual claim or a guaranteed commercial outcome.`;
 }
 
-function buildInput(customer, contact, researchWebsite) {
+function buildInput(customer, contact, researchWebsite, websiteEvidence, qualificationDecision, organizationEvidence) {
   return JSON.stringify(
     {
       task: 'Qualify this customer, create a concise profile, suggest relevant MEAN WELL categories, and draft one first-touch email for human review.',
       evidencePolicy: researchWebsite
-        ? 'Website research was requested. Cite only facts actually found through available search results in personalizationNotes.'
+        ? 'Use the official website as the primary source, with CRM and Apollo organization data as corroborating evidence. Cite only facts present in the supplied evidence.'
         : 'Use only the CRM fields below. Do not imply that you visited or reviewed the website.',
+      qualificationDecision: qualificationDecision || undefined,
       customer: {
         companyName: customer.companyName,
         website: customer.website,
@@ -46,6 +55,28 @@ function buildInput(customer, contact, researchWebsite) {
         lastTrackInfo: customer.lastTrackInfo,
         remarks: customer.remarks,
       },
+      websiteEvidence: websiteEvidence?.status === 'fetched' ? {
+        finalUrl: websiteEvidence.finalUrl,
+        title: websiteEvidence.title,
+        description: websiteEvidence.description,
+        keywords: websiteEvidence.keywords,
+        directMeanWellEvidence: Boolean(websiteEvidence.signals?.meanWellMentioned),
+        matchedTerms: websiteEvidence.signals?.matchedTerms || [],
+        extractedText: websiteEvidence.text,
+      } : {
+        status: websiteEvidence?.status || 'not_requested',
+        error: websiteEvidence?.error || '',
+      },
+      apolloOrganization: organizationEvidence ? {
+        name: organizationEvidence.name,
+        domain: organizationEvidence.domain,
+        website: organizationEvidence.website,
+        country: organizationEvidence.country,
+        industry: organizationEvidence.industry,
+        employeeCount: organizationEvidence.employeeCount,
+        description: organizationEvidence.description,
+        keywords: organizationEvidence.keywords || [],
+      } : undefined,
       contact: {
         name: contact.name,
         jobRole: contact.jobRole,
@@ -57,10 +88,11 @@ function buildInput(customer, contact, researchWebsite) {
 }
 
 export class DraftService {
-  constructor({ fumeng, openai, sales }) {
+  constructor({ fumeng, openai, sales, websiteResearch = fetchWebsiteEvidence }) {
     this.fumeng = fumeng;
     this.openai = openai;
     this.sales = sales;
+    this.websiteResearch = websiteResearch;
   }
 
   async generate({ customerId, contactId, researchWebsite = false }) {
@@ -94,19 +126,64 @@ export class DraftService {
     return this.generateFromData({ customer, contact, researchWebsite });
   }
 
-  async generateFromData({ customer, contact, researchWebsite = false }) {
+  async researchCompany(customer) {
+    return this.websiteResearch(customer?.website || '');
+  }
+
+  async generateFromData({
+    customer,
+    contact,
+    researchWebsite = false,
+    websiteEvidence,
+    qualificationDecision,
+    organizationEvidence,
+  }) {
     if (!customer?.id || !contact?.email) {
       throw new AppError('生成草稿缺少客户或联系人邮箱', {
         status: 400,
         code: 'VALIDATION_ERROR',
       });
     }
+    return this.analyzeCompanyFromData({
+      customer,
+      contact,
+      researchWebsite,
+      websiteEvidence,
+      qualificationDecision,
+      organizationEvidence,
+    });
+  }
+
+  async analyzeCompanyFromData({
+    customer,
+    contact = {},
+    researchWebsite = false,
+    websiteEvidence,
+    qualificationDecision,
+    organizationEvidence,
+  }) {
+    if (!customer?.id) {
+      throw new AppError('公司分析缺少客户信息', {
+        status: 400,
+        code: 'VALIDATION_ERROR',
+      });
+    }
+    const evidence = websiteEvidence === undefined && researchWebsite
+      ? await this.researchCompany(customer)
+      : websiteEvidence;
     const draft = await this.openai.createOutboundDraft({
       instructions: buildInstructions(this.sales),
-      input: buildInput(customer, contact, researchWebsite),
+      input: buildInput(customer, contact, researchWebsite, evidence, qualificationDecision, organizationEvidence),
       customerId: customer.id,
       researchWebsite,
     });
-    return { customer, contact, draft };
+    const resolvedDraft = qualificationDecision?.qualified === true
+      ? {
+          ...draft,
+          qualified: true,
+          qualificationReason: qualificationDecision.reason || draft.qualificationReason,
+        }
+      : draft;
+    return { customer, contact, draft: resolvedDraft, websiteEvidence: evidence };
   }
 }

@@ -106,6 +106,44 @@ test('Feishu draft record maps to the existing field names and keeps sending dis
   assert.equal(recordBody.fields['AI邮件主题'], 'Power supply support');
 });
 
+test('Feishu research audit is created before Apollo and updated with all usable enrichment data', async () => {
+  const bodies = [];
+  const client = new FeishuClient(
+    { baseUrl: 'https://feishu.example', appId: 'app', appSecret: 'secret', appToken: 'base', tableId: 'table' },
+    { fetchImpl: async (url, options) => {
+      if (url.includes('/auth/v3/')) return jsonResponse({ code: 0, tenant_access_token: 'token', expire: 7200 });
+      if (options.method === 'GET') return jsonResponse({ code: 0, data: { items: [...makeFields(), { field_name: '下一步动作', type: 1 }] } });
+      bodies.push(JSON.parse(options.body));
+      return jsonResponse({ code: 0, data: { record: { record_id: 'research-1' } } });
+    } },
+  );
+  const customer = { id: 'cust1', billCode: 'AR001', companyName: 'Industrial Controles', website: 'industrial.example', country: 'Argentina' };
+  const record = await client.createResearchRecord({ customer, contacts: [{ name: 'Sales', email: 'sales@industrial.example' }] });
+  await client.updateResearchRecord(record.record_id, {
+    customer,
+    enrichment: {
+      status: 'enriched', confidence: 100,
+      organization: { id: 'org1', name: 'Industrial Controles', domain: 'industrial.example', industry: 'Industrial Automation', employeeCount: 50 },
+      contactCandidates: [{
+        source: 'apollo_match', emailVerified: true, writebackApplied: false,
+        writebackError: '联系人昵称字段不能为空',
+        contact: { id: 'c1', name: 'Buyer', email: 'buyer@industrial.example', jobRole: 'Purchasing Manager' },
+        person: { id: 'p1', emailStatus: 'verified', linkedinUrl: 'https://linkedin.example/p1' },
+      }],
+      changes: [{ entity: 'contact', field: 'jobs', value: 'Purchasing Manager' }],
+    },
+    websiteEvidence: { status: 'fetched', title: 'Industrial Controls', description: 'Automation', signals: { meanWellMentioned: true, matchedTerms: ['mean well'] } },
+    decision: { qualified: true, reason: 'Official website lists MEAN WELL products.' },
+  });
+
+  assert.equal(bodies[0].fields['人工审核状态'], '背调中');
+  assert.equal(bodies[1].fields['人工审核状态'], '背调完成·精准');
+  assert.match(bodies[1].fields['备注'], /Apollo组织ID: org1/);
+  assert.match(bodies[1].fields['备注'], /buyer@industrial\.example/);
+  assert.match(bodies[1].fields['备注'], /孚盟回填=失败: 联系人昵称字段不能为空/);
+  assert.match(bodies[1].fields['备注'], /官网直接出现MEAN WELL: 是/);
+});
+
 test('Feishu draft record normalization handles rich field values', () => {
   const item = normalizeDraftRecord({
     record_id: 'rec1',
@@ -222,4 +260,32 @@ test('Feishu send permission normalization defaults unknown values to blocked', 
     const item = normalizeDraftRecord({ fields: { 是否允许发送: value } });
     assert.equal(item.allowedToSend, false);
   }
+});
+
+test('Feishu draft records can be read and updated for send status', async () => {
+  const calls = [];
+  const client = new FeishuClient(
+    {
+      baseUrl: 'https://feishu.example', appId: 'app', appSecret: 'secret', appToken: 'base', tableId: 'table',
+    },
+    {
+      fetchImpl: async (url, options) => {
+        calls.push({ url, method: options.method, body: options.body ? JSON.parse(options.body) : null });
+        if (url.includes('/auth/v3/')) return jsonResponse({ code: 0, tenant_access_token: 'token', expire: 7200 });
+        if (url.endsWith('/records/rec1')) {
+          if (options.method === 'GET') return jsonResponse({ code: 0, data: { record: { record_id: 'rec1', fields: { 孚盟客户ID: 'cust1', 联系人邮箱: 'buyer@example.com', 人工审核状态: '已批准', 是否允许发送: '是' } } } });
+          return jsonResponse({ code: 0, data: { record: { record_id: 'rec1' } } });
+        }
+        return jsonResponse({ code: 0, data: { items: [{ field_name: '发送平台' }, { field_name: '送达状态' }, { field_name: '送达时间' }, { field_name: '下一步动作' }] } });
+      },
+    },
+  );
+
+  const record = await client.getDraftRecord('rec1');
+  assert.equal(record.allowedToSend, true);
+  assert.equal(record.customerId, 'cust1');
+  await client.updateSendStatus('rec1', { status: '已发送', sentAt: new Date('2026-08-22T00:00:00.000Z') });
+  assert.deepEqual(calls.map((call) => call.method), ['POST', 'GET', 'GET', 'PUT']);
+  assert.equal(calls.at(-1).body.fields['送达状态'], '已发送');
+  assert.equal(calls.at(-1).body.fields['发送平台'], 'Brevo');
 });

@@ -48,7 +48,7 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
     apollo: {
       baseUrl: (env.APOLLO_BASE_URL || 'https://api.apollo.io').replace(/\/$/, ''),
       apiKey: env.APOLLO_API_KEY || '',
-      maxPeoplePerCompany: Math.min(Math.max(Number(env.APOLLO_MAX_PEOPLE_PER_COMPANY || 3), 1), 10),
+      maxPeoplePerCompany: Math.min(Math.max(Number(env.APOLLO_MAX_PEOPLE_PER_COMPANY || 5), 1), 10),
       minimumCompanyScore: Math.min(Math.max(Number(env.APOLLO_MINIMUM_COMPANY_SCORE || 75), 0), 100),
     },
     openai: {
@@ -65,6 +65,7 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
       appSecret: env.FEISHU_APP_SECRET || '',
       appToken: env.FEISHU_APP_TOKEN || '',
       tableId: env.FEISHU_TABLE_ID || '',
+      sendApprovalRequired: parseBoolean(env.FEISHU_SEND_APPROVAL_REQUIRED, false),
     },
     brevo: {
       apiKey: env.BREVO_API_KEY || '',
@@ -79,7 +80,11 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
     marketing: {
       databasePath: env.MARKETING_DATABASE_PATH || '.data/marketing.sqlite',
       automationToken: env.AUTOMATION_TOKEN || '',
-      dailySendLimit: Math.min(Math.max(Number(env.DAILY_SEND_LIMIT || 10), 1), 300),
+      settingsAdminToken: env.SETTINGS_ADMIN_TOKEN || '',
+      enabled: parseBoolean(env.MARKETING_AUTOMATION_ENABLED, false),
+      dailyCompanyLimit: Math.min(Math.max(Number(env.DAILY_COMPANY_LIMIT || 300), 1), 300),
+      dailyResearchLimit: Math.min(Math.max(Number(env.DAILY_RESEARCH_LIMIT || 1000), 10), 1000),
+      dailySendLimit: Math.min(Math.max(Number(env.DAILY_SEND_LIMIT || 300), 1), 300),
       companyCooldownDays: Math.min(Math.max(Number(env.COMPANY_COOLDOWN_DAYS || 7), 1), 90),
       sendWindowStartHour: Math.min(Math.max(Number(env.SEND_WINDOW_START_HOUR || 9), 0), 23),
       sendWindowEndHour: Math.min(Math.max(Number(env.SEND_WINDOW_END_HOUR || 16), 1), 24),
@@ -124,7 +129,8 @@ export function getCapabilityStatus(config) {
         config.sales.website &&
         config.sales.signatureBackgroundUrl,
     ),
-    sending: Boolean(config.brevo.apiKey && config.brevo.sendingEnabled),
+    sending: Boolean(config.brevo.apiKey && config.brevo.sendingEnabled && config.marketing.enabled !== false),
     automation: Boolean(config.marketing.automationToken),
+    marketingAutomation: Boolean(config.marketing.automationToken && config.marketing.enabled !== false),
   };
 }

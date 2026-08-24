@@ -52,3 +52,59 @@ test('recent enrichment attempts apply customer cooldown even when no job was qu
   assert.equal(store.hasRecentCustomerActivity('customer-1', 7), true);
   assert.equal(store.hasRecentCustomerActivity('customer-2', 7), false);
 });
+
+test('marketing queue persists the Feishu review record id', (t) => {
+  const store = makeStore(t);
+  const result = store.enqueue(input({ feishuRecordId: 'rec-1' }));
+  assert.equal(result.job.feishuRecordId, 'rec-1');
+  assert.equal(store.getDashboard().items[0].feishuRecordId, 'rec-1');
+});
+
+test('daily marketing stats count researched and marketed companies separately', (t) => {
+  const store = makeStore(t);
+  store.recordEnrichment({ customerId: 'researched-only', companyName: 'Research Only', status: 'company_mismatch' });
+  store.enqueue(input({ customerId: 'marketed-1', email: 'one@example.com', status: 'queued' }));
+  store.enqueue(input({ customerId: 'marketed-2', email: 'two@example.com', status: 'needs_attention' }));
+  const stats = store.getDailyMarketingStats();
+  assert.equal(stats.companiesPreparedToday, 3);
+  assert.equal(stats.companiesMarketedToday, 1);
+});
+
+test('company email guard allows at most five first-touch recipients', (t) => {
+  const store = makeStore(t);
+  for (let index = 0; index < 5; index += 1) {
+    store.enqueue(input({
+      contactId: `contact-${index}`,
+      email: `buyer${index}@example.com`,
+    }));
+  }
+  assert.equal(store.canContact({ customerId: 'customer-1', recipient: 'buyer5@example.com', companyEmailLimit: 5 }), false);
+  assert.equal(store.canContact({ customerId: 'customer-2', recipient: 'buyer5@example.com', companyEmailLimit: 5 }), true);
+});
+
+test('daily exclusions are counted and returned with company details', (t) => {
+  const store = makeStore(t);
+  store.recordExclusion({
+    customerId: 'customer-1', companyName: 'Not Precise Ltd', country: 'India',
+    reasonCode: 'company_mismatch', reason: '公司匹配度不足，不是精准客户',
+  });
+  const dashboard = store.getDashboard();
+  assert.equal(dashboard.summary.excludedToday, 1);
+  assert.equal(dashboard.exclusions[0].companyName, 'Not Precise Ltd');
+  assert.equal(dashboard.exclusions[0].reasonCode, 'company_mismatch');
+  store.resolveCompanyExclusions('customer-1', 'Official website confirms a direct fit');
+  const resolved = store.getDashboard();
+  assert.equal(resolved.summary.excludedToday, 0);
+  assert.equal(resolved.exclusions.length, 0);
+});
+
+test('enrichment runs retain Feishu audit synchronization state', (t) => {
+  const store = makeStore(t);
+  const run = store.recordEnrichment({
+    customerId: 'customer-audit', companyName: 'Audit Power', status: 'enriched', confidence: 98,
+  });
+  store.attachEnrichmentFeishuRecord(run.id, { recordId: 'rec-audit', status: 'synced' });
+  const [saved] = store.listEnrichmentRunsSince('2000-01-01T00:00:00.000Z');
+  assert.equal(saved.feishuRecordId, 'rec-audit');
+  assert.equal(saved.feishuSyncStatus, 'synced');
+});

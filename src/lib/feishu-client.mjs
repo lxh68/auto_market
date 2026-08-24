@@ -1,4 +1,5 @@
 import { AppError, readJsonResponse, requireConfiguration } from './errors.mjs';
+import { normalizeDomain } from './apollo-client.mjs';
 
 export const FOLLOWUP_FIELDS = [
   '公司名',
@@ -41,6 +42,117 @@ function fieldLink(value) {
     return fieldText(item.link || item.url || item.text);
   }
   return fieldText(item);
+}
+
+function websiteLink(value) {
+  const domain = normalizeDomain(value);
+  return domain ? `https://${domain}` : '';
+}
+
+function compactList(values) {
+  return [...new Set((values || []).map((value) => fieldText(value).trim()).filter(Boolean))].join('; ');
+}
+
+function researchContacts(enrichment, fallback = []) {
+  const candidates = enrichment?.contactCandidates || [];
+  if (candidates.length) {
+    return candidates.slice(0, 5).map((item) => ({
+      id: item.contact?.id || '',
+      name: item.contact?.name || item.person?.name || item.person?.title || 'Apollo Contact',
+      email: item.contact?.email || item.person?.email || '',
+      jobRole: item.contact?.jobRole || item.person?.title || '',
+      linkedin: item.contact?.linkedin || item.person?.linkedinUrl || '',
+      emailStatus: item.person?.emailStatus || (item.emailVerified ? 'verified' : 'unverified'),
+      personId: item.person?.id || '',
+      source: item.source || '',
+      writebackApplied: item.writebackApplied,
+      writebackError: item.writebackError || '',
+      writebackChanged: Boolean(item.changes?.length),
+    }));
+  }
+  return (fallback || []).filter((item) => item.email).slice(0, 5).map((item) => ({
+    id: item.id || '', name: item.name || '', email: item.email || '', jobRole: item.jobRole || '',
+    linkedin: item.linkedin || '', emailStatus: 'CRM', personId: '', source: 'fumeng',
+  }));
+}
+
+function researchState(enrichment, decision) {
+  if (!enrichment) return { label: '背调中', next: '等待 Apollo 返回' };
+  if (enrichment.status === 'failed') return { label: '背调失败', next: '检查接口错误后重试' };
+  if (decision?.qualified === true && enrichment.status === 'contact_not_found') {
+    return { label: '背调完成·精准但无联系人', next: '补充关键联系人后进入营销' };
+  }
+  if (decision?.qualified === true && enrichment.status === 'company_mismatch') {
+    return { label: '背调完成·精准·Apollo待核对', next: '核对 Apollo 公司身份并补充联系人' };
+  }
+  if (decision?.qualified === true) return { label: '背调完成·精准', next: '进入联系人邮箱质检' };
+  if (decision?.qualified === false) return { label: '背调完成·不精准', next: '停止首封营销' };
+  if (decision && decision.qualified === null) return { label: '背调完成·证据不足', next: '保留记录，等待补充官网证据' };
+  if (enrichment.status === 'company_mismatch') return { label: '背调完成·公司待核对', next: '核对官网与公司身份' };
+  if (enrichment.status === 'contact_not_found') return { label: '背调完成·无联系人', next: '补充关键联系人' };
+  return { label: 'Apollo已完成·待AI判断', next: '读取官网并判断客户匹配度' };
+}
+
+function buildResearchNotes({ customer, enrichment, contacts, websiteEvidence, decision, contactOutcomes }) {
+  const organization = enrichment?.organization || {};
+  const people = researchContacts(enrichment, contacts);
+  const organizationLines = [
+    `Apollo组织ID: ${organization.id || enrichment?.apolloOrgId || '-'}`,
+    `Apollo公司名: ${organization.name || '-'}`,
+    `Apollo域名: ${organization.domain || '-'}`,
+    `Apollo官网: ${organization.website || '-'}`,
+    `Apollo国家/城市: ${[organization.country, organization.city].filter(Boolean).join(' / ') || '-'}`,
+    `Apollo行业: ${organization.industry || '-'}`,
+    `Apollo简介: ${organization.description || '-'}`,
+    `Apollo关键词: ${(organization.keywords || []).join(', ') || '-'}`,
+    `Apollo员工数: ${organization.employeeCount || '-'}`,
+    `Apollo LinkedIn: ${organization.linkedinUrl || '-'}`,
+    `公司匹配分: ${Number(enrichment?.confidence || 0)}`,
+  ];
+  const peopleLines = people.length
+    ? people.map((person, index) => [
+        `联系人${index + 1}`,
+        person.name || '-',
+        person.jobRole || '-',
+        person.email || '-',
+        `邮箱状态=${person.emailStatus || '-'}`,
+        `Apollo Person ID=${person.personId || '-'}`,
+        `来源=${person.source || '-'}`,
+        person.writebackError
+          ? `孚盟回填=失败: ${person.writebackError}`
+          : person.writebackApplied
+            ? '孚盟回填=成功'
+            : person.writebackChanged
+              ? '孚盟回填=未执行'
+              : '孚盟回填=无需更新',
+        person.linkedin ? `LinkedIn=${person.linkedin}` : '',
+      ].filter(Boolean).join(' | '))
+    : ['Apollo联系人: 未找到'];
+  const changes = (enrichment?.changes || []).map((item) =>
+    `${item.entity || '-'}:${item.field || '-'}=${fieldText(item.value)}`).join('; ') || '无';
+  const evidence = websiteEvidence?.status === 'fetched'
+    ? [
+        `官网标题: ${websiteEvidence.title || '-'}`,
+        `官网描述: ${websiteEvidence.description || '-'}`,
+        `官网直接出现MEAN WELL: ${websiteEvidence.signals?.meanWellMentioned ? '是' : '否'}`,
+        `官网匹配词: ${(websiteEvidence.signals?.matchedTerms || []).join(', ') || '-'}`,
+      ]
+    : [`官网读取: ${websiteEvidence?.status || '尚未执行'}${websiteEvidence?.error ? ` - ${websiteEvidence.error}` : ''}`];
+  const outcomes = (contactOutcomes || []).map((item) =>
+    `${item.email || '-'}: ${item.status || '-'}${item.reason ? ` (${item.reason})` : ''}`);
+  return [
+    '记录类型: Apollo背调审计',
+    `孚盟客户编号: ${customer?.billCode || '-'}`,
+    `Apollo状态: ${enrichment?.status || 'researching'}`,
+    ...organizationLines,
+    ...peopleLines,
+    `孚盟回填: ${changes}`,
+    ...evidence,
+    `AI公司判断: ${decision ? `${decision.qualified === true ? '精准' : decision.qualified === false ? '不精准' : '证据不足'} - ${decision.reason || '-'}` : '待判断'}`,
+    ...(outcomes.length ? ['联系人处理结果:', ...outcomes] : []),
+    `错误: ${enrichment?.error || '-'}`,
+    `更新时间: ${new Date().toISOString()}`,
+  ].join('\n');
 }
 
 function isAllowedToSend(value) {
@@ -110,6 +222,8 @@ export class FeishuClient {
     this.fetch = fetchImpl;
     this.token = null;
     this.tokenExpiresAt = 0;
+    this.fieldsCache = null;
+    this.fieldsCacheExpiresAt = 0;
   }
 
   assertConfigured() {
@@ -176,8 +290,11 @@ export class FeishuClient {
   }
 
   async listFields() {
+    if (this.fieldsCache && Date.now() < this.fieldsCacheExpiresAt) return this.fieldsCache;
     const data = await this.request(this.tablePath('/fields?page_size=100'));
-    return data.data?.items || [];
+    this.fieldsCache = data.data?.items || [];
+    this.fieldsCacheExpiresAt = Date.now() + 5 * 60_000;
+    return this.fieldsCache;
   }
 
   async checkDraftFields() {
@@ -226,6 +343,104 @@ export class FeishuClient {
     };
   }
 
+  async getDraftRecord(recordId) {
+    const id = String(recordId || '').trim();
+    if (!id) throw new AppError('飞书记录 ID 不能为空', { status: 400, code: 'FEISHU_RECORD_INVALID' });
+    const data = await this.request(this.tablePath(`/records/${encodeURIComponent(id)}`));
+    const record = data.data?.record || data.data;
+    if (!record) throw new AppError('飞书记录不存在', { status: 404, code: 'FEISHU_RECORD_NOT_FOUND' });
+    return normalizeDraftRecord(record);
+  }
+
+  async updateDraftRecord(recordId, fields) {
+    const id = String(recordId || '').trim();
+    if (!id) throw new AppError('飞书记录 ID 不能为空', { status: 400, code: 'FEISHU_RECORD_INVALID' });
+    const data = await this.request(this.tablePath(`/records/${encodeURIComponent(id)}`), {
+      method: 'PUT',
+      body: { fields },
+    });
+    return data.data?.record || data.data;
+  }
+
+  async updateSendStatus(recordId, { status, sentAt = new Date(), reason = '' } = {}) {
+    const fieldDefinitions = await this.listFields();
+    const names = new Set(fieldDefinitions.map((field) => field.field_name));
+    const fields = {};
+    if (names.has('发送平台')) fields['发送平台'] = 'Brevo';
+    if (names.has('送达状态')) fields['送达状态'] = status;
+    if (names.has('送达时间')) fields['送达时间'] = sentAt.getTime();
+    if (names.has('最后跟进时间')) fields['最后跟进时间'] = sentAt.getTime();
+    if (names.has('退信原因')) fields['退信原因'] = reason;
+    if (names.has('下一步动作')) fields['下一步动作'] = status === '已发送' ? '等待客户回复' : '检查发送异常';
+    if (!Object.keys(fields).length) return null;
+    return this.updateDraftRecord(recordId, fields);
+  }
+
+  async createResearchRecord({ customer, contacts = [] }) {
+    const fieldDefinitions = await this.listFields();
+    const names = new Set(fieldDefinitions.map((field) => field.field_name));
+    const website = websiteLink(customer.website);
+    const recordFields = {
+      公司名: customer.companyName,
+      孚盟客户ID: customer.id,
+      联系人姓名: compactList(contacts.slice(0, 5).map((item) => item.name)),
+      联系人邮箱: compactList(contacts.slice(0, 5).map((item) => item.email)),
+      国家: customer.country,
+      ...(website ? { 官网: { link: website, text: normalizeDomain(customer.website) } } : {}),
+      客户画像: 'Apollo 背调已建档，等待返回公司与联系人信息。',
+      人工审核状态: '背调中',
+      是否允许发送: '否',
+      下一步动作: '等待 Apollo 返回',
+      备注: buildResearchNotes({ customer, contacts }),
+    };
+    const filtered = Object.fromEntries(Object.entries(recordFields).filter(([name]) => names.has(name)));
+    const data = await this.request(this.tablePath('/records'), {
+      method: 'POST', body: { fields: filtered },
+    });
+    return data.data?.record || data.data;
+  }
+
+  async updateResearchRecord(recordId, {
+    customer,
+    contacts = [],
+    enrichment,
+    websiteEvidence,
+    decision,
+    draft,
+    contactOutcomes = [],
+  }) {
+    const fieldDefinitions = await this.listFields();
+    const names = new Set(fieldDefinitions.map((field) => field.field_name));
+    const people = researchContacts(enrichment, contacts);
+    const organization = enrichment?.organization || {};
+    const state = researchState(enrichment, decision);
+    const website = websiteLink(customer.website || organization.website || organization.domain);
+    const profile = draft?.customerProfile || [
+      organization.name,
+      organization.industry,
+      organization.employeeCount ? `${organization.employeeCount} employees` : '',
+      organization.country,
+    ].filter(Boolean).join(' | ') || `Apollo状态：${enrichment?.status || 'unknown'}`;
+    const recordFields = {
+      公司名: customer.companyName,
+      孚盟客户ID: customer.id,
+      孚盟联系人ID: compactList(people.map((item) => item.id)),
+      联系人姓名: compactList(people.map((item) => item.name)),
+      联系人邮箱: compactList(people.map((item) => item.email)),
+      国家: draft?.country || customer.country || organization.country,
+      客户类型: draft?.customerType || organization.industry || '',
+      ...(website ? { 官网: { link: website, text: normalizeDomain(customer.website || organization.website || organization.domain) } } : {}),
+      客户画像: profile,
+      AI推荐产品: (draft?.recommendedProducts || []).map((item) => `${item.name}: ${item.reason}`).join('\n'),
+      人工审核状态: state.label,
+      是否允许发送: '否',
+      下一步动作: state.next,
+      备注: buildResearchNotes({ customer, enrichment, contacts, websiteEvidence, decision, contactOutcomes }),
+    };
+    const filtered = Object.fromEntries(Object.entries(recordFields).filter(([name]) => names.has(name)));
+    return this.updateDraftRecord(recordId, filtered);
+  }
+
   async createDraftRecord({ customer, contact, draft }) {
     const fields = await this.listFields();
     const names = new Set(fields.map((field) => field.field_name));
@@ -241,11 +456,7 @@ export class FeishuClient {
     const recommendedProducts = draft.recommendedProducts
       .map((item) => `${item.name}: ${item.reason}`)
       .join('\n');
-    const website = customer.website
-      ? /^https?:\/\//i.test(customer.website)
-        ? customer.website
-        : `https://${customer.website}`
-      : '';
+    const website = websiteLink(customer.website);
     const notes = [
       `客户编号: ${customer.billCode || '-'}`,
       `联系人职位: ${contact.jobRole || '-'}`,
@@ -266,7 +477,7 @@ export class FeishuClient {
       联系人邮箱: contact.email,
       国家: draft.country || customer.country,
       客户类型: draft.customerType,
-      ...(website ? { 官网: { link: website, text: customer.website } } : {}),
+      ...(website ? { 官网: { link: website, text: normalizeDomain(customer.website) } } : {}),
       客户画像: draft.customerProfile,
       AI推荐产品: recommendedProducts,
       AI邮件主题: draft.emailSubject,

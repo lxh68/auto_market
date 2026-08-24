@@ -19,7 +19,7 @@ test('Fumeng client caches token and maps customer/contact records', async () =>
       return jsonResponse({ code: '0', data: [{ accessToken: 'token', companyId: 930261 }] });
     }
     if (url.endsWith('/bill-server/pure/getControlValue')) {
-      return jsonResponse({ code: '0', data: [{ countryid: 155, cnname: '印度', enname: 'INDIA' }] });
+      return jsonResponse({ code: '0', data: [{ countryid: 155, cnname: '印度', enname: 'INDIA', shortname: 'IN' }] });
     }
     if (url.endsWith('/bill-server/pure/getControlData')) {
       return jsonResponse({
@@ -64,6 +64,8 @@ test('Fumeng client caches token and maps customer/contact records', async () =>
   const contacts = await client.listContacts('1');
 
   assert.equal(customers.items[0].country, '印度');
+  assert.equal(customers.items[0].countryEnglish, 'INDIA');
+  assert.equal(customers.items[0].countryCode, 'IN');
   assert.equal(customers.items[0].industry, '电子电气');
   assert.equal(customers.items[0].productRange, '电子产品');
   assert.equal(customers.items[0].customerStateId, '2');
@@ -85,6 +87,34 @@ test('Fumeng client caches token and maps customer/contact records', async () =>
   assert.equal(contacts[0].email, 'anika@example.com');
   assert.equal(contacts[0].emailSource, 'fumeng_contact');
   assert.equal(authCalls, 1);
+});
+
+test('Fumeng client refreshes a cached token once after an upstream 401', async () => {
+  let authCalls = 0;
+  const fetchImpl = async (url, options) => {
+    if (url.endsWith('/auth-server/open/acquire_token')) {
+      authCalls += 1;
+      return jsonResponse({ code: '0', data: [{ accessToken: `token-${authCalls}`, companyId: 930261 }] });
+    }
+    const body = JSON.parse(options.body);
+    if (url.endsWith('/bill-server/pure/get_page_list') && options.headers.accessToken === 'token-1') {
+      return jsonResponse({}, 401);
+    }
+    if (url.endsWith('/bill-server/pure/getControlValue') || url.endsWith('/bill-server/pure/getControlData')) {
+      return jsonResponse({ code: '0', data: [] });
+    }
+    assert.equal(body.moduleCode, 'NewBF001');
+    return jsonResponse({ code: '0', data: { totalNum: 0, list: [] } });
+  };
+  const client = new FumengClient(
+    { baseUrl: 'https://fumeng.example', appId: 'app', appSecret: 'secret', publicSeaOwnerId: 'owner' },
+    { fetchImpl },
+  );
+
+  const result = await client.listCustomers({ scope: 'all' });
+
+  assert.equal(result.total, 0);
+  assert.equal(authCalls, 2);
 });
 
 test('Fumeng customer list can query and sort the public sea scope server-side', async () => {
@@ -176,11 +206,15 @@ test('Fumeng write-back only sends allowed fields and creates an attached contac
 
   assert.deepEqual(requests[0].body.modify, { web: 'https://example.com' });
   assert.equal(requests[0].body.moduleCode, 'NewBF001');
+  await client.updateContactFields('contact-1', { jobs: 'Purchasing Manager', customint2: 'blocked' });
+  assert.deepEqual(requests[2].body.modify, { jobs: 'Purchasing Manager' });
   const added = requests[1].body.bill['1'][0];
   assert.equal(added.custId, 'customer-1');
   assert.equal(added.ownerCtId, 'owner-1');
   assert.equal(added.ownerDeptKey, 'dept-1');
   assert.equal(added.mailAddress, 'alex@example.com');
+  assert.equal(added.nickName, 'Alex Buyer');
+  assert.equal(added.jobs, 'Purchasing Manager');
   assert.equal(contact.id, 'contact-new');
 });
 

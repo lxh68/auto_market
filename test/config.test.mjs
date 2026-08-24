@@ -16,6 +16,7 @@ test('relay configuration defaults to chat completions', () => {
       APOLLO_API_KEY: 'apollo-key',
       AUTOMATION_TOKEN: 'automation-token',
       FUMENG_WRITEBACK_ENABLED: 'true',
+      MARKETING_AUTOMATION_ENABLED: 'true',
       EMAIL_SENDING_ENABLED: 'true',
     },
   });
@@ -31,7 +32,7 @@ test('relay configuration defaults to chat completions', () => {
   assert.equal(getCapabilityStatus(config).fumengWriteback, true);
   assert.equal(getCapabilityStatus(config).automation, true);
   assert.equal(getCapabilityStatus(config).sending, true);
-  assert.equal(config.marketing.dailySendLimit, 10);
+  assert.equal(config.marketing.dailySendLimit, 300);
 });
 
 test('signature configuration uses the approved team identity and supports overrides', () => {

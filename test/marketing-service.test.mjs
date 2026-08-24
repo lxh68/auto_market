@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MarketingService, draftQuality } from '../src/services/marketing-service.mjs';
+import { MarketingService, draftQuality, websiteDecision } from '../src/services/marketing-service.mjs';
 
 function goodDraft() {
   return {
@@ -27,13 +27,31 @@ test('automatic draft quality requires verified recipient, applied write-back, a
   const approved = draftQuality(base);
   const blocked = draftQuality({
     ...base,
-    enrichment: { ...base.enrichment, writebackApplied: false },
+    enrichment: { ...base.enrichment, writebackApplied: false, writebackError: 'nickname is required' },
     draft: { ...base.draft, emailBody: `${base.draft.emailBody} {{company}}` },
   });
   assert.equal(approved.approved, true);
   assert.equal(blocked.approved, false);
   assert.ok(blocked.issues.some((issue) => issue.includes('占位符')));
   assert.ok(blocked.issues.some((issue) => issue.includes('回填孚盟')));
+  assert.ok(blocked.issues.some((issue) => issue.includes('nickname is required')));
+});
+
+test('website decision uses substantial website evidence even when AI requests review', () => {
+  const uncertain = websiteDecision(
+    { status: 'failed', text: '', signals: { directFit: false } },
+    { qualified: false, reviewRequired: true, qualificationReason: 'Website could not be reviewed.' },
+  );
+  const rejected = websiteDecision(
+    {
+      status: 'fetched',
+      text: '2GIS provides digital city maps, local business listings, navigation, advertising, and consumer discovery tools. '.repeat(3),
+      signals: { directFit: false },
+    },
+    { qualified: false, reviewRequired: true, qualificationReason: 'Unrelated mapping and advertising platform.' },
+  );
+  assert.equal(uncertain.qualified, null);
+  assert.equal(rejected.qualified, false);
 });
 
 test('send dispatcher rechecks Fumeng state, sends once, then records follow-up', async () => {
@@ -60,7 +78,7 @@ test('send dispatcher rechecks Fumeng state, sends once, then records follow-up'
     config: {
       brevo: { sendingEnabled: true },
       fumeng: { writebackEnabled: true },
-      marketing: { dailySendLimit: 10 },
+      marketing: { enabled: true, dailySendLimit: 10 },
     },
   });
   const result = await service.sendDue({ limit: 10 });
@@ -74,7 +92,7 @@ test('send dispatcher does not reserve jobs while sending is disabled', async ()
   const service = new MarketingService({
     fumeng: {}, enrichment: {}, drafts: {}, brevo: {},
     marketing: { reserveDue: () => { reserved = true; return []; } },
-    config: { brevo: { sendingEnabled: false }, marketing: { dailySendLimit: 10 } },
+    config: { brevo: { sendingEnabled: false }, marketing: { enabled: true, dailySendLimit: 10 } },
   });
   const result = await service.sendDue({ limit: 10 });
   assert.equal(result.skipped, 'sending_disabled');
@@ -109,4 +127,233 @@ test('candidate selection scans beyond the first 1000 records and skips recent e
   assert.equal(result.scanned, 1050);
   assert.equal(result.sourceTotal, 1051);
   assert.equal(calls, 21);
+});
+
+test('daily marketing can queue beyond the send quota and stops at the company target', async () => {
+  let allocated = 0;
+  let marketed = 0;
+  const prepared = [];
+  const service = new MarketingService({
+    fumeng: {}, enrichment: {}, drafts: {}, brevo: {},
+    marketing: {
+      getDailyMarketingStats: () => ({ emailsAllocatedToday: allocated, emailsSentToday: 0, companiesMarketedToday: marketed }),
+    },
+    config: { marketing: { enabled: true, dailyCompanyLimit: 2, dailyResearchLimit: 10, dailySendLimit: 1 } },
+  });
+  service.listCandidates = async ({ limit }) => ({
+    total: limit,
+    scanned: limit,
+    sourceTotal: limit,
+    items: Array.from({ length: limit }, (_, index) => ({ id: `customer-${index}` })),
+  });
+  service.prepareCustomer = async ({ customerId }) => {
+    allocated += 2;
+    marketed += 1;
+    prepared.push(customerId);
+    return { queued: true, customerId };
+  };
+
+  const result = await service.runDailyMarketing();
+
+  assert.equal(result.targetCompanies, 2);
+  assert.equal(result.researchLimit, 10);
+  assert.equal(result.dailySendLimit, 1);
+  assert.equal(result.researched, 2);
+  assert.deepEqual(prepared, ['customer-0', 'customer-1']);
+  assert.equal(allocated, 4);
+});
+
+test('daily marketing respects the remaining cumulative Apollo research limit', async () => {
+  const prepared = [];
+  const service = new MarketingService({
+    fumeng: {}, enrichment: {}, drafts: {}, brevo: {},
+    marketing: {
+      getDailyMarketingStats: () => ({
+        apolloResearchToday: 9,
+        companiesMarketedToday: 0,
+      }),
+    },
+    config: { marketing: { enabled: true, dailyCompanyLimit: 10, dailyResearchLimit: 10, dailySendLimit: 300 } },
+  });
+  service.listCandidates = async ({ limit }) => ({
+    scanned: limit,
+    sourceTotal: 10,
+    items: Array.from({ length: limit }, (_, index) => ({ id: `customer-${index}` })),
+  });
+  service.prepareCustomer = async ({ customerId }) => {
+    prepared.push(customerId);
+    return { queued: false, reason: 'qualification_uncertain' };
+  };
+
+  const result = await service.runDailyMarketing({ researchLimit: 10 });
+
+  assert.equal(result.researchLimit, 1);
+  assert.equal(result.researched, 1);
+  assert.deepEqual(prepared, ['customer-0']);
+});
+
+test('candidate preparation creates a Feishu review record before queueing', async () => {
+  const calls = [];
+  const service = new MarketingService({
+    fumeng: {
+      getCustomer: async () => ({ id: 'customer-1', companyName: 'Example Power', country: '印度', countryEnglish: 'INDIA', website: 'example.com' }),
+      listContacts: async () => [{ id: 'contact-1', name: 'Buyer', email: 'buyer@example.com', jobRole: 'Purchasing Manager' }],
+    },
+    enrichment: {
+      enrich: async () => ({
+        status: 'enriched', customer: { id: 'customer-1', companyName: 'Example Power', country: '印度', website: 'example.com' },
+        contact: { id: 'contact-1', name: 'Buyer', email: 'buyer@example.com', jobRole: 'Purchasing Manager' },
+        confidence: 100, emailVerified: true, changes: [], writebackApplied: true, runId: 'run-1',
+      }),
+    },
+    drafts: {
+      researchCompany: async () => ({
+        status: 'fetched', finalUrl: 'https://example.com/', title: 'Example Power',
+        description: 'Industrial power supply distributor', text: 'Industrial power supply distributor',
+        signals: { meanWellMentioned: false, matchedTerms: ['power supply'], directFit: false },
+      }),
+      analyzeCompanyFromData: async () => ({ draft: {
+        qualified: true, compliance: { approved: true, issues: [] }, reviewRequired: false,
+        emailSubject: 'Reliable industrial power supply support',
+        emailBody: Array.from({ length: 100 }, (_, index) => `word${index}`).join(' '),
+        customerType: 'distributor', customerProfile: 'Industrial distributor', country: 'India',
+        industry: 'Industrial', qualificationReason: 'Relevant buyer', painPoints: [], recommendedProducts: [],
+        personalizationNotes: [], riskFlags: [], debug: { model: 'relay-model' },
+      } }),
+    },
+    marketing: {
+      canContact: () => true,
+      enqueue: (input) => { calls.push(input); return { created: true, job: { id: 'job-1', ...input } }; },
+      attachEnrichmentFeishuRecord: () => {},
+      resolveCompanyExclusions: () => {},
+    },
+    feishu: {
+      createResearchRecord: async ({ customer }) => { calls.push(['research-create', customer.id]); return { record_id: 'research-1' }; },
+      updateResearchRecord: async (recordId) => { calls.push(['research-update', recordId]); return { record_id: recordId }; },
+      createDraftRecord: async (input) => { calls.push(['draft-create', input.customer.id]); return { record_id: 'rec-1' }; },
+    },
+    brevo: {},
+    config: {
+      fumeng: { writebackEnabled: true },
+      marketing: { companyCooldownDays: 7, autoApproveScore: 85, sendWindowStartHour: 9, sendWindowEndHour: 16 },
+      sales: { teamName: 'KULON TEAM', email: 'marketing@kulon.com', website: 'https://meanwell-led.com/' },
+    },
+  });
+
+  const result = await service.prepareCustomer({ customerId: 'customer-1' });
+  assert.equal(result.feishuRecordId, 'rec-1');
+  assert.equal(result.researchRecordId, 'research-1');
+  assert.equal(result.waitingForFeishuReview, false);
+  assert.equal(calls.find((item) => !Array.isArray(item)).feishuRecordId, 'rec-1');
+});
+
+test('company qualification still runs when Apollo cannot match the organization', async () => {
+  const updates = [];
+  let analyzed = false;
+  const service = new MarketingService({
+    fumeng: {
+      getCustomer: async () => ({ id: 'customer-2', companyName: 'Industrial Controls', website: 'industrial.example', country: 'Argentina' }),
+      listContacts: async () => [{ id: 'contact-2', name: 'Sales', email: 'sales@industrial.example' }],
+    },
+    enrichment: { enrich: async () => ({
+      runId: 'run-2', status: 'company_mismatch', confidence: 30,
+      customer: { id: 'customer-2', companyName: 'Industrial Controls', website: 'industrial.example', country: 'Argentina' },
+      organization: { id: 'wrong-org', website: 'wrong.example' }, changes: [],
+    }) },
+    drafts: {
+      researchCompany: async (customer) => {
+        assert.equal(customer.website, 'industrial.example');
+        return {
+          status: 'fetched', finalUrl: 'https://industrial.example/', text: 'MEAN WELL industrial automation',
+          signals: { directFit: true, meanWellMentioned: true, matchedTerms: ['mean well'] },
+        };
+      },
+      analyzeCompanyFromData: async () => {
+        analyzed = true;
+        return { draft: { ...goodDraft(), qualificationReason: 'Relevant industrial controls company.' } };
+      },
+    },
+    marketing: { attachEnrichmentFeishuRecord: () => {}, resolveCompanyExclusions: () => {} },
+    feishu: {
+      createResearchRecord: async () => ({ record_id: 'research-2' }),
+      updateResearchRecord: async (id, input) => { updates.push(input); return { record_id: id }; },
+    },
+    brevo: {},
+    config: { apollo: { minimumCompanyScore: 75 }, marketing: { enabled: true } },
+  });
+
+  const result = await service.prepareCustomer({ customerId: 'customer-2' });
+
+  assert.equal(analyzed, true);
+  assert.equal(result.queued, false);
+  assert.equal(result.reason, 'company_mismatch');
+  assert.equal(result.decision.qualified, true);
+  assert.equal(updates[0].decision.qualified, true);
+});
+
+test('validation mode can research while marketing and sending remain paused', async () => {
+  const prepared = [];
+  const service = new MarketingService({
+    fumeng: {}, enrichment: {}, drafts: {}, brevo: {},
+    marketing: { getDailyMarketingStats: () => ({ companiesMarketedToday: 0 }) },
+    config: { marketing: { enabled: false, dailyCompanyLimit: 10, dailyResearchLimit: 10, dailySendLimit: 300 } },
+  });
+  service.listCandidates = async ({ limit }) => ({
+    scanned: limit, sourceTotal: limit,
+    items: Array.from({ length: limit }, (_, index) => ({ id: `validation-${index}` })),
+  });
+  service.prepareCustomer = async (input) => {
+    prepared.push(input);
+    return { queued: false, reason: 'qualification_uncertain' };
+  };
+
+  const result = await service.runDailyMarketing({ researchLimit: 10, allowWhenPaused: true });
+
+  assert.equal(result.researched, 10);
+  assert.equal(prepared.length, 10);
+  assert.ok(prepared.every((item) => item.allowWhenPaused === true));
+});
+
+test('Apollo is not called when the mandatory Feishu research audit cannot be created', async () => {
+  let apolloCalled = false;
+  const service = new MarketingService({
+    fumeng: {
+      getCustomer: async () => ({ id: 'customer-1', companyName: 'Example' }),
+      listContacts: async () => [],
+    },
+    enrichment: { enrich: async () => { apolloCalled = true; return {}; } },
+    drafts: {}, marketing: {}, brevo: {},
+    feishu: {
+      createResearchRecord: async () => { throw new Error('permission denied'); },
+      updateResearchRecord: async () => {},
+    },
+    config: { marketing: { enabled: true } },
+  });
+
+  await assert.rejects(() => service.prepareCustomer({ customerId: 'customer-1' }), /未调用 Apollo/);
+  assert.equal(apolloCalled, false);
+});
+
+test('send dispatcher waits for Feishu approval and does not call Brevo', async () => {
+  let sent = false;
+  const events = [];
+  const service = new MarketingService({
+    fumeng: {}, enrichment: {}, drafts: {},
+    marketing: {
+      reserveDue: () => [{ id: 'job-1', customerId: 'customer-1', email: 'buyer@example.com', feishuRecordId: 'rec-1' }],
+      isSuppressed: () => false,
+      deferJob: (id, reason) => events.push(['defer', id, reason]),
+      markCancelled: () => { throw new Error('not expected'); },
+      markFailed: () => { throw new Error('not expected'); },
+      addEvent: () => {},
+    },
+    feishu: { getDraftRecord: async () => ({ reviewStatus: '待审核', allowedToSend: false }) },
+    brevo: { send: async () => { sent = true; return { messageId: 'message' }; } },
+    config: { brevo: { sendingEnabled: true }, feishu: { sendApprovalRequired: true }, fumeng: { writebackEnabled: false }, marketing: { dailySendLimit: 10 } },
+  });
+  const result = await service.sendDue({ limit: 1 });
+  assert.equal(result.sent, 0);
+  assert.equal(result.results[0].status, 'waiting_for_review');
+  assert.equal(sent, false);
+  assert.equal(events[0][0], 'defer');
 });

@@ -1,4 +1,5 @@
 {
+  "id": "c4a9b0e8-9f06-4d31-8c5e-1b8b3a8d3f01",
   "name": "KULON 01 - Apollo补全与营销排队",
   "nodes": [
     {
@@ -13,12 +14,12 @@
       "parameters": {
         "rule": {
           "interval": [
-            { "field": "cronExpression", "expression": "0 8 * * 1-5" }
+            { "field": "minutes", "minutesInterval": 10 }
           ]
         }
       },
       "id": "8499ad4c-e113-42fc-9484-0d2dc7b330af",
-      "name": "工作日每日8点",
+      "name": "每10分钟",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
       "position": [-820, 20]
@@ -41,7 +42,7 @@
           "conditions": [
             {
               "id": "42fd27c6-42d6-4f56-b4e7-0e066641213c",
-              "leftValue": "={{ Boolean($json.capabilities.apollo && $json.capabilities.openai && $json.capabilities.fumengWriteback && $json.capabilities.automation) }}",
+              "leftValue": "={{ Boolean($json.capabilities.apollo && $json.capabilities.openai && $json.capabilities.fumengWriteback && $json.capabilities.feishu && $json.capabilities.automation) }}",
               "rightValue": true,
               "operator": { "type": "boolean", "operation": "true", "singleValue": true }
             }
@@ -51,51 +52,15 @@
         "options": {}
       },
       "id": "7d364bfa-776d-414e-8ecf-5ee26caf596c",
-      "name": "Apollo和回填已就绪？",
+      "name": "Apollo、孚盟回填和飞书已就绪？",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [-340, 100]
     },
     {
       "parameters": {
-        "url": "={{ ($vars.KULON_API_BASE_URL || \"http://host.docker.internal:8787\") + \"/api/automation/candidates?limit=10\" }}",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            { "name": "Authorization", "value": "={{ \"Bearer \" + $vars.AUTOMATION_TOKEN }}" }
-          ]
-        },
-        "options": { "timeout": 120000 }
-      },
-      "id": "953ace12-a8b8-488b-97b9-edec8aa79bb8",
-      "name": "读取10个候选客户",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [-100, 20]
-    },
-    {
-      "parameters": {
-        "fieldToSplitOut": "items",
-        "options": { "include": "noOtherFields" }
-      },
-      "id": "d240f2e6-f64e-42c1-b3c4-da6677ac0939",
-      "name": "拆分客户",
-      "type": "n8n-nodes-base.splitOut",
-      "typeVersion": 1,
-      "position": [140, 20]
-    },
-    {
-      "parameters": { "batchSize": 1, "options": {} },
-      "id": "0cfab76e-12cb-4670-a686-b498ed2cbd3d",
-      "name": "逐个处理",
-      "type": "n8n-nodes-base.splitInBatches",
-      "typeVersion": 3,
-      "position": [380, 20]
-    },
-    {
-      "parameters": {
         "method": "POST",
-        "url": "={{ ($vars.KULON_API_BASE_URL || \"http://host.docker.internal:8787\") + \"/api/automation/prepare\" }}",
+        "url": "={{ ($vars.KULON_API_BASE_URL || \"http://host.docker.internal:8787\") + \"/api/automation/run-daily\" }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -104,36 +69,22 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ { customerId: $json.id, researchWebsite: false } }}",
-        "options": { "timeout": 180000 }
+        "jsonBody": "={{ { researchLimit: 10 } }}",
+        "options": { "timeout": 900000 }
       },
-      "id": "7d15c00e-8f7d-45fd-8c11-f84b11cc7275",
-      "name": "Apollo补全回填并生成邮件",
+      "id": "953ace12-a8b8-488b-97b9-edec8aa79bb8",
+      "name": "执行今日营销漏斗",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [620, -60],
+      "position": [-100, 20],
       "continueOnFail": true
-    },
-    {
-      "parameters": { "amount": 5, "unit": "seconds" },
-      "id": "55891655-8bd8-47ec-9718-95f39b993766",
-      "name": "限速5秒",
-      "type": "n8n-nodes-base.wait",
-      "typeVersion": 1.1,
-      "position": [860, -60],
-      "webhookId": "7e592a82-b5f6-41f3-b596-b5d74576a6e3"
     }
   ],
   "connections": {
     "手动试运行": { "main": [[{ "node": "检查后端能力", "type": "main", "index": 0 }]] },
-    "工作日每日8点": { "main": [[{ "node": "检查后端能力", "type": "main", "index": 0 }]] },
-    "检查后端能力": { "main": [[{ "node": "Apollo和回填已就绪？", "type": "main", "index": 0 }]] },
-    "Apollo和回填已就绪？": { "main": [[{ "node": "读取10个候选客户", "type": "main", "index": 0 }], []] },
-    "读取10个候选客户": { "main": [[{ "node": "拆分客户", "type": "main", "index": 0 }]] },
-    "拆分客户": { "main": [[{ "node": "逐个处理", "type": "main", "index": 0 }]] },
-    "逐个处理": { "main": [[], [{ "node": "Apollo补全回填并生成邮件", "type": "main", "index": 0 }]] },
-    "Apollo补全回填并生成邮件": { "main": [[{ "node": "限速5秒", "type": "main", "index": 0 }]] },
-    "限速5秒": { "main": [[{ "node": "逐个处理", "type": "main", "index": 0 }]] }
+    "每10分钟": { "main": [[{ "node": "检查后端能力", "type": "main", "index": 0 }]] },
+    "检查后端能力": { "main": [[{ "node": "Apollo、孚盟回填和飞书已就绪？", "type": "main", "index": 0 }]] },
+    "Apollo、孚盟回填和飞书已就绪？": { "main": [[{ "node": "执行今日营销漏斗", "type": "main", "index": 0 }], []] }
   },
   "settings": { "executionOrder": "v1", "timezone": "Asia/Shanghai", "saveManualExecutions": true },
   "active": false,

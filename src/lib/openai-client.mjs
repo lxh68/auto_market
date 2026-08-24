@@ -114,6 +114,15 @@ function validateDraft(draft, responseId) {
     ...arrayFields.filter((field) => !Array.isArray(draft?.[field])),
   ];
   if (typeof draft?.qualified !== 'boolean') invalid.push('qualified');
+  if (String(draft?.qualificationReason || '').length > 1200) invalid.push('qualificationReason:length');
+  const allText = [
+    ...stringFields.map((field) => draft?.[field]),
+    ...(draft?.personalizationNotes || []),
+    ...(draft?.riskFlags || []),
+  ].filter((value) => typeof value === 'string').join('\n');
+  if (/\b(?:analysis|final) channel\b|\bfinal answer\b|let'?s just send|i will not write analysis|\}\s*final\.?\}/i.test(allText)) {
+    invalid.push('internal_reasoning_text');
+  }
   if (
     typeof draft?.compliance?.approved !== 'boolean' ||
     !Array.isArray(draft?.compliance?.issues)
@@ -255,15 +264,18 @@ export class OpenAIClient {
       });
     };
 
-    let response = await request('strict');
+    let formatMode = 'strict';
+    let response = await request(formatMode);
     if (response.status === 400 || response.status === 422) {
-      response = await request('json');
+      formatMode = 'json';
+      response = await request(formatMode);
     }
     if (response.status === 400 || response.status === 422) {
-      response = await request('plain');
+      formatMode = 'plain';
+      response = await request(formatMode);
     }
-    const data = await readJsonResponse(response, '大模型中转站');
-    const outputText = extractChatText(data);
+    let data = await readJsonResponse(response, '大模型中转站');
+    let outputText = extractChatText(data);
     if (!outputText) {
       throw new AppError('大模型中转站没有返回可用的草稿内容', {
         status: 502,
@@ -271,7 +283,17 @@ export class OpenAIClient {
         details: { responseId: data.id },
       });
     }
-    const draft = parseDraft(outputText, data.id);
+    let draft;
+    try {
+      draft = parseDraft(outputText, data.id);
+    } catch (error) {
+      formatMode = formatMode === 'strict' ? 'json' : 'plain';
+      response = await request(formatMode);
+      data = await readJsonResponse(response, '大模型中转站重试');
+      outputText = extractChatText(data);
+      if (!outputText) throw error;
+      draft = parseDraft(outputText, data.id);
+    }
     return {
       ...draft,
       debug: {

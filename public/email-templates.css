@@ -23,6 +23,8 @@ a { color: inherit; }
 h1, h2, h3, p { margin-top: 0; }
 h1 { margin-bottom: 5px; font-size: 26px; line-height: 1.2; }
 .header-note { margin: 0; color: #c9d9df; font-size: 13px; }
+.header-actions { display: flex; align-items: center; gap: 18px; }
+.preview-link { padding: 9px 12px; color: #062b45; background: #8bd19a; border-radius: 4px; font-size: 13px; font-weight: 800; text-decoration: none; white-space: nowrap; }
 .back-link { color: #fff; font-size: 14px; text-decoration: none; border-bottom: 1px solid #8bd19a; white-space: nowrap; }
 main { width: min(1180px, calc(100% - 48px)); margin: 34px auto 60px; }
 .concept { margin-bottom: 52px; }
@@ -95,6 +97,7 @@ main { width: min(1180px, calc(100% - 48px)); margin: 34px auto 60px; }
 
 @media (max-width: 700px) {
   .page-header { align-items: flex-start; flex-direction: column; padding: 24px 18px; }
+  .header-actions { align-items: flex-start; flex-wrap: wrap; gap: 12px; }
   main { width: min(100% - 24px, 640px); margin-top: 24px; }
   .concept-heading { align-items: flex-start; flex-direction: column; gap: 6px; }
   .mail-shell { overflow-x: hidden; }

@@ -31,3 +31,15 @@ test('Apollo client uses header authentication and maps company and people resul
   assert.equal(calls[1].body.q_organization_domains_list[0], 'example.com');
   assert.equal(calls[2].body.reveal_personal_emails, false);
 });
+
+test('Apollo domain normalization selects the company website from mixed CRM links', () => {
+  assert.equal(
+    normalizeDomain('poweronaustralia.com.au,https://linkedin.com/company/power-on,https://youtube.com/example'),
+    'poweronaustralia.com.au',
+  );
+  assert.equal(normalizeDomain('https://www.example.com/products'), 'example.com');
+  assert.equal(
+    normalizeDomain('https://www.google.com.hk/url?url=http%3A%2F%2Fwww.tamakicontrol.com%2F&sa=t'),
+    'tamakicontrol.com',
+  );
+});

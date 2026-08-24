@@ -1,5 +1,6 @@
 import { AppError } from '../lib/errors.mjs';
 import { normalizeDomain } from '../lib/apollo-client.mjs';
+import { isMarketableCustomerState } from '../lib/customer-eligibility.mjs';
 
 const TARGET_TITLES = [
   'procurement manager', 'purchasing manager', 'sourcing manager', 'buyer',
@@ -9,6 +10,11 @@ const TARGET_TITLES = [
 
 function clean(value) {
   return value === undefined || value === null ? '' : String(value).trim();
+}
+
+function splitEmails(value) {
+  return [...new Set(clean(value).toLowerCase().split(/[\s,;|]+/).filter((item) =>
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(item)))];
 }
 
 function normalizedName(value) {
@@ -29,13 +35,19 @@ export function scoreOrganization(customer, organization) {
   if (!organization) return 0;
   let score = 5;
   const customerDomain = normalizeDomain(customer.website);
-  if (customerDomain && organization.domain === customerDomain) score += 60;
+  if (customerDomain && normalizeDomain(organization.domain) === customerDomain) score += 80;
   const leftName = normalizedName(customer.companyName);
   const rightName = normalizedName(organization.name);
-  if (leftName && rightName && leftName === rightName) score += 60;
+  if (leftName && rightName && leftName === rightName) score += 75;
   else score += Math.round(tokenSimilarity(customer.companyName, organization.name) * 40);
-  if (customer.country && organization.country &&
-      clean(customer.country).toLowerCase() === clean(organization.country).toLowerCase()) score += 15;
+  const customerCountry = clean(customer.countryEnglish || customer.country).toLowerCase();
+  const customerCountryCode = clean(customer.countryCode).toLowerCase();
+  const organizationCountry = clean(organization.country).toLowerCase();
+  const organizationCountryCode = clean(organization.countryCode).toLowerCase();
+  if ((customerCountry && organizationCountry && customerCountry === organizationCountry) ||
+      (customerCountryCode && organizationCountryCode && customerCountryCode === organizationCountryCode)) {
+    score += 15;
+  }
   if (customer.industry && organization.industry && tokenSimilarity(customer.industry, organization.industry) > 0) score += 5;
   return Math.min(score, 100);
 }
@@ -77,61 +89,84 @@ export class EnrichmentService {
   async findOrganization(customer) {
     const domain = normalizeDomain(customer.website);
     if (domain) {
-      const organization = await this.apollo.enrichOrganization(domain);
-      return { organization, confidence: scoreOrganization(customer, organization) };
+      const organization = await this.apollo.enrichOrganization(domain).catch(() => null);
+      const confidence = scoreOrganization(customer, organization);
+      if (organization && confidence >= this.config.apollo.minimumCompanyScore) {
+        return { organization, confidence };
+      }
     }
-    const candidates = await this.apollo.searchOrganizations({
-      name: customer.companyName,
-      country: customer.country,
-      limit: 5,
+    const country = customer.countryEnglish || customer.country;
+    let candidates = await this.apollo.searchOrganizations({
+      name: customer.companyName, country, limit: 5,
     });
+    if (!candidates.length && country) {
+      candidates = await this.apollo.searchOrganizations({
+        name: customer.companyName, limit: 5,
+      });
+    }
     return candidates.map((organization) => ({
       organization,
       confidence: scoreOrganization(customer, organization),
     })).sort((left, right) => right.confidence - left.confidence)[0] || { organization: null, confidence: 0 };
   }
 
-  async findContact(customer, contacts, organization) {
-    const existing = contacts.find((contact) => contact.email && contact.primary) ||
-      contacts.find((contact) => contact.email);
-    if (existing) {
+  async findContacts(customer, contacts, organization) {
+    const max = Math.min(this.config.apollo.maxPeoplePerCompany, 5);
+    const results = [];
+    const seenEmails = new Set();
+    const addResult = (person, existingContact, source) => {
+      const normalizedEmail = clean(person?.email).toLowerCase();
+      if (!normalizedEmail || seenEmails.has(normalizedEmail) || results.length >= max) return;
+      seenEmails.add(normalizedEmail);
+      results.push({ person, existingContact, source });
+    };
+
+    const existingContacts = contacts
+      .flatMap((contact) => splitEmails(contact.email).map((email) => ({ ...contact, email })))
+      .sort((left, right) => (Number(right.primary) - Number(left.primary)) ||
+        (scorePerson({ title: right.jobRole }) - scorePerson({ title: left.jobRole })));
+    for (const existing of existingContacts) {
       const matched = await this.apollo.matchPerson({
         email: existing.email,
         domain: organization?.domain || customer.website,
       }).catch(() => null);
       if (matched?.email) {
-        return { person: matched, existingContact: existing, source: 'apollo_match' };
-      }
-      return {
-        person: {
+        addResult(matched, existing, 'apollo_match');
+      } else {
+        addResult({
           id: '', name: existing.name, title: existing.jobRole, email: existing.email,
           emailStatus: 'crm', linkedinUrl: existing.linkedin,
-        },
-        existingContact: existing,
-        source: 'fumeng',
-      };
+        }, existing, 'fumeng');
+      }
+      if (results.length >= max) return results;
     }
 
     const people = await this.apollo.searchPeople({
       domain: organization?.domain || customer.website,
       organizationId: organization?.id,
       titles: TARGET_TITLES,
-      limit: 20,
+      limit: Math.min(Math.max(max * 4, 10), 25),
     });
     const ranked = [...people].sort((left, right) => scorePerson(right) - scorePerson(left));
-    const max = Math.min(this.config.apollo.maxPeoplePerCompany, ranked.length);
-    for (const candidate of ranked.slice(0, max)) {
+    for (const candidate of ranked) {
+      if (results.length >= max) break;
       const matched = await this.apollo.matchPerson({
         id: candidate.id,
         firstName: candidate.firstName,
         lastName: candidate.lastName,
         domain: organization?.domain,
-      });
+      }).catch(() => null);
       if (matched?.email && isVerified(matched)) {
-        return { person: matched, existingContact: findExistingContact(contacts, matched), source: 'apollo_search' };
+        addResult(matched, findExistingContact(contacts, matched), 'apollo_search');
       }
     }
-    return { person: null, existingContact: null, source: 'apollo_search' };
+    return results;
+  }
+
+  async findContact(customer, contacts, organization) {
+    return (await this.findContacts(customer, contacts, organization))[0] || {
+      person: null, existingContact: null, source: 'apollo_search',
+    };
   }
 
   async writeback(customer, contacts, organization, contactResult) {
@@ -142,9 +177,26 @@ export class EnrichmentService {
     const person = contactResult.person;
     const existing = contactResult.existingContact;
     if (person?.email && existing) {
+      if (!clean(existing.name)) {
+        changes.push({
+          entity: 'contact', id: existing.id, field: 'contName',
+          value: clean(person.name) || clean(person.title) || 'Apollo Contact',
+        });
+      }
       if (!existing.email) changes.push({ entity: 'contact', id: existing.id, field: 'mailAddress', value: person.email });
-      if (!existing.jobRole && person.title) changes.push({ entity: 'contact', id: existing.id, field: 'jobs', value: person.title });
       if (!existing.linkedin && person.linkedinUrl) changes.push({ entity: 'contact', id: existing.id, field: 'linkedin', value: person.linkedinUrl });
+      const alreadyRecorded = person.id && clean(existing.remarks).includes(person.id);
+      if (((!existing.jobRole && person.title) || person.id) && !alreadyRecorded) {
+        const apolloNote = [
+          person.title ? `Apollo title: ${person.title}` : '',
+          person.id ? `Apollo Person ID: ${person.id}` : '',
+          `Enriched: ${new Date().toISOString()}`,
+        ].filter(Boolean).join('; ');
+        changes.push({
+          entity: 'contact', id: existing.id, field: 'remarks',
+          value: [clean(existing.remarks), apolloNote].filter(Boolean).join('\n'),
+        });
+      }
     } else if (person?.email) {
       changes.push({ entity: 'contact', id: '', field: 'create', value: person.email });
     }
@@ -169,25 +221,41 @@ export class EnrichmentService {
     if (existing && Object.keys(contactFields).length) {
       await this.fumeng.updateContactFields(existing.id, contactFields);
       resolvedContact = { ...existing, ...{
+        name: contactFields.contName || existing.name,
         email: contactFields.mailAddress || existing.email,
-        jobRole: contactFields.jobs || existing.jobRole,
+        jobRole: person.title || existing.jobRole,
         linkedin: contactFields.linkedin || existing.linkedin,
+        remarks: contactFields.remarks || existing.remarks,
       } };
     } else if (!existing && person?.email) {
-      resolvedContact = await this.fumeng.addContact(customer, {
-        name: person.name,
-        email: person.email,
-        jobRole: person.title,
-        linkedin: person.linkedinUrl,
-        remarks: `Data source: Apollo; Person ID: ${person.id}; Verified: ${person.emailStatus}; Enriched: ${new Date().toISOString()}`,
-      });
+      const contactName = clean(person.name) || clean(person.title) || 'Apollo Contact';
+      const remarks = [
+        'Data source: Apollo',
+        person.title ? `Title: ${person.title}` : '',
+        person.id ? `Person ID: ${person.id}` : '',
+        `Verified: ${person.emailStatus || 'unknown'}`,
+        `Enriched: ${new Date().toISOString()}`,
+      ].filter(Boolean).join('; ');
+      try {
+        resolvedContact = await this.fumeng.addContact(customer, {
+          name: contactName, email: person.email, jobRole: person.title,
+          linkedin: person.linkedinUrl, remarks,
+        });
+      } catch (error) {
+        if (!person.title || !/integer value|customint2|jobs/i.test(error.message)) throw error;
+        resolvedContact = await this.fumeng.addContact(customer, {
+          name: contactName, email: person.email, jobRole: '',
+          linkedin: person.linkedinUrl, remarks,
+        });
+      }
+      resolvedContact = { ...resolvedContact, jobRole: resolvedContact?.jobRole || person.title };
     }
     return { applied: true, changes, contact: resolvedContact };
   }
 
   async enrich(customer, contacts = []) {
-    if (!['1', '2'].includes(String(customer.customerStateId || ''))) {
-      throw new AppError('客户不是可营销的线索或意向状态', {
+    if (!isMarketableCustomerState(customer.customerStateId)) {
+      throw new AppError('客户不是可营销的未成交状态', {
         status: 409,
         code: 'CUSTOMER_NOT_ELIGIBLE',
       });
@@ -196,48 +264,96 @@ export class EnrichmentService {
       const { organization, confidence } = await this.findOrganization(customer);
       if (!organization || confidence < this.config.apollo.minimumCompanyScore) {
         const result = { status: 'company_mismatch', customer, organization, confidence, contact: null, changes: [] };
-        this.marketing.recordEnrichment({
+        const run = this.marketing.recordEnrichment({
           customerId: customer.id, companyName: customer.companyName, status: result.status,
           confidence, apolloOrgId: organization?.id, details: { organization },
         });
-        return result;
+        return { ...result, runId: run?.id || '' };
       }
-      const contactResult = await this.findContact(customer, contacts, organization);
-      if (!contactResult.person?.email) {
+      const contactResults = await this.findContacts(customer, contacts, organization);
+      if (!contactResults.length) {
         const result = { status: 'contact_not_found', customer, organization, confidence, contact: null, changes: [] };
-        this.marketing.recordEnrichment({
+        const run = this.marketing.recordEnrichment({
           customerId: customer.id, companyName: customer.companyName, status: result.status,
           confidence, apolloOrgId: organization.id, details: { organization },
         });
-        return result;
+        return { ...result, runId: run?.id || '' };
       }
-      const writeback = await this.writeback(customer, contacts, organization, contactResult);
-      const contact = writeback.contact || {
-        id: '', name: contactResult.person.name, email: contactResult.person.email,
-        jobRole: contactResult.person.title, linkedin: contactResult.person.linkedinUrl,
-        emailSource: contactResult.source,
-      };
+      const enrichedContacts = [];
+      for (const contactResult of contactResults) {
+        try {
+          const writeback = await this.writeback(customer, contacts, organization, contactResult);
+          const contact = writeback.contact || {
+            id: '',
+            name: clean(contactResult.person.name) || clean(contactResult.person.title) || 'Apollo Contact',
+            email: contactResult.person.email,
+            jobRole: contactResult.person.title,
+            linkedin: contactResult.person.linkedinUrl,
+            emailSource: contactResult.source,
+          };
+          enrichedContacts.push({
+            contact,
+            person: contactResult.person,
+            source: contactResult.source,
+            emailVerified: isVerified(contactResult.person),
+            changes: writeback.changes,
+            writebackApplied: writeback.applied,
+            writebackError: '',
+          });
+        } catch (error) {
+          const existing = contactResult.existingContact;
+          enrichedContacts.push({
+            contact: {
+              id: existing?.id || '',
+              name: clean(existing?.name) || clean(contactResult.person.name) ||
+                clean(contactResult.person.title) || 'Apollo Contact',
+              email: contactResult.person.email,
+              jobRole: contactResult.person.title || existing?.jobRole || '',
+              linkedin: contactResult.person.linkedinUrl || existing?.linkedin || '',
+              emailSource: contactResult.source,
+            },
+            person: contactResult.person,
+            source: contactResult.source,
+            emailVerified: isVerified(contactResult.person),
+            changes: [],
+            writebackApplied: false,
+            writebackError: error.message,
+          });
+        }
+      }
+      const first = enrichedContacts[0];
       const result = {
         status: 'enriched', customer: {
           ...customer,
           website: customer.website || organization.website,
           industry: customer.industry || organization.industry,
         },
-        organization, confidence, contact, person: contactResult.person,
-        emailVerified: isVerified(contactResult.person) || contactResult.source === 'fumeng',
-        changes: writeback.changes, writebackApplied: writeback.applied,
+        organization, confidence, contact: first.contact, person: first.person,
+        contacts: enrichedContacts.map((item) => item.contact),
+        contactCandidates: enrichedContacts,
+        emailVerified: first.emailVerified,
+        changes: enrichedContacts.flatMap((item) => item.changes),
+        writebackApplied: enrichedContacts.every((item) =>
+          !item.writebackError && (item.writebackApplied || !item.changes.length)),
       };
-      this.marketing.recordEnrichment({
+      const run = this.marketing.recordEnrichment({
         customerId: customer.id, companyName: customer.companyName, status: result.status,
-        confidence, contactEmail: contact.email, contactName: contact.name,
-        apolloOrgId: organization.id, apolloPersonId: contactResult.person.id,
-        changes: writeback.changes, details: { emailVerified: result.emailVerified, source: contactResult.source },
+        confidence, contactEmail: first.contact.email, contactName: first.contact.name,
+        apolloOrgId: organization.id, apolloPersonId: first.person.id,
+        changes: result.changes, details: {
+          emailVerified: result.emailVerified,
+          contactCount: enrichedContacts.length,
+          sources: enrichedContacts.map((item) => item.source),
+          writebackErrors: enrichedContacts.map((item) => item.writebackError).filter(Boolean),
+          organization,
+        },
       });
-      return result;
+      return { ...result, runId: run?.id || '' };
     } catch (error) {
-      this.marketing.recordEnrichment({
+      const run = this.marketing.recordEnrichment({
         customerId: customer.id, companyName: customer.companyName, status: 'failed', error: error.message,
       });
+      error.enrichmentRunId = run?.id || '';
       throw error;
     }
   }

@@ -10,9 +10,12 @@ const state = {
   contacts: [],
   draftBundle: null,
   signature: null,
-  queue: { items: [], enrichments: [], summary: { total: 0, queued: 0, sent: 0, failed: 0, enriched: 0, suppressed: 0, byStatus: {} } },
+  queue: { items: [], enrichments: [], exclusions: [], summary: { total: 0, queued: 0, sent: 0, failed: 0, enriched: 0, suppressed: 0, excludedToday: 0, byStatus: {} } },
   delivery: { summary: { total: 0, sentToday: 0, delivered: 0, opened: 0, failed: 0, stopped: 0 }, items: [], webhookConfigured: false, publicUrlConfigured: false },
   demoMode: new URLSearchParams(window.location.search).get('demo') === '1',
+  settingsAdminToken: '',
+  relaySettings: null,
+  marketingSettings: null,
 };
 
 const demoCustomers = [
@@ -79,15 +82,15 @@ function makeDemoDraft(customer, contact) {
 }
 
 const ids = [
-  'page-breadcrumb','global-search','nav-customer-count','metric-customers','metric-customer-note','metric-candidates','metric-review','metric-sent','process-customers','process-ai','process-review','process-results','priority-list','system-status-list','start-pilot',
+  'page-breadcrumb','global-search','nav-customer-count','metric-customers','metric-customer-note','metric-candidates','metric-marketed','metric-review','metric-sent','metric-excluded','process-customers','process-ai','process-review','process-results','priority-list','system-status-list','start-pilot','excluded-list','excluded-summary',
   'reload-customers','customer-search','customer-scope-filter','customer-owner-filter','customer-country-filter','customer-industry-filter','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
   'review-model','review-empty','review-workspace','review-customer-name','review-customer-facts','contact-select','generate-draft','research-option','research-website','draft-loading','draft-result','qualification-badge','qualification-title','qualification-reason','profile-facts','customer-profile','recommended-products','draft-warnings','model-name','email-subject','email-body','preview-subject','preview-message','signature-team-name','signature-email','signature-website','sync-status','sync-feishu',
-  'queue-pending','queue-approved','queue-list','refresh-queue','delivery-total','delivery-delivered','delivery-opened','delivery-failed','delivery-webhook-state','delivery-status-filter','delivery-message-list','delivery-empty','refresh-delivery','integration-list','check-integrations',
+  'queue-pending','queue-approved','queue-list','refresh-queue','delivery-total','delivery-delivered','delivery-opened','delivery-failed','delivery-webhook-state','delivery-status-filter','delivery-message-list','delivery-empty','refresh-delivery','integration-list','check-integrations','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','companies-marketed-today','companies-researched-today','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
   'customer-drawer','drawer-code','drawer-name','drawer-website','drawer-facts','drawer-contacts','drawer-generate','toast',
 ];
 const elements = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
 
-const viewNames = { dashboard: '营销总览', customers: '客户池', review: 'AI 审核中心', queue: '发送队列', templates: '邮件模板', guide: '使用说明', integrations: '系统连接' };
+  const viewNames = { dashboard: '营销总览', customers: '客户池', review: 'AI 草稿预览', queue: '发送队列', templates: '邮件模板', guide: '使用说明', integrations: '系统连接' };
 const sortLabels = { company: '公司', owner: '所属人', country: '国家/地区', state: '客户状态', industry: '行业', contact: '主联系人', lastTrack: '最后跟进' };
 const capabilityInfo = [
   { key: 'fumeng', name: '孚盟 CRM', symbol: 'FM', detail: '客户与联系人数据源' },
@@ -110,6 +113,10 @@ async function api(path, options = {}) {
     throw error;
   }
   return body;
+}
+
+function settingsHeaders() {
+  return state.settingsAdminToken ? { 'x-settings-token': state.settingsAdminToken } : {};
 }
 
 function setHidden(element, hidden) { element?.classList.toggle('hidden', hidden); }
@@ -137,7 +144,7 @@ function goTo(view, { updateHash = true } = {}) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-function customerIsEligible(customer) { return ['1', '2'].includes(String(customer.customerStateId || '')); }
+function customerIsEligible(customer) { return !['3', '5', '6'].includes(String(customer.customerStateId || '').trim()); }
 function customerStateClass(customer) {
   if (customerIsEligible(customer)) return 'eligible';
   if (['5', '6'].includes(String(customer.customerStateId))) return 'blocked';
@@ -149,6 +156,7 @@ function renderDashboard() {
   elements['metric-customers'].textContent = state.total ? state.total.toLocaleString() : state.customers.length.toLocaleString();
   elements['metric-customer-note'].textContent = state.demoMode ? '示例数据，不读取孚盟' : `当前已加载 ${state.customers.length} 条`;
   elements['metric-candidates'].textContent = eligible.length.toLocaleString();
+  elements['metric-marketed'].textContent = String(state.marketingSettings?.companiesMarketedToday || 0);
   const queued = state.queue.summary?.queued || 0;
   const attention = state.queue.summary?.byStatus?.needs_attention || 0;
   elements['metric-review'].textContent = String(queued);
@@ -156,8 +164,27 @@ function renderDashboard() {
   elements['process-ai'].textContent = String(state.queue.summary?.enriched || 0);
   elements['process-review'].textContent = String(queued + attention);
   elements['metric-sent'].textContent = String(state.delivery.summary?.sentToday || 0);
+  elements['metric-excluded'].textContent = String(state.queue.summary?.excludedToday || 0);
   elements['process-results'].textContent = String(state.delivery.summary?.eventTotal || 0);
   elements['nav-customer-count'].textContent = String(state.customers.length);
+
+  const exclusions = state.queue.exclusions || [];
+  elements['excluded-summary'].textContent = exclusions.length
+    ? `今日排除 ${state.queue.summary?.excludedToday || exclusions.length} 家`
+    : '暂无排除记录';
+  if (!exclusions.length) {
+    elements['excluded-list'].innerHTML = '<div class="empty-inline"><strong>今天还没有排除客户</strong><p>系统完成背调后，会在这里列出不精准客户和排除原因。</p></div>';
+  } else {
+    elements['excluded-list'].replaceChildren(...exclusions.map((item) => {
+      const row = document.createElement('div'); row.className = 'exclusion-row';
+      const company = document.createElement('div'); company.className = 'exclusion-company';
+      const name = document.createElement('strong'); name.textContent = text(item.companyName, '未命名客户');
+      const meta = document.createElement('small'); meta.textContent = [item.country, item.contactEmail].filter(Boolean).join(' · ') || text(item.customerId); company.append(name, meta);
+      const reason = document.createElement('p'); reason.textContent = text(item.reason, '未说明原因');
+      const time = document.createElement('time'); time.textContent = formatEventTime(item.createdAt); time.dateTime = item.createdAt || '';
+      row.append(company, reason, time); return row;
+    }));
+  }
 
   const priority = eligible.slice(0, 5);
   if (!priority.length) {
@@ -170,7 +197,7 @@ function renderDashboard() {
       const name = document.createElement('strong'); name.textContent = text(customer.companyName, '未命名客户');
       const code = document.createElement('small'); code.textContent = [text(customer.billCode, customer.id), customer.ownerName].filter(Boolean).join(' · '); company.append(name, code);
       const location = document.createElement('span'); location.textContent = text(customer.country || customer.countryId);
-      const stage = document.createElement('span'); stage.textContent = text(customer.customerState, '线索/意向');
+      const stage = document.createElement('span'); stage.textContent = text(customer.customerState, '未填写状态');
       const rank = document.createElement('b'); rank.textContent = String(index + 1).padStart(2, '0');
       button.append(company, location, stage, rank); button.addEventListener('click', () => openCustomer(customer));
       return button;
@@ -202,6 +229,136 @@ function renderSystemStatus() {
   }));
   setHidden(elements['research-option'], !capabilities.webSearch);
   elements['sync-feishu'].disabled = !capabilities.feishu || state.demoMode;
+}
+
+function renderRelaySettings(settings) {
+  if (!settings || !elements['relay-base-url']) return;
+  state.relaySettings = settings;
+  elements['relay-base-url'].value = settings.baseUrl || '';
+  elements['relay-model'].value = settings.model || '';
+  elements['relay-api-style'].value = settings.apiStyle || 'chat_completions';
+  elements['relay-reasoning'].value = settings.reasoningEffort || 'low';
+  elements['relay-web-search'].checked = Boolean(settings.webSearchEnabled);
+  elements['relay-key-status'].textContent = settings.apiKey || '未配置';
+  elements['relay-key-status'].className = `connection-state ${settings.apiKeyConfigured ? 'ready' : 'missing'}`;
+}
+
+function renderMarketingSettings(settings) {
+  if (!settings) return;
+  state.marketingSettings = settings;
+  elements['daily-company-limit'].value = String(settings.dailyCompanyLimit || 300);
+  elements['daily-email-limit'].textContent = String(settings.dailySendLimit || 300);
+  elements['companies-marketed-today'].textContent = String(settings.companiesMarketedToday || 0);
+  elements['metric-marketed'].textContent = String(settings.companiesMarketedToday || 0);
+  elements['emails-queued-today'].textContent = String(settings.emailsAllocatedToday || 0);
+  elements['companies-researched-today'].textContent = String(settings.companiesPreparedToday || 0);
+  const apolloResearch = Number(settings.apolloResearchToday || 0);
+  const feishuRecorded = Number(settings.feishuResearchRecordedToday || 0);
+  const missingResearchRecords = Number(settings.feishuResearchMissingToday || 0);
+  elements['feishu-research-audit'].textContent = `${feishuRecorded} / ${apolloResearch}`;
+  elements['feishu-research-audit-card'].classList.toggle('has-error', missingResearchRecords > 0);
+  elements['feishu-research-audit-card'].title = missingResearchRecords > 0
+    ? `${missingResearchRecords} 条 Apollo 背调尚未写入飞书`
+    : '今天所有 Apollo 背调均已写入飞书';
+  elements['research-remaining-today'].textContent = String(settings.remainingResearchToday || 0);
+  elements['emails-remaining-today'].textContent = String(settings.remainingEmailsToday || 0);
+  const enabled = settings.enabled !== false;
+  elements['marketing-toggle'].classList.toggle('is-active', enabled);
+  elements['marketing-toggle'].classList.toggle('is-paused', !enabled);
+  elements['marketing-toggle'].setAttribute('aria-pressed', String(enabled));
+  elements['marketing-toggle'].setAttribute('aria-label', enabled ? '暂停自动营销' : '开启自动营销');
+  elements['marketing-toggle-label'].textContent = enabled ? '暂停营销' : '开启营销';
+  elements['marketing-toggle-status'].textContent = enabled
+    ? '当前已开启，后台会继续运行'
+    : '当前已暂停，不会新增背调或发送';
+  document.querySelectorAll('[data-daily-limit]').forEach((element) => {
+    element.textContent = String(settings.dailySendLimit || 300);
+  });
+}
+
+async function saveMarketingSettings(event) {
+  event.preventDefault();
+  const dailyCompanyLimit = Number(elements['daily-company-limit'].value);
+  elements['daily-company-status'].textContent = '保存中...';
+  try {
+    const settings = await api('/api/settings/marketing', {
+      method: 'PUT', headers: settingsHeaders(),
+      body: JSON.stringify({ dailyCompanyLimit }),
+    });
+    renderMarketingSettings(settings);
+    elements['daily-company-status'].textContent = '已保存，下一次营销运行立即使用';
+    await checkHealth();
+    toast('每日营销公司数已更新', 'success');
+  } catch (error) {
+    elements['daily-company-status'].textContent = error.message;
+    toast(error.message, 'error');
+  }
+}
+
+async function loadMarketingSettings() {
+  if (state.demoMode) return;
+  try {
+    renderMarketingSettings(await api('/api/settings/marketing', { headers: settingsHeaders() }));
+    if (elements['daily-company-status']) elements['daily-company-status'].textContent = '';
+  }
+  catch (error) { if (elements['daily-company-status']) elements['daily-company-status'].textContent = error.message; }
+}
+
+async function toggleMarketing() {
+  const current = state.marketingSettings?.enabled !== false;
+  const next = !current;
+  elements['marketing-toggle'].disabled = true;
+  elements['marketing-toggle-status'].textContent = next ? '正在开启后台营销...' : '正在暂停后台营销...';
+  try {
+    const settings = await api('/api/settings/marketing', {
+      method: 'PUT', headers: settingsHeaders(),
+      body: JSON.stringify({
+        dailyCompanyLimit: Number(elements['daily-company-limit'].value),
+        enabled: next,
+      }),
+    });
+    renderMarketingSettings(settings);
+    if (elements['daily-company-status']) elements['daily-company-status'].textContent = next
+      ? '营销已开启，正在准备今天的首封营销'
+      : '营销已暂停，现有队列已保留';
+    await checkHealth();
+    toast(next ? '自动营销已开启' : '自动营销已暂停', 'success');
+  } catch (error) {
+    elements['marketing-toggle-status'].textContent = error.message;
+    toast(error.message, 'error');
+  } finally {
+    elements['marketing-toggle'].disabled = false;
+  }
+}
+
+async function loadRelaySettings() {
+  if (state.demoMode) return;
+  try { renderRelaySettings(await api('/api/settings/relay', { headers: settingsHeaders() })); }
+  catch (error) { elements['relay-settings-status'].textContent = error.message; }
+}
+
+async function saveRelaySettings(event) {
+  event.preventDefault();
+  const apiKey = elements['relay-api-key'].value.trim();
+  const adminToken = elements['relay-admin-token'].value.trim();
+  const body = {
+    baseUrl: elements['relay-base-url'].value.trim(),
+    model: elements['relay-model'].value.trim(),
+    apiStyle: elements['relay-api-style'].value,
+    reasoningEffort: elements['relay-reasoning'].value,
+    webSearchEnabled: elements['relay-web-search'].checked,
+    ...(apiKey ? { apiKey } : {}),
+  };
+  elements['relay-settings-status'].textContent = '保存中...';
+  try {
+    state.settingsAdminToken = adminToken;
+    const settings = await api('/api/settings/relay', { method: 'PUT', headers: settingsHeaders(), body: JSON.stringify(body) });
+    elements['relay-api-key'].value = '';
+    elements['relay-settings-status'].textContent = '已保存，立即对新草稿生效';
+    renderRelaySettings(settings);
+    await checkHealth();
+    toast('中转站配置已更新', 'success');
+  } catch (error) { elements['relay-settings-status'].textContent = error.message; toast(error.message, 'error'); }
 }
 
 function filteredCustomers() {
@@ -365,13 +522,13 @@ function updateEmailPreview() { elements['preview-subject'].textContent = elemen
 function renderDraft(bundle) {
   const { draft } = bundle;
   elements['qualification-badge'].textContent = draft.qualified ? '建议开发' : '建议暂缓';
-  elements['qualification-title'].textContent = draft.qualified ? '可进入人工审核' : '暂不进入发送队列';
+  elements['qualification-title'].textContent = draft.qualified ? '可进入自动发送队列' : '暂不进入发送队列';
   elements['qualification-reason'].textContent = text(draft.qualificationReason);
   elements['profile-facts'].replaceChildren(); addDefinition(elements['profile-facts'], '国家 / 区域', `${text(draft.country)} / ${text(draft.region)}`); addDefinition(elements['profile-facts'], '行业', draft.industry); addDefinition(elements['profile-facts'], '客户类型', draft.customerType);
   elements['customer-profile'].textContent = text(draft.customerProfile);
   elements['recommended-products'].replaceChildren(...(draft.recommendedProducts || []).map((product) => { const item = document.createElement('div'); item.className = 'product-item'; const name = document.createElement('strong'); name.textContent = product.name; const reason = document.createElement('p'); reason.textContent = product.reason; item.append(name, reason); return item; }));
   const warnings = [...(draft.riskFlags || []), ...(draft.compliance?.issues || [])];
-  if (!warnings.length) elements['draft-warnings'].innerHTML = '<p class="no-warning">未发现明显风险，仍需人工核对事实。</p>';
+  if (!warnings.length) elements['draft-warnings'].innerHTML = '<p class="no-warning">自动质检未发现明显风险。</p>';
   else elements['draft-warnings'].replaceChildren(...warnings.map((warning) => { const item = document.createElement('p'); item.textContent = warning; return item; }));
   elements['email-subject'].value = draft.emailSubject || ''; elements['email-body'].value = draft.emailBody || ''; elements['model-name'].textContent = draft.debug?.model || '';
   elements['sync-status'].textContent = state.demoMode ? '示例模式，不写入飞书' : '尚未写入飞书'; elements['sync-feishu'].disabled = state.demoMode || !state.health?.capabilities?.feishu;
@@ -396,7 +553,7 @@ async function syncFeishu() {
   elements['sync-feishu'].disabled = true; elements['sync-status'].textContent = '正在写入飞书...';
   try {
     const result = await api('/api/feishu/drafts', { method: 'POST', body: JSON.stringify(state.draftBundle) });
-    elements['sync-status'].textContent = `已写入飞书 ${result.record?.record_id || ''}`; toast('草稿已进入飞书人工审核表', 'success'); await loadQueue();
+    elements['sync-status'].textContent = `已写入飞书并进入队列 ${result.record?.record_id || ''}`; toast('草稿已写入飞书并进入发送队列', 'success'); await loadQueue();
   } catch (error) { elements['sync-status'].textContent = '写入失败'; toast(error.message, 'error'); }
   finally { elements['sync-feishu'].disabled = false; }
 }
@@ -420,7 +577,7 @@ function renderQueue() {
   const jobs = state.queue.items || [];
   const statusLabels = {
     queued: '待发送', retry: '等待重试', processing: '发送中', sent: '已发送',
-    needs_attention: '自动检查未通过', failed: '发送失败', cancelled: '已取消',
+    needs_attention: '需要检查', failed: '发送失败', cancelled: '已取消',
   };
   if (!jobs.length) elements['queue-list'].innerHTML = '<strong>队列为空</strong><p>n8n 准备完成首个客户后，任务会出现在这里。</p>';
   else elements['queue-list'].replaceChildren(...jobs.map((item) => {
@@ -504,8 +661,29 @@ async function loadDelivery() {
 }
 
 async function checkHealth() {
-  state.health = state.demoMode ? { capabilities: { fumeng: true, apollo: true, fumengWriteback: true, openai: true, deliveryTracking: true, automation: true, signature: true, sending: false, webSearch: false }, model: 'synthetic-preview' } : await api('/api/health');
+  state.health = state.demoMode ? { capabilities: { fumeng: true, apollo: true, fumengWriteback: true, openai: true, feishu: true, deliveryTracking: true, automation: true, signature: true, sending: false, webSearch: false }, model: 'synthetic-preview', dailySendLimit: 10, marketing: { dailyCompanyLimit: 10, companiesMarketedToday: 0, remainingCompaniesToday: 10 } } : await api('/api/health');
   renderSystemStatus();
+  document.querySelectorAll('[data-daily-limit]').forEach((element) => {
+    element.textContent = String(state.health.dailySendLimit || 10);
+  });
+  renderMarketingSettings(state.health.marketing);
+  if (elements['automation-refresh-status']) {
+    elements['automation-refresh-status'].textContent = !state.health.capabilities.automation
+      ? '后台调度待配置'
+      : !state.health.marketing?.enabled
+        ? '自动营销已暂停 · 不会继续背调或发送'
+        : state.health.capabilities.sending
+          ? '自动营销运行中 · 每分钟更新结果'
+          : '自动筛选运行中 · 邮件发送已关闭';
+  }
+}
+
+async function refreshResults() {
+  if (state.demoMode) return;
+  const results = await Promise.allSettled([checkHealth(), loadQueue(), loadDelivery()]);
+  if (results.some((result) => result.status === 'rejected')) {
+    elements['automation-refresh-status'].textContent = '结果更新失败 · 请稍后重试';
+  }
 }
 
 async function init() {
@@ -518,9 +696,17 @@ async function init() {
   const initialView = location.hash.replace('#', ''); goTo(viewNames[initialView] ? initialView : 'dashboard', { updateHash: false });
   try {
     await checkHealth();
+    await loadRelaySettings();
+    await loadMarketingSettings();
     if (state.demoMode) state.signature = { teamName: 'MEAN WELL KULON TEAM', email: 'marketing@kulon.com', website: 'https://meanwell-led.com/', websiteLabel: 'meanwell-led.com' };
     else state.signature = (await api('/api/email/signature')).signature;
-    renderSignature(); await loadCustomers({ reset: true }); await loadQueue(); await loadDelivery();
+    renderSignature();
+    await Promise.allSettled([
+      loadCustomers({ reset: true }),
+      loadQueue(),
+      loadDelivery(),
+    ]);
+    window.setInterval(refreshResults, 60_000);
   } catch (error) { toast(error.message, 'error'); renderDashboard(); }
 }
 
@@ -536,13 +722,13 @@ document.querySelectorAll('[data-sort]').forEach((button) => button.addEventList
   await loadCustomers({ reset: true });
 }));
 elements['global-search'].addEventListener('input', (event) => { elements['customer-search'].value = event.target.value; if (event.target.value.trim()) { goTo('customers'); renderCustomers(); } });
-elements['start-pilot'].addEventListener('click', () => goTo('customers'));
+elements['start-pilot'].addEventListener('click', () => goTo('queue'));
 elements['drawer-generate'].addEventListener('click', openReviewForCustomer);
-elements['generate-draft'].addEventListener('click', generateDraft); elements['email-subject'].addEventListener('input', updateEmailPreview); elements['email-body'].addEventListener('input', updateEmailPreview); elements['sync-feishu'].addEventListener('click', syncFeishu);
+elements['generate-draft'].addEventListener('click', generateDraft); elements['email-subject'].addEventListener('input', updateEmailPreview); elements['email-body'].addEventListener('input', updateEmailPreview); elements['sync-feishu'].addEventListener('click', syncFeishu); elements['relay-settings-form'].addEventListener('submit', saveRelaySettings); elements['daily-company-form'].addEventListener('submit', saveMarketingSettings); elements['marketing-toggle'].addEventListener('click', toggleMarketing);
 elements['refresh-queue'].addEventListener('click', async () => { await loadQueue(); await loadDelivery(); });
 elements['refresh-delivery'].addEventListener('click', loadDelivery);
 elements['delivery-status-filter'].addEventListener('change', renderDelivery);
-elements['check-integrations'].addEventListener('click', async () => { try { await checkHealth(); await loadDelivery(); toast('连接状态已更新', 'success'); } catch (error) { toast(error.message, 'error'); } });
+elements['check-integrations'].addEventListener('click', async () => { try { await checkHealth(); await loadRelaySettings(); await loadMarketingSettings(); await loadDelivery(); toast('连接状态已更新', 'success'); } catch (error) { toast(error.message, 'error'); } });
 window.addEventListener('hashchange', () => goTo(location.hash.replace('#', ''), { updateHash: false }));
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeDrawer(); });
 

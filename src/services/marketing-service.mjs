@@ -1,4 +1,5 @@
-import { buildEmailHtml } from '../lib/email-composer.mjs';
+import { buildFirstTouchEmailHtml } from '../lib/email-composer.mjs';
+import { isMarketableCustomerState } from '../lib/customer-eligibility.mjs';
 import { AppError } from '../lib/errors.mjs';
 import { nextSendTime, resolveTimeZone } from '../lib/scheduling.mjs';
 import { scorePerson } from './enrichment-service.mjs';
@@ -9,6 +10,50 @@ function clean(value) {
 
 function validEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean(value).toLowerCase());
+}
+
+const COMPANY_EMAIL_LIMIT = 5;
+
+function recordExclusion(marketing, customer, candidate, reasonCode, reason, details = {}) {
+  marketing.recordExclusion?.({
+    customerId: customer.id,
+    companyName: customer.companyName,
+    country: customer.country,
+    contactEmail: candidate?.contact?.email,
+    reasonCode,
+    reason,
+    details,
+  });
+}
+
+function recordId(record) {
+  return record?.record_id || record?.recordId || record?.id || '';
+}
+
+export function websiteDecision(evidence, modelDraft) {
+  if (evidence?.signals?.directFit) {
+    return {
+      qualified: true,
+      reason: '客户官网直接展示 MEAN WELL，并包含工业自动化或电源产品证据。',
+      source: 'official_website_direct_evidence',
+    };
+  }
+  const reason = clean(modelDraft?.qualificationReason) || 'AI 未提供公司判断依据';
+  if (modelDraft?.qualified === true) {
+    return { qualified: true, reason, source: 'ai_with_website_evidence' };
+  }
+  if (evidence?.status !== 'fetched' || clean(evidence?.text).length < 200) {
+    return {
+      qualified: null,
+      reason: reason || '官网证据不足，暂不能判断是否为精准客户。',
+      source: 'insufficient_evidence',
+    };
+  }
+  return {
+    qualified: false,
+    reason,
+    source: 'ai_with_website_evidence',
+  };
 }
 
 function draftQuality({ enrichment, draft, autoApproveScore }) {
@@ -26,6 +71,7 @@ function draftQuality({ enrichment, draft, autoApproveScore }) {
   }
   if (!validEmail(enrichment.contact?.email)) issues.push('收件邮箱格式无效');
   if (!enrichment.emailVerified) issues.push('收件邮箱未验证');
+  if (enrichment.writebackError) issues.push(`Apollo 新信息回填孚盟失败：${enrichment.writebackError}`);
   if (enrichment.changes?.length && !enrichment.writebackApplied) issues.push('Apollo 新信息尚未回填孚盟');
 
   let score = Math.round(enrichment.confidence * 0.6);
@@ -40,12 +86,13 @@ function draftQuality({ enrichment, draft, autoApproveScore }) {
 }
 
 export class MarketingService {
-  constructor({ fumeng, enrichment, drafts, marketing, brevo, config }) {
+  constructor({ fumeng, enrichment, drafts, marketing, brevo, feishu = null, config }) {
     this.fumeng = fumeng;
     this.enrichment = enrichment;
     this.drafts = drafts;
     this.marketing = marketing;
     this.brevo = brevo;
+    this.feishu = feishu;
     this.config = config;
   }
 
@@ -62,7 +109,7 @@ export class MarketingService {
       total = Number(result.total || 0);
       scanned += result.items.length;
       for (const customer of result.items) {
-        if (!['1', '2'].includes(String(customer.customerStateId || ''))) continue;
+        if (!isMarketableCustomerState(customer.customerStateId)) continue;
         if (this.marketing.hasRecentCustomerActivity(
           customer.id,
           this.config.marketing.companyCooldownDays,
@@ -76,37 +123,381 @@ export class MarketingService {
     return { total: items.length, scanned, sourceTotal: Number.isFinite(total) ? total : 0, items };
   }
 
-  async prepareCustomer({ customerId, researchWebsite = false } = {}) {
+  async runDailyMarketing({
+    companyLimit = this.config.marketing.dailyCompanyLimit || 300,
+    researchLimit = this.config.marketing.dailyResearchLimit || 1000,
+    allowWhenPaused = false,
+  } = {}) {
+    const targetCompanies = Math.min(Math.max(Number(companyLimit) || 300, 1), 300);
+    const requestedResearch = Math.min(Math.max(Number(researchLimit) || 1000, 1), 1000);
+    const dailySendLimit = this.config.marketing.dailySendLimit;
+    const initialStats = this.marketing.getDailyMarketingStats?.() || {};
+    const remainingDailyResearch = Math.max(
+      Number(this.config.marketing.dailyResearchLimit || 1000) -
+        Number(initialStats.apolloResearchToday || 0),
+      0,
+    );
+    const maxResearch = Math.min(requestedResearch, remainingDailyResearch);
+    if (this.config.marketing.enabled === false && !allowWhenPaused) {
+      const stats = initialStats;
+      return {
+        paused: true,
+        reason: 'marketing_disabled',
+        targetCompanies,
+        researchLimit: maxResearch,
+        dailySendLimit,
+        companiesMarketedToday: Number(stats.companiesMarketedToday || 0),
+        emailsAllocatedToday: Number(stats.emailsAllocatedToday || 0),
+        remainingEmailsToday: Math.max(dailySendLimit - Number(stats.emailsSentToday || 0), 0),
+        researched: 0,
+        scanned: 0,
+        sourceTotal: 0,
+        results: [],
+      };
+    }
+    const results = [];
+    let researched = 0;
+    let scanned = 0;
+    let sourceTotal = 0;
+    while (researched < maxResearch) {
+      const stats = this.marketing.getDailyMarketingStats?.() || { companiesMarketedToday: 0 };
+      if (Number(stats.companiesMarketedToday || 0) >= targetCompanies) break;
+      const batchSize = Math.min(50, maxResearch - researched);
+      const candidates = await this.listCandidates({ limit: batchSize });
+      scanned += candidates.scanned;
+      sourceTotal = candidates.sourceTotal;
+      if (!candidates.items.length) break;
+      for (const customer of candidates.items) {
+        if (researched >= maxResearch) break;
+        const current = this.marketing.getDailyMarketingStats?.() || { companiesMarketedToday: 0 };
+        if (Number(current.companiesMarketedToday || 0) >= targetCompanies) break;
+        researched += 1;
+        try {
+          results.push(await this.prepareCustomer({
+            customerId: customer.id,
+            researchWebsite: true,
+            allowWhenPaused,
+          }));
+        } catch (error) {
+          results.push({ queued: false, reason: 'prepare_failed', customerId: customer.id, error: error.message });
+        }
+      }
+    }
+    const finalStats = this.marketing.getDailyMarketingStats?.() || { companiesMarketedToday: 0 };
+    return {
+      targetCompanies,
+      researchLimit: maxResearch,
+      dailySendLimit,
+      companiesMarketedToday: Number(finalStats.companiesMarketedToday || 0),
+      emailsAllocatedToday: Number(finalStats.emailsAllocatedToday || 0),
+      emailsSentToday: Number(finalStats.emailsSentToday || 0),
+      remainingEmailsToday: Math.max(dailySendLimit - Number(finalStats.emailsSentToday || 0), 0),
+      excludedToday: Number(finalStats.excludedToday || 0),
+      remainingResearchToday: Math.max(
+        Number(this.config.marketing.dailyResearchLimit || 1000) -
+          Number(finalStats.apolloResearchToday || 0),
+        0,
+      ),
+      researched,
+      scanned,
+      sourceTotal,
+      results,
+    };
+  }
+
+  async prepareCustomer({ customerId, researchWebsite = true, allowWhenPaused = false } = {}) {
     if (!clean(customerId)) {
       throw new AppError('customerId 不能为空', { status: 400, code: 'VALIDATION_ERROR' });
     }
+    if (this.config.marketing.enabled === false && !allowWhenPaused) {
+      return { queued: false, reason: 'marketing_disabled' };
+    }
+    if (!this.feishu?.createResearchRecord || !this.feishu?.updateResearchRecord) {
+      throw new AppError('飞书背调审计未配置，禁止调用 Apollo', {
+        status: 503,
+        code: 'FEISHU_RESEARCH_AUDIT_REQUIRED',
+      });
+    }
+
     const [customer, contacts] = await Promise.all([
       this.fumeng.getCustomer(customerId),
       this.fumeng.listContacts(customerId),
     ]);
-    const enrichment = await this.enrichment.enrich(customer, contacts);
-    if (enrichment.status !== 'enriched' || !enrichment.contact?.email) {
-      return { queued: false, reason: enrichment.status, enrichment };
+    let researchRecord;
+    try {
+      researchRecord = await this.feishu.createResearchRecord({ customer, contacts });
+    } catch (error) {
+      throw new AppError(`飞书背调建档失败，未调用 Apollo：${error.message}`, {
+        status: 502,
+        code: 'FEISHU_RESEARCH_CREATE_FAILED',
+      });
     }
-    if (!this.marketing.canContact({
-      customerId: customer.id,
-      recipient: enrichment.contact.email,
-      cooldownDays: this.config.marketing.companyCooldownDays,
-    })) {
-      return { queued: false, reason: 'suppressed_or_cooldown', enrichment };
+    const researchRecordId = recordId(researchRecord);
+    if (!researchRecordId) {
+      throw new AppError('飞书背调建档未返回记录 ID，未调用 Apollo', {
+        status: 502,
+        code: 'FEISHU_RESEARCH_RECORD_ID_MISSING',
+      });
     }
 
-    const bundle = await this.drafts.generateFromData({
-      customer: enrichment.customer,
+    let enrichment;
+    try {
+      enrichment = await this.enrichment.enrich(customer, contacts);
+    } catch (error) {
+      const failed = { status: 'failed', customer, confidence: 0, changes: [], error: error.message };
+      try {
+        await this.feishu.updateResearchRecord(researchRecordId, { customer, contacts, enrichment: failed });
+        this.marketing.attachEnrichmentFeishuRecord?.(error.enrichmentRunId, {
+          recordId: researchRecordId, status: 'synced',
+        });
+      } catch (syncError) {
+        this.marketing.attachEnrichmentFeishuRecord?.(error.enrichmentRunId, {
+          recordId: researchRecordId, status: 'failed', error: syncError.message,
+        });
+      }
+      throw error;
+    }
+    this.marketing.attachEnrichmentFeishuRecord?.(enrichment.runId, {
+      recordId: researchRecordId, status: 'created',
+    });
+
+    const minimumCompanyScore = Number(this.config.apollo?.minimumCompanyScore || 75);
+    const trustedApolloWebsite = Number(enrichment.confidence || 0) >= minimumCompanyScore
+      ? enrichment.organization?.website || enrichment.organization?.domain
+      : '';
+    const assessedCustomer = {
+      ...(enrichment.customer || customer),
+      website: (enrichment.customer || customer).website || trustedApolloWebsite || '',
+      industry: (enrichment.customer || customer).industry || enrichment.organization?.industry || '',
+    };
+    const websiteEvidence = researchWebsite && this.drafts.researchCompany
+      ? await this.drafts.researchCompany(assessedCustomer)
+      : undefined;
+    const candidates = (enrichment.contactCandidates || (enrichment.contact?.email ? [{
       contact: enrichment.contact,
-      researchWebsite,
-    });
-    const quality = draftQuality({
+      person: enrichment.person,
+      emailVerified: enrichment.emailVerified,
+      changes: enrichment.changes,
+      writebackApplied: enrichment.writebackApplied,
+    }] : [])).filter((item) => item.contact?.email).slice(0, COMPANY_EMAIL_LIMIT);
+    const analysisContact = candidates[0]?.contact || contacts.find((item) => item.email) || {
+      id: '', name: '', email: '', jobRole: '',
+    };
+    let firstBundle;
+    let decision;
+    try {
+      firstBundle = await this.drafts.analyzeCompanyFromData({
+        customer: assessedCustomer,
+        contact: analysisContact,
+        researchWebsite,
+        websiteEvidence,
+        organizationEvidence: enrichment.organization,
+      });
+      decision = websiteDecision(websiteEvidence, firstBundle.draft);
+    } catch (error) {
+      decision = {
+        qualified: null,
+        reason: `AI 公司判断失败：${error.message}`,
+        source: 'analysis_error',
+      };
+    }
+    const firstDraft = firstBundle?.draft
+      ? decision.qualified === true
+        ? { ...firstBundle.draft, qualified: true, qualificationReason: decision.reason }
+        : firstBundle.draft
+      : undefined;
+    try {
+      await this.feishu.updateResearchRecord(researchRecordId, {
+        customer: assessedCustomer,
+        contacts,
+        enrichment,
+        websiteEvidence,
+        decision,
+        draft: firstDraft,
+      });
+      this.marketing.attachEnrichmentFeishuRecord?.(enrichment.runId, {
+        recordId: researchRecordId, status: 'synced',
+      });
+    } catch (error) {
+      this.marketing.attachEnrichmentFeishuRecord?.(enrichment.runId, {
+        recordId: researchRecordId, status: 'failed', error: error.message,
+      });
+      throw new AppError(`Apollo 已完成，但飞书背调更新失败：${error.message}`, {
+        status: 502,
+        code: 'FEISHU_RESEARCH_UPDATE_FAILED',
+      });
+    }
+
+    if (decision.qualified === false) {
+      recordExclusion(this.marketing, customer, null, 'not_precise', '官网背调后判断该公司不是精准客户', {
+        qualificationReason: decision.reason,
+        website: websiteEvidence?.finalUrl || assessedCustomer.website,
+        matchedTerms: websiteEvidence?.signals?.matchedTerms || [],
+      });
+      return {
+        queued: false,
+        reason: 'not_precise',
+        enrichment,
+        decision,
+        researchRecordId,
+        websiteEvidence,
+      };
+    }
+    if (decision.qualified !== true) {
+      return {
+        queued: false,
+        reason: decision.source === 'analysis_error' ? 'analysis_failed' : 'qualification_uncertain',
+        enrichment,
+        decision,
+        researchRecordId,
+        websiteEvidence,
+      };
+    }
+
+    this.marketing.resolveCompanyExclusions?.(customer.id, decision.reason);
+    if (enrichment.status !== 'enriched' || !candidates.length) {
+      return {
+        queued: false,
+        reason: enrichment.status,
+        enrichment,
+        decision,
+        researchRecordId,
+        websiteEvidence,
+      };
+    }
+    const queuedJobs = [];
+    const excluded = [];
+    const contactOutcomes = [];
+    for (const [index, candidate] of candidates.entries()) {
+      if (!this.marketing.canContact({
+        customerId: customer.id,
+        recipient: candidate.contact.email,
+        cooldownDays: this.config.marketing.companyCooldownDays,
+        companyEmailLimit: COMPANY_EMAIL_LIMIT,
+      })) {
+        excluded.push({ candidate, reason: 'duplicate_or_company_limit' });
+        contactOutcomes.push({ email: candidate.contact.email, status: '未入队', reason: '邮箱已营销过或公司已达到 5 个联系人上限' });
+        continue;
+      }
+
+      const candidateEnrichment = {
+        ...enrichment,
+        contact: candidate.contact,
+        person: candidate.person,
+        emailVerified: candidate.emailVerified,
+        changes: candidate.changes,
+        writebackApplied: candidate.writebackApplied,
+      };
+      const bundle = index === 0
+        ? { ...(firstBundle || {}), draft: firstDraft }
+        : await this.drafts.generateFromData({
+            customer: assessedCustomer,
+            contact: candidate.contact,
+            researchWebsite,
+            websiteEvidence,
+            qualificationDecision: decision,
+            organizationEvidence: enrichment.organization,
+          });
+      const quality = draftQuality({
+        enrichment: candidateEnrichment,
+        draft: bundle.draft,
+        autoApproveScore: this.config.marketing.autoApproveScore,
+      });
+      if (!quality.approved) {
+        const reason = `联系人或邮件质检未通过：${quality.issues.join('；')}`;
+        excluded.push({ candidate, reason: 'contact_quality_failed', quality });
+        contactOutcomes.push({ email: candidate.contact.email, status: '未入队', reason });
+        continue;
+      }
+      if (!this.feishu?.createDraftRecord) {
+        throw new AppError('飞书邮件草稿服务未配置，不能进入自动营销队列', {
+          status: 503,
+          code: 'FEISHU_NOT_CONFIGURED',
+        });
+      }
+      let feishuRecord;
+      try {
+        feishuRecord = await this.feishu.createDraftRecord({
+          customer: assessedCustomer,
+          contact: candidate.contact,
+          draft: bundle.draft,
+        });
+      } catch (error) {
+        excluded.push({ candidate, reason: 'feishu_write_failed' });
+        contactOutcomes.push({ email: candidate.contact.email, status: '未入队', reason: `飞书邮件草稿写入失败：${error.message}` });
+        continue;
+      }
+      const feishuRecordId = recordId(feishuRecord);
+      if (!feishuRecordId) {
+        excluded.push({ candidate, reason: 'feishu_write_failed' });
+        contactOutcomes.push({ email: candidate.contact.email, status: '未入队', reason: '飞书邮件草稿未返回记录 ID' });
+        continue;
+      }
+      const timeZone = resolveTimeZone(assessedCustomer.country, enrichment.organization?.countryCode);
+      const jitterMinutes = [...String(customer.id + candidate.contact.email)].reduce((sum, character) => sum + character.charCodeAt(0), 0) % 45;
+      const scheduledAt = nextSendTime({
+        timeZone,
+        startHour: this.config.marketing.sendWindowStartHour,
+        endHour: this.config.marketing.sendWindowEndHour,
+        jitterMinutes,
+      });
+      const htmlContent = buildFirstTouchEmailHtml({ body: bundle.draft.emailBody, sales: this.config.sales, customer: assessedCustomer, contact: candidate.contact });
+      const textContent = `${bundle.draft.emailBody}\n\n${this.config.sales.teamName}\nEmail: ${this.config.sales.email}\nWebsite: ${this.config.sales.website}`;
+      const result = this.marketing.enqueue({
+        customerId: customer.id,
+        contactId: candidate.contact.id,
+        companyName: customer.companyName,
+        contactName: candidate.contact.name,
+        email: candidate.contact.email,
+        country: assessedCustomer.country,
+        timeZone,
+        subject: bundle.draft.emailSubject,
+        htmlContent,
+        textContent,
+        status: 'queued',
+        score: quality.score,
+        scheduledAt,
+        apollo: {
+          organizationId: enrichment.organization?.id,
+          personId: candidate.person?.id,
+          confidence: enrichment.confidence,
+          emailVerified: candidate.emailVerified,
+        },
+        draft: bundle.draft,
+        writeback: { applied: candidate.writebackApplied, changes: candidate.changes },
+        feishuRecordId,
+      });
+      queuedJobs.push({ ...result, quality, feishuRecordId, contact: candidate.contact });
+      contactOutcomes.push({ email: candidate.contact.email, status: '已排队', reason: `飞书邮件记录 ${feishuRecordId}` });
+    }
+
+    await this.feishu.updateResearchRecord(researchRecordId, {
+      customer: assessedCustomer,
+      contacts,
       enrichment,
-      draft: bundle.draft,
-      autoApproveScore: this.config.marketing.autoApproveScore,
+      websiteEvidence,
+      decision,
+      draft: firstDraft,
+      contactOutcomes,
     });
-    const timeZone = resolveTimeZone(enrichment.customer.country, enrichment.organization?.countryCode);
+    return {
+      queued: queuedJobs.length > 0,
+      queuedCount: queuedJobs.length,
+      excludedCount: excluded.length,
+      waitingForFeishuReview: queuedJobs.length > 0 && Boolean(this.config.feishu?.sendApprovalRequired),
+      quality: queuedJobs[0]?.quality || excluded[0]?.quality,
+      enrichment,
+      decision,
+      researchRecordId,
+      feishuRecordId: queuedJobs[0]?.feishuRecordId || '',
+      jobs: queuedJobs,
+      excluded,
+      ...(queuedJobs[0] || {}),
+    };
+  }
+
+  async queueManualDraft({ customer, contact, draft, feishuRecordId }) {
+    const timeZone = resolveTimeZone(customer.country, customer.countryCode);
     const jitterMinutes = [...String(customer.id)].reduce((sum, character) => sum + character.charCodeAt(0), 0) % 45;
     const scheduledAt = nextSendTime({
       timeZone,
@@ -114,35 +505,45 @@ export class MarketingService {
       endHour: this.config.marketing.sendWindowEndHour,
       jitterMinutes,
     });
-    const htmlContent = buildEmailHtml({ body: bundle.draft.emailBody, sales: this.config.sales });
-    const textContent = `${bundle.draft.emailBody}\n\n${this.config.sales.teamName}\nEmail: ${this.config.sales.email}\nWebsite: ${this.config.sales.website}`;
-    const result = this.marketing.enqueue({
+    const htmlContent = buildFirstTouchEmailHtml({ body: draft.emailBody, sales: this.config.sales, customer, contact });
+    const textContent = `${draft.emailBody}\n\n${this.config.sales.teamName}\nEmail: ${this.config.sales.email}\nWebsite: ${this.config.sales.website}`;
+    const existing = this.marketing.findLatestJob?.({ customerId: customer.id, recipient: contact.email });
+    if (existing) {
+      return {
+        created: false,
+        job: this.marketing.attachFeishuRecord(existing.id, {
+          recordId: feishuRecordId,
+          subject: draft.emailSubject,
+          htmlContent,
+          textContent,
+          scheduledAt,
+          status: 'queued',
+        }),
+      };
+    }
+    return this.marketing.enqueue({
       customerId: customer.id,
-      contactId: enrichment.contact.id,
+      contactId: contact.id,
       companyName: customer.companyName,
-      contactName: enrichment.contact.name,
-      email: enrichment.contact.email,
-      country: enrichment.customer.country,
+      contactName: contact.name,
+      email: contact.email,
+      country: customer.country,
       timeZone,
-      subject: bundle.draft.emailSubject,
+      subject: draft.emailSubject,
       htmlContent,
       textContent,
-      status: quality.approved ? 'queued' : 'needs_attention',
-      score: quality.score,
+      status: 'queued',
+      score: 0,
       scheduledAt,
-      apollo: {
-        organizationId: enrichment.organization?.id,
-        personId: enrichment.person?.id,
-        confidence: enrichment.confidence,
-        emailVerified: enrichment.emailVerified,
-      },
-      draft: bundle.draft,
-      writeback: { applied: enrichment.writebackApplied, changes: enrichment.changes },
+      draft,
+      feishuRecordId,
     });
-    return { queued: quality.approved, quality, enrichment, ...result };
   }
 
   async sendDue({ limit = 10 } = {}) {
+    if (this.config.marketing.enabled === false) {
+      return { reserved: 0, sent: 0, failed: 0, cancelled: 0, skipped: 'marketing_disabled', results: [] };
+    }
     if (!this.config.brevo.sendingEnabled) {
       return { reserved: 0, sent: 0, failed: 0, cancelled: 0, skipped: 'sending_disabled', results: [] };
     }
@@ -159,11 +560,42 @@ export class MarketingService {
           this.marketing.markCancelled(job.id, 'Recipient is suppressed');
           continue;
         }
+        if (this.feishu?.getDraftRecord && !job.feishuRecordId) {
+          this.marketing.deferJob(job.id, '等待绑定飞书记录', new Date(Date.now() + 15 * 60_000).toISOString());
+          results.push({ id: job.id, status: 'waiting_for_review', reason: 'feishu_record_missing' });
+          continue;
+        }
+        if (this.feishu?.getDraftRecord && this.config.feishu?.sendApprovalRequired) {
+          if (!job.feishuRecordId) {
+            this.marketing.markCancelled(job.id, 'Missing Feishu review record');
+            results.push({ id: job.id, status: 'cancelled', reason: 'feishu_record_missing' });
+            continue;
+          }
+          const review = await this.feishu.getDraftRecord(job.feishuRecordId);
+          const reviewStatus = String(review.reviewStatus || '').trim();
+          const rejected = ['已拒绝', '拒绝', '不通过', '取消'].includes(reviewStatus);
+          if (rejected) {
+            this.marketing.markCancelled(job.id, `Feishu review rejected: ${reviewStatus}`);
+            results.push({ id: job.id, status: 'cancelled', reason: 'feishu_rejected' });
+            continue;
+          }
+          if (!review.allowedToSend || !['已批准', '已通过', '批准', '通过', '允许发送'].includes(reviewStatus)) {
+            this.marketing.deferJob(job.id, '等待飞书人工审核或允许发送', new Date(Date.now() + 15 * 60_000).toISOString());
+            results.push({ id: job.id, status: 'waiting_for_review', reason: 'feishu_review_pending' });
+            continue;
+          }
+          if ((review.customerId && review.customerId !== job.customerId) ||
+              (review.contactEmail && review.contactEmail.toLowerCase() !== job.email.toLowerCase())) {
+            this.marketing.markCancelled(job.id, 'Feishu review record does not match recipient');
+            results.push({ id: job.id, status: 'cancelled', reason: 'feishu_record_mismatch' });
+            continue;
+          }
+        }
         const [customer, contacts] = await Promise.all([
           this.fumeng.getCustomer(job.customerId),
           this.fumeng.listContacts(job.customerId),
         ]);
-        if (!['1', '2'].includes(String(customer.customerStateId || ''))) {
+        if (!isMarketableCustomerState(customer.customerStateId)) {
           this.marketing.markCancelled(job.id, `Customer state changed to ${customer.customerState || customer.customerStateId}`);
           results.push({ id: job.id, status: 'cancelled', reason: 'customer_not_eligible' });
           continue;
@@ -184,7 +616,18 @@ export class MarketingService {
           customerId: job.customerId,
           jobId: job.id,
         });
-        this.marketing.markSent(job.id, sent.messageId);
+        const sentAt = new Date();
+        this.marketing.markSent(job.id, sent.messageId, sentAt.toISOString());
+        if (this.feishu?.updateSendStatus && job.feishuRecordId) {
+          try {
+            await this.feishu.updateSendStatus(job.feishuRecordId, {
+              status: '已发送', sentAt,
+            });
+            this.marketing.addEvent(job.id, 'feishu_send_status_updated');
+          } catch (error) {
+            this.marketing.addEvent(job.id, 'feishu_send_status_update_failed', error.message);
+          }
+        }
         if (this.config.fumeng.writebackEnabled) {
           try {
             await this.fumeng.addEmailFollowup({

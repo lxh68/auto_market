@@ -35,6 +35,8 @@ function mapCustomer(
   customer,
   {
     countries = new Map(),
+    countryEnglish = new Map(),
+    countryCodes = new Map(),
     industries = new Map(),
     productRanges = new Map(),
     customerStates = new Map(),
@@ -51,6 +53,8 @@ function mapCustomer(
     website: customer.web || '',
     countryId: customer.countryId ? String(customer.countryId) : '',
     country,
+    countryEnglish: countryEnglish.get(String(customer.countryId)) || country,
+    countryCode: countryCodes.get(String(customer.countryId)) || '',
     industryId,
     industry: industries.get(industryId) || customer.industry || '',
     productRangeId,
@@ -105,12 +109,15 @@ export class FumengClient {
     this.fetch = fetchImpl;
     this.token = null;
     this.tokenExpiresAt = 0;
+    this.tokenRefreshPromise = null;
     this.companyId = '';
     this.countryCache = null;
+    this.countryEnglishCache = null;
+    this.countryCodeCache = null;
     this.dictionaryCache = new Map();
   }
 
-  async post(path, body, accessToken) {
+  async post(path, body, accessToken, allowTokenRefresh = true) {
     const response = await this.fetch(`${this.config.baseUrl}${path}`, {
       method: 'POST',
       headers: {
@@ -120,6 +127,10 @@ export class FumengClient {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(30_000),
     });
+    if (response.status === 401 && accessToken && allowTokenRefresh) {
+      const refreshedToken = await this.refreshAccessToken(accessToken);
+      return this.post(path, body, refreshedToken, false);
+    }
     const data = await readJsonResponse(response, '孚盟 API');
     if (String(data.code) !== '0') {
       throw new AppError(`孚盟 API 返回错误：${upstreamMessage(data)}`, {
@@ -129,6 +140,23 @@ export class FumengClient {
       });
     }
     return data;
+  }
+
+  async refreshAccessToken(invalidatedToken) {
+    if (this.token && this.token !== invalidatedToken && Date.now() < this.tokenExpiresAt) {
+      return this.token;
+    }
+    if (!this.tokenRefreshPromise) {
+      this.tokenRefreshPromise = (async () => {
+        this.token = null;
+        this.tokenExpiresAt = 0;
+        this.companyId = '';
+        return this.getAccessToken();
+      })().finally(() => {
+        this.tokenRefreshPromise = null;
+      });
+    }
+    return this.tokenRefreshPromise;
   }
 
   async getAccessToken() {
@@ -167,11 +195,21 @@ export class FumengClient {
       { dataCid: this.companyId, controlId: '32', from: 0, size: 1000, pageStatus: 1 },
       token,
     );
+    const countries = normalizeArray(result.data);
     this.countryCache = new Map(
-      normalizeArray(result.data).map((country) => [
+      countries.map((country) => [
         String(country.countryid),
         country.cnname || country.enname || country.shortname || '',
       ]),
+    );
+    this.countryEnglishCache = new Map(
+      countries.map((country) => [
+        String(country.countryid),
+        country.enname || country.cnname || country.shortname || '',
+      ]),
+    );
+    this.countryCodeCache = new Map(
+      countries.map((country) => [String(country.countryid), country.shortname || '']),
     );
     return this.countryCache;
   }
@@ -205,7 +243,14 @@ export class FumengClient {
       this.getDictionary(915).catch(() => new Map()),
       this.getDictionary(7).catch(() => new Map()),
     ]);
-    return { countries, industries, productRanges, customerStates };
+    return {
+      countries,
+      countryEnglish: this.countryEnglishCache || countries,
+      countryCodes: this.countryCodeCache || new Map(),
+      industries,
+      productRanges,
+      customerStates,
+    };
   }
 
   assertWritebackEnabled() {
@@ -271,6 +316,7 @@ export class FumengClient {
       custOwner: ownerCtId,
       custName: customer.companyName,
       contName: contact.name,
+      nickName: contact.name,
       mailAddress: String(contact.email).trim().toLowerCase(),
       jobs: contact.jobRole || '',
       linkedin: contact.linkedin || '',

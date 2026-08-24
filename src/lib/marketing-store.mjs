@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const ACTIVE_STATUSES = ['queued', 'retry', 'processing', 'sent'];
+const ACTIVE_STATUSES = ['queued', 'retry', 'processing', 'needs_attention', 'sent'];
+const EMAIL_STATUSES = ['queued', 'retry', 'processing', 'sent'];
 
 function clean(value) {
   return value === undefined || value === null ? '' : String(value).trim();
@@ -41,6 +42,7 @@ function mapJob(row) {
     apollo: parseJson(row.apollo_json, {}),
     draft: parseJson(row.draft_json, {}),
     writeback: parseJson(row.writeback_json, {}),
+    feishuRecordId: row.feishu_record_id || '',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     sentAt: row.sent_at,
@@ -69,6 +71,7 @@ function mapPublicJob(row) {
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
     sentAt: job.sentAt,
+    feishuRecordId: job.feishuRecordId,
   };
 }
 
@@ -101,7 +104,9 @@ export class MarketingStore {
         status TEXT NOT NULL, confidence INTEGER NOT NULL DEFAULT 0, contact_email TEXT NOT NULL DEFAULT '',
         contact_name TEXT NOT NULL DEFAULT '', apollo_org_id TEXT NOT NULL DEFAULT '',
         apollo_person_id TEXT NOT NULL DEFAULT '', changes_json TEXT NOT NULL DEFAULT '[]',
-        details_json TEXT NOT NULL DEFAULT '{}', error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+        details_json TEXT NOT NULL DEFAULT '{}', error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+        feishu_record_id TEXT NOT NULL DEFAULT '', feishu_sync_status TEXT NOT NULL DEFAULT '',
+        feishu_sync_error TEXT NOT NULL DEFAULT ''
       );
       CREATE INDEX IF NOT EXISTS enrichment_customer_idx ON enrichment_runs(customer_id, created_at);
       CREATE TABLE IF NOT EXISTS marketing_events (
@@ -109,7 +114,32 @@ export class MarketingStore {
         detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
         FOREIGN KEY(job_id) REFERENCES marketing_jobs(id)
       );
+      CREATE TABLE IF NOT EXISTS marketing_exclusions (
+        id TEXT PRIMARY KEY, dedupe_key TEXT NOT NULL UNIQUE, customer_id TEXT NOT NULL,
+        company_name TEXT NOT NULL, country TEXT NOT NULL DEFAULT '', contact_email TEXT NOT NULL DEFAULT '',
+        reason_code TEXT NOT NULL, reason TEXT NOT NULL, details_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL, resolved_at TEXT NOT NULL DEFAULT '', resolution TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS marketing_exclusions_created_idx ON marketing_exclusions(created_at);
     `);
+    try {
+      this.db.exec("ALTER TABLE marketing_jobs ADD COLUMN feishu_record_id TEXT NOT NULL DEFAULT ''");
+    } catch (error) {
+      if (!String(error.message).toLowerCase().includes('duplicate column')) throw error;
+    }
+    const migrations = [
+      "ALTER TABLE enrichment_runs ADD COLUMN feishu_record_id TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE enrichment_runs ADD COLUMN feishu_sync_status TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE enrichment_runs ADD COLUMN feishu_sync_error TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE marketing_exclusions ADD COLUMN resolved_at TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE marketing_exclusions ADD COLUMN resolution TEXT NOT NULL DEFAULT ''",
+    ];
+    for (const statement of migrations) {
+      try { this.db.exec(statement); }
+      catch (error) {
+        if (!String(error.message).toLowerCase().includes('duplicate column')) throw error;
+      }
+    }
   }
 
   suppress(recipient, reason, source = 'system') {
@@ -130,15 +160,23 @@ export class MarketingStore {
     return Boolean(this.db.prepare('SELECT 1 FROM marketing_suppressions WHERE email = ?').get(email(recipient)));
   }
 
-  canContact({ customerId, recipient, cooldownDays = 7 }) {
+  canContact({ customerId, recipient, cooldownDays = 7, companyEmailLimit = 5 }) {
     const normalized = email(recipient);
     if (!normalized || this.isSuppressed(normalized)) return false;
     const cutoff = new Date(Date.now() - Number(cooldownDays) * 86_400_000).toISOString();
     const placeholders = ACTIVE_STATUSES.map(() => '?').join(',');
-    return !this.db.prepare(`
+    const recentEmail = this.db.prepare(`
       SELECT 1 FROM marketing_jobs
-      WHERE (customer_id = ? OR email = ?) AND status IN (${placeholders}) AND created_at >= ? LIMIT 1
-    `).get(clean(customerId), normalized, ...ACTIVE_STATUSES, cutoff);
+      WHERE email = ? AND status IN (${placeholders}) AND created_at >= ? LIMIT 1
+    `).get(normalized, ...ACTIVE_STATUSES, cutoff);
+    if (recentEmail) return false;
+    const safeCompanyEmailLimit = Math.min(Math.max(Number(companyEmailLimit) || 5, 1), 5);
+    const emailPlaceholders = EMAIL_STATUSES.map(() => '?').join(',');
+    const companyEmails = this.db.prepare(`
+      SELECT COUNT(*) AS count FROM marketing_jobs
+      WHERE customer_id = ? AND status IN (${emailPlaceholders})
+    `).get(clean(customerId), ...EMAIL_STATUSES);
+    return Number(companyEmails.count || 0) < safeCompanyEmailLimit;
   }
 
   hasRecentCustomerJob(customerId, cooldownDays = 7) {
@@ -165,6 +203,84 @@ export class MarketingStore {
     `).get(normalizedCustomerId, cutoff));
   }
 
+  getDailyMarketingStats(now = new Date()) {
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    const researched = this.db.prepare(`
+      SELECT COUNT(*) AS count FROM (
+        SELECT customer_id FROM enrichment_runs WHERE created_at >= ?
+        UNION
+        SELECT customer_id FROM marketing_jobs WHERE created_at >= ?
+      )
+    `).get(start.toISOString(), start.toISOString());
+    const apolloAudit = this.db.prepare(`
+      SELECT COUNT(*) AS total,
+        SUM(CASE
+          WHEN feishu_sync_status = 'synced' AND feishu_record_id <> '' THEN 1
+          ELSE 0
+        END) AS synced
+      FROM enrichment_runs WHERE created_at >= ?
+    `).get(start.toISOString());
+    const marketed = this.db.prepare(`
+      SELECT COUNT(*) AS count FROM (
+        SELECT customer_id FROM marketing_jobs
+        WHERE created_at >= ? AND status IN ('queued', 'retry', 'processing', 'sent')
+        GROUP BY customer_id
+      )
+    `).get(start.toISOString());
+    const emailsAllocated = this.db.prepare(`
+      SELECT COUNT(*) AS count FROM marketing_jobs
+      WHERE created_at >= ? AND status IN ('queued', 'retry', 'processing', 'sent')
+    `).get(start.toISOString());
+    const emailsSent = this.db.prepare(`
+      SELECT COUNT(*) AS count FROM marketing_jobs
+      WHERE sent_at >= ? AND status = 'sent'
+    `).get(start.toISOString());
+    const excluded = this.db.prepare(`
+      SELECT COUNT(DISTINCT customer_id) AS companies, COUNT(*) AS records
+      FROM marketing_exclusions WHERE created_at >= ? AND resolved_at = ''
+    `).get(start.toISOString());
+    return {
+      companiesPreparedToday: Number(researched.count || 0),
+      apolloResearchToday: Number(apolloAudit.total || 0),
+      feishuResearchRecordedToday: Number(apolloAudit.synced || 0),
+      companiesMarketedToday: Number(marketed.count || 0),
+      emailsAllocatedToday: Number(emailsAllocated.count || 0),
+      emailsSentToday: Number(emailsSent.count || 0),
+      excludedCompaniesToday: Number(excluded.companies || 0),
+      excludedToday: Number(excluded.records || 0),
+    };
+  }
+
+  recordExclusion({ customerId, companyName, country = '', contactEmail = '', reasonCode, reason, details = {} }) {
+    const createdAt = new Date().toISOString();
+    const date = createdAt.slice(0, 10);
+    const dedupeKey = crypto.createHash('sha256')
+      .update([date, clean(customerId), clean(contactEmail).toLowerCase(), clean(reasonCode)].join('|'))
+      .digest('hex');
+    const id = crypto.randomUUID();
+    this.db.prepare(`
+      INSERT INTO marketing_exclusions (
+        id, dedupe_key, customer_id, company_name, country, contact_email,
+        reason_code, reason, details_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(dedupe_key) DO NOTHING
+    `).run(
+      id, dedupeKey, clean(customerId), clean(companyName), clean(country), email(contactEmail),
+      clean(reasonCode), clean(reason), JSON.stringify(details || {}), createdAt,
+    );
+    return { id, createdAt, dedupeKey };
+  }
+
+  resolveCompanyExclusions(customerId, resolution = '公司重新核验为精准客户') {
+    const resolvedAt = new Date().toISOString();
+    const result = this.db.prepare(`
+      UPDATE marketing_exclusions SET resolved_at = ?, resolution = ?
+      WHERE customer_id = ? AND resolved_at = ''
+    `).run(resolvedAt, clean(resolution), clean(customerId));
+    return { resolved: Number(result.changes || 0), resolvedAt };
+  }
+
   enqueue(input) {
     const now = new Date().toISOString();
     const campaign = clean(input.campaign) || 'initial_outreach_v1';
@@ -178,15 +294,15 @@ export class MarketingStore {
       INSERT INTO marketing_jobs (
         id, campaign, dedupe_key, customer_id, contact_id, company_name, contact_name, email,
         country, time_zone, subject, html_content, text_content, status, score, scheduled_at,
-        max_attempts, apollo_json, draft_json, writeback_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        max_attempts, apollo_json, draft_json, writeback_json, feishu_record_id, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id, campaign, dedupeKey, clean(input.customerId), clean(input.contactId), clean(input.companyName),
       clean(input.contactName), normalizedEmail, clean(input.country), clean(input.timeZone) || 'UTC',
       clean(input.subject), clean(input.htmlContent), clean(input.textContent), clean(input.status) || 'queued',
       Number(input.score) || 0, clean(input.scheduledAt) || now, Number(input.maxAttempts) || 3,
       JSON.stringify(input.apollo || {}), JSON.stringify(input.draft || {}),
-      JSON.stringify(input.writeback || {}), now, now,
+      JSON.stringify(input.writeback || {}), clean(input.feishuRecordId), now, now,
     );
     this.addEvent(id, 'queued', `Scheduled for ${clean(input.scheduledAt) || now}`);
     return { created: true, job: this.getJob(id) };
@@ -195,6 +311,30 @@ export class MarketingStore {
   getJob(id) {
     const row = this.db.prepare('SELECT * FROM marketing_jobs WHERE id = ?').get(clean(id));
     return row ? mapJob(row) : null;
+  }
+
+  findLatestJob({ customerId, recipient }) {
+    const normalizedEmail = email(recipient);
+    const row = this.db.prepare(`
+      SELECT * FROM marketing_jobs
+      WHERE customer_id = ? AND email = ?
+      ORDER BY created_at DESC LIMIT 1
+    `).get(clean(customerId), normalizedEmail);
+    return row ? mapJob(row) : null;
+  }
+
+  attachFeishuRecord(id, { recordId, subject, htmlContent, textContent, scheduledAt, status = 'queued' } = {}) {
+    const now = new Date().toISOString();
+    this.db.prepare(`
+      UPDATE marketing_jobs SET feishu_record_id = ?, subject = ?, html_content = ?, text_content = ?,
+        status = ?, scheduled_at = ?, failure_reason = '', updated_at = ?
+      WHERE id = ?
+    `).run(
+      clean(recordId), clean(subject), clean(htmlContent), clean(textContent), clean(status) || 'queued',
+      clean(scheduledAt) || now, now, clean(id),
+    );
+    this.addEvent(id, 'feishu_record_attached', clean(recordId));
+    return this.getJob(id);
   }
 
   addEvent(jobId, event, detail = '') {
@@ -240,6 +380,15 @@ export class MarketingStore {
     return this.getJob(id);
   }
 
+  deferJob(id, reason, scheduledAt = new Date(Date.now() + 15 * 60_000).toISOString()) {
+    this.db.prepare(`
+      UPDATE marketing_jobs SET status = 'queued', failure_reason = ?, scheduled_at = ?, updated_at = ?
+      WHERE id = ?
+    `).run(clean(reason), scheduledAt, new Date().toISOString(), clean(id));
+    this.addEvent(id, 'deferred', clean(reason));
+    return this.getJob(id);
+  }
+
   markFailed(id, error, { retryDelayMinutes = 30 } = {}) {
     const job = this.getJob(id);
     if (!job) return null;
@@ -278,6 +427,37 @@ export class MarketingStore {
     return { id, createdAt };
   }
 
+  attachEnrichmentFeishuRecord(runId, { recordId = '', status = 'synced', error = '' } = {}) {
+    this.db.prepare(`
+      UPDATE enrichment_runs
+      SET feishu_record_id = ?, feishu_sync_status = ?, feishu_sync_error = ?
+      WHERE id = ?
+    `).run(clean(recordId), clean(status), clean(error), clean(runId));
+  }
+
+  listEnrichmentRunsSince(since) {
+    return this.db.prepare(`
+      SELECT * FROM enrichment_runs WHERE created_at >= ? ORDER BY created_at DESC
+    `).all(clean(since)).map((row) => ({
+      id: row.id,
+      customerId: row.customer_id,
+      companyName: row.company_name,
+      status: row.status,
+      confidence: Number(row.confidence),
+      contactEmail: row.contact_email,
+      contactName: row.contact_name,
+      apolloOrgId: row.apollo_org_id,
+      apolloPersonId: row.apollo_person_id,
+      changes: parseJson(row.changes_json, []),
+      details: parseJson(row.details_json, {}),
+      error: row.error,
+      createdAt: row.created_at,
+      feishuRecordId: row.feishu_record_id || '',
+      feishuSyncStatus: row.feishu_sync_status || '',
+      feishuSyncError: row.feishu_sync_error || '',
+    }));
+  }
+
   getDashboard({ limit = 100, status = '' } = {}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
     const rows = status
@@ -293,6 +473,24 @@ export class MarketingStore {
       confidence: Number(row.confidence), contactEmail: row.contact_email, contactName: row.contact_name,
       changes: parseJson(row.changes_json, []), error: row.error, createdAt: row.created_at,
     }));
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const exclusions = this.db.prepare(`
+      SELECT customer_id, company_name, country, contact_email, reason_code, reason, details_json, created_at
+      FROM marketing_exclusions WHERE created_at >= ? AND resolved_at = '' ORDER BY created_at DESC LIMIT ?
+    `).all(start.toISOString(), Math.min(safeLimit, 200)).map((row) => ({
+      customerId: row.customer_id,
+      companyName: row.company_name,
+      country: row.country,
+      contactEmail: row.contact_email,
+      reasonCode: row.reason_code,
+      reason: row.reason,
+      details: parseJson(row.details_json, {}),
+      createdAt: row.created_at,
+    }));
+    const excludedToday = this.db.prepare(
+      "SELECT COUNT(DISTINCT customer_id) AS count FROM marketing_exclusions WHERE created_at >= ? AND resolved_at = ''",
+    ).get(start.toISOString());
     return {
       summary: {
         total: Number(this.db.prepare('SELECT COUNT(*) AS count FROM marketing_jobs').get().count),
@@ -301,10 +499,12 @@ export class MarketingStore {
         failed: byStatus.failed || 0,
         suppressed: Number(this.db.prepare('SELECT COUNT(*) AS count FROM marketing_suppressions').get().count),
         enriched: Number(this.db.prepare("SELECT COUNT(*) AS count FROM enrichment_runs WHERE status = 'enriched'").get().count),
+        excludedToday: Number(excludedToday.count || 0),
         byStatus,
       },
       items: rows.map(mapPublicJob),
       enrichments,
+      exclusions,
     };
   }
 

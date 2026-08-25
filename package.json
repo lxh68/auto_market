@@ -21,7 +21,8 @@
     "preflight": "node scripts/preflight.mjs",
     "n8n:validate": "node scripts/validate-n8n-workflows.mjs",
     "n8n:prepare-import": "node scripts/prepare-n8n-import.mjs",
-    "feishu:backfill-research": "node scripts/backfill-feishu-research.mjs"
+    "feishu:backfill-research": "node scripts/backfill-feishu-research.mjs",
+    "feishu:dedupe-companies": "node scripts/dedupe-feishu-companies.mjs"
   },
   "engines": {
     "node": ">=22.13"

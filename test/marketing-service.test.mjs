@@ -272,7 +272,6 @@ test('candidate preparation creates a Feishu review record before queueing', asy
     feishu: {
       createResearchRecord: async ({ customer }) => { calls.push(['research-create', customer.id]); return { record_id: 'research-1' }; },
       updateResearchRecord: async (recordId) => { calls.push(['research-update', recordId]); return { record_id: recordId }; },
-      createDraftRecord: async (input) => { calls.push(['draft-create', input.customer.id]); return { record_id: 'rec-1' }; },
     },
     brevo: {},
     config: {
@@ -283,10 +282,11 @@ test('candidate preparation creates a Feishu review record before queueing', asy
   });
 
   const result = await service.prepareCustomer({ customerId: 'customer-1' });
-  assert.equal(result.feishuRecordId, 'rec-1');
+  assert.equal(result.feishuRecordId, 'research-1');
   assert.equal(result.researchRecordId, 'research-1');
   assert.equal(result.waitingForFeishuReview, false);
-  assert.equal(calls.find((item) => !Array.isArray(item)).feishuRecordId, 'rec-1');
+  assert.equal(calls.find((item) => !Array.isArray(item)).feishuRecordId, 'research-1');
+  assert.equal(calls.some((item) => Array.isArray(item) && item[0] === 'draft-create'), false);
 });
 
 test('company qualification still runs when Apollo cannot match the organization', async () => {

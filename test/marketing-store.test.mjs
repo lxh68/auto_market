@@ -60,6 +60,17 @@ test('marketing queue persists the Feishu review record id', (t) => {
   assert.equal(store.getDashboard().items[0].feishuRecordId, 'rec-1');
 });
 
+test('company Feishu relink updates every job and enrichment audit reference', (t) => {
+  const store = makeStore(t);
+  store.enqueue(input({ customerId: 'customer-1', email: 'one@example.com', feishuRecordId: 'draft-1' }));
+  store.enqueue(input({ customerId: 'customer-1', contactId: 'contact-2', email: 'two@example.com', feishuRecordId: 'draft-2' }));
+  store.recordEnrichment({ customerId: 'customer-1', companyName: 'Example', status: 'enriched' });
+  const result = store.relinkCompanyFeishuRecord('customer-1', 'company-1');
+  assert.deepEqual(result, { jobs: 2, enrichments: 1 });
+  assert.ok(store.getDashboard().items.every((item) => item.feishuRecordId === 'company-1'));
+  assert.equal(store.listEnrichmentRunsSince('2000-01-01T00:00:00.000Z')[0].feishuRecordId, 'company-1');
+});
+
 test('daily marketing stats count researched and marketed companies separately', (t) => {
   const store = makeStore(t);
   store.recordEnrichment({ customerId: 'researched-only', companyName: 'Research Only', status: 'company_mismatch' });

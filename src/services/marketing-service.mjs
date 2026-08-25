@@ -516,30 +516,7 @@ export class MarketingService {
         contactOutcomes.push({ email: candidate.contact.email, status: '未入队', reason });
         continue;
       }
-      if (!this.feishu?.createDraftRecord) {
-        throw new AppError('飞书邮件草稿服务未配置，不能进入自动营销队列', {
-          status: 503,
-          code: 'FEISHU_NOT_CONFIGURED',
-        });
-      }
-      let feishuRecord;
-      try {
-        feishuRecord = await this.feishu.createDraftRecord({
-          customer: assessedCustomer,
-          contact: candidate.contact,
-          draft: bundle.draft,
-        });
-      } catch (error) {
-        excluded.push({ candidate, reason: 'feishu_write_failed' });
-        contactOutcomes.push({ email: candidate.contact.email, status: '未入队', reason: `飞书邮件草稿写入失败：${error.message}` });
-        continue;
-      }
-      const feishuRecordId = recordId(feishuRecord);
-      if (!feishuRecordId) {
-        excluded.push({ candidate, reason: 'feishu_write_failed' });
-        contactOutcomes.push({ email: candidate.contact.email, status: '未入队', reason: '飞书邮件草稿未返回记录 ID' });
-        continue;
-      }
+      const feishuRecordId = researchRecordId;
       const timeZone = resolveTimeZone(assessedCustomer.country, enrichment.organization?.countryCode);
       const jitterMinutes = [...String(customer.id + candidate.contact.email)].reduce((sum, character) => sum + character.charCodeAt(0), 0) % 45;
       const scheduledAt = nextSendTime({
@@ -575,7 +552,7 @@ export class MarketingService {
         feishuRecordId,
       });
       queuedJobs.push({ ...result, quality, feishuRecordId, contact: candidate.contact });
-      contactOutcomes.push({ email: candidate.contact.email, status: '已排队', reason: `飞书邮件记录 ${feishuRecordId}` });
+      contactOutcomes.push({ email: candidate.contact.email, status: '已排队', reason: `关联公司记录 ${feishuRecordId}` });
     }
 
     const queued = queuedJobs.length > 0;
@@ -705,8 +682,10 @@ export class MarketingService {
             results.push({ id: job.id, status: 'waiting_for_review', reason: 'feishu_review_pending' });
             continue;
           }
+          const reviewedEmails = String(review.contactEmail || '')
+            .toLowerCase().split(/[;,，\n]+/).map((item) => item.trim()).filter(Boolean);
           if ((review.customerId && review.customerId !== job.customerId) ||
-              (review.contactEmail && review.contactEmail.toLowerCase() !== job.email.toLowerCase())) {
+              (reviewedEmails.length && !reviewedEmails.includes(job.email.toLowerCase()))) {
             this.marketing.markCancelled(job.id, 'Feishu review record does not match recipient');
             results.push({ id: job.id, status: 'cancelled', reason: 'feishu_record_mismatch' });
             continue;

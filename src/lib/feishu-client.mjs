@@ -55,7 +55,9 @@ function websiteLink(value) {
 }
 
 function compactList(values) {
-  return [...new Set((values || []).map((value) => fieldText(value).trim()).filter(Boolean))].join('; ');
+  const items = (values || []).flatMap((value) =>
+    fieldText(value).split(/[;；\n]+/).map((item) => item.trim()).filter(Boolean));
+  return [...new Set(items)].join('; ');
 }
 
 function researchContacts(enrichment, fallback = []) {
@@ -188,6 +190,24 @@ function normalizeTimestamp(value) {
 
 function recordTimestamp(record) {
   return Number(record.last_modified_time || record.created_time || 0);
+}
+
+function companyRecordScore(record) {
+  const fields = record.fields || {};
+  const notes = fieldText(fields['备注']);
+  const screeningResult = fieldText(fields['筛选结果']);
+  let score = 0;
+  if (notes.includes('记录类型: Apollo背调审计')) score += 100;
+  if (screeningResult) score += 30;
+  if (fieldText(fields['联系人邮箱'])) score += 10;
+  if (fieldText(fields['客户画像'])) score += 5;
+  return score;
+}
+
+export function chooseCanonicalCompanyRecord(records = []) {
+  return [...records].sort((left, right) =>
+    companyRecordScore(right) - companyRecordScore(left) ||
+    recordTimestamp(right) - recordTimestamp(left))[0] || null;
 }
 
 export function normalizeDraftRecord(record) {
@@ -357,17 +377,7 @@ export class FeishuClient {
     const safeLimit = Number.isFinite(parsedLimit)
       ? Math.min(Math.max(parsedLimit, 1), MAX_DRAFT_LIMIT)
       : DEFAULT_DRAFT_LIMIT;
-    const records = [];
-    let pageToken = '';
-
-    do {
-      const query = new URLSearchParams({ page_size: '100' });
-      if (pageToken) query.set('page_token', pageToken);
-      const data = await this.request(this.tablePath(`/records?${query}`));
-      const page = data.data || {};
-      records.push(...(page.items || []));
-      pageToken = page.has_more && page.page_token ? page.page_token : '';
-    } while (pageToken);
+    const records = await this.listRawRecords();
 
     const items = records
       .sort((left, right) => recordTimestamp(right) - recordTimestamp(left))
@@ -378,6 +388,39 @@ export class FeishuClient {
       items,
       summary: summarizeDraftRecords(items),
     };
+  }
+
+  async listRawRecords() {
+    const records = [];
+    let pageToken = '';
+    do {
+      const query = new URLSearchParams({ page_size: '100' });
+      if (pageToken) query.set('page_token', pageToken);
+      const data = await this.request(this.tablePath(`/records?${query}`));
+      const page = data.data || {};
+      records.push(...(page.items || []));
+      pageToken = page.has_more && page.page_token ? page.page_token : '';
+    } while (pageToken);
+    return records;
+  }
+
+  async findCompanyRecords(customerId) {
+    const id = fieldText(customerId).trim();
+    if (!id) return [];
+    const data = await this.request(this.tablePath('/records/search?page_size=100'), {
+      method: 'POST',
+      body: {
+        filter: {
+          conjunction: 'and',
+          conditions: [{ field_name: '孚盟客户ID', operator: 'is', value: [id] }],
+        },
+      },
+    });
+    return data.data?.items || [];
+  }
+
+  async findCompanyRecord(customerId) {
+    return chooseCanonicalCompanyRecord(await this.findCompanyRecords(customerId));
   }
 
   async getDraftRecord(recordId) {
@@ -397,6 +440,15 @@ export class FeishuClient {
       body: { fields },
     });
     return data.data?.record || data.data;
+  }
+
+  async deleteRecord(recordId) {
+    const id = String(recordId || '').trim();
+    if (!id) throw new AppError('飞书记录 ID 不能为空', { status: 400, code: 'FEISHU_RECORD_INVALID' });
+    const data = await this.request(this.tablePath(`/records/${encodeURIComponent(id)}`), {
+      method: 'DELETE',
+    });
+    return data.data || data;
   }
 
   async updateSendStatus(recordId, { status, sentAt = new Date(), reason = '' } = {}) {
@@ -433,6 +485,11 @@ export class FeishuClient {
       备注: buildResearchNotes({ customer, contacts, screeningResult: '背调中' }),
     };
     const filtered = Object.fromEntries(Object.entries(recordFields).filter(([name]) => names.has(name)));
+    const existing = await this.findCompanyRecord(customer.id);
+    if (existing) {
+      await this.updateDraftRecord(existing.record_id || existing.id, filtered);
+      return { ...existing, record_id: existing.record_id || existing.id };
+    }
     const data = await this.request(this.tablePath('/records'), {
       method: 'POST', body: { fields: filtered },
     });
@@ -462,6 +519,7 @@ export class FeishuClient {
       organization.employeeCount ? `${organization.employeeCount} employees` : '',
       organization.country,
     ].filter(Boolean).join(' | ') || `Apollo状态：${enrichment?.status || 'unknown'}`;
+    const queued = screeningResult === '已进入营销队列';
     const recordFields = {
       公司名: customer.companyName,
       孚盟客户ID: customer.id,
@@ -473,8 +531,10 @@ export class FeishuClient {
       ...(website ? { 官网: { link: website, text: normalizeDomain(customer.website || organization.website || organization.domain) } } : {}),
       客户画像: profile,
       AI推荐产品: (draft?.recommendedProducts || []).map((item) => `${item.name}: ${item.reason}`).join('\n'),
-      人工审核状态: state.label,
-      是否允许发送: '否',
+      AI邮件主题: draft?.emailSubject || '',
+      AI邮件正文: draft?.emailBody || '',
+      人工审核状态: queued && this.config.sendApprovalRequired ? '待审核' : state.label,
+      是否允许发送: queued && !this.config.sendApprovalRequired ? '是' : '否',
       筛选结果: screeningResult || state.label,
       排除原因: exclusionReason,
       下一步动作: state.next,
@@ -548,11 +608,28 @@ export class FeishuClient {
       AI推荐产品: recommendedProducts,
       AI邮件主题: draft.emailSubject,
       AI邮件正文: draft.emailBody,
-      人工审核状态: '待审核',
-      是否允许发送: '否',
+      人工审核状态: this.config.sendApprovalRequired ? '待审核' : '背调完成·精准',
+      是否允许发送: this.config.sendApprovalRequired ? '否' : '是',
+      筛选结果: '已进入营销队列',
+      排除原因: '',
+      下一步动作: '等待定时发送',
       备注: notes,
     };
-
+    const existing = await this.findCompanyRecord(customer.id);
+    if (existing) {
+      const existingFields = existing.fields || {};
+      const merged = {
+        ...recordFields,
+        孚盟联系人ID: compactList([fieldText(existingFields['孚盟联系人ID']), contact.id]),
+        联系人姓名: compactList([fieldText(existingFields['联系人姓名']), contact.name]),
+        联系人邮箱: compactList([fieldText(existingFields['联系人邮箱']), contact.email]),
+        备注: fieldText(existingFields['备注']).includes('记录类型: Apollo背调审计')
+          ? `${fieldText(existingFields['备注'])}\n\n首封邮件草稿已更新: ${new Date().toISOString()}`
+          : notes,
+      };
+      await this.updateDraftRecord(existing.record_id || existing.id, merged);
+      return { ...existing, record_id: existing.record_id || existing.id };
+    }
     const data = await this.request(this.tablePath('/records'), {
       method: 'POST',
       body: { fields: recordFields },

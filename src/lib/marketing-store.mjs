@@ -389,6 +389,20 @@ export class MarketingStore {
     return this.getJob(id);
   }
 
+  relinkCompanyFeishuRecord(customerId, recordId) {
+    const id = clean(customerId);
+    const target = clean(recordId);
+    if (!id || !target) return { jobs: 0, enrichments: 0 };
+    const jobs = this.db.prepare(`
+      UPDATE marketing_jobs SET feishu_record_id = ?, updated_at = ? WHERE customer_id = ?
+    `).run(target, new Date().toISOString(), id);
+    const enrichments = this.db.prepare(`
+      UPDATE enrichment_runs SET feishu_record_id = ?, feishu_sync_status = 'synced', feishu_sync_error = ''
+      WHERE customer_id = ?
+    `).run(target, id);
+    return { jobs: Number(jobs.changes || 0), enrichments: Number(enrichments.changes || 0) };
+  }
+
   addEvent(jobId, event, detail = '') {
     this.db.prepare('INSERT INTO marketing_events(job_id, event, detail, created_at) VALUES (?, ?, ?, ?)')
       .run(clean(jobId), clean(event), clean(detail), new Date().toISOString());

@@ -4,9 +4,19 @@ import {
   FeishuClient,
   FOLLOWUP_FIELDS,
   RESEARCH_AUDIT_FIELDS,
+  chooseCanonicalCompanyRecord,
   normalizeDraftRecord,
   summarizeDraftRecords,
 } from '../src/lib/feishu-client.mjs';
+
+test('canonical company record prefers a completed research audit over contact draft rows', () => {
+  const record = chooseCanonicalCompanyRecord([
+    { record_id: 'draft-1', last_modified_time: '3', fields: { 备注: '客户编号: C1', 筛选结果: '' } },
+    { record_id: 'research-old', last_modified_time: '1', fields: { 备注: '记录类型: Apollo背调审计', 筛选结果: '' } },
+    { record_id: 'research-final', last_modified_time: '2', fields: { 备注: '记录类型: Apollo背调审计', 筛选结果: '已进入营销队列' } },
+  ]);
+  assert.equal(record.record_id, 'research-final');
+});
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), { status });
@@ -69,7 +79,7 @@ test('Feishu schema check is read-only and accepts the existing review table', a
   assert.deepEqual(calls.map((call) => call.method), ['POST', 'GET']);
 });
 
-test('Feishu draft record maps to the existing field names and keeps sending disabled', async () => {
+test('Feishu draft record maps to the existing field names and keeps approval enabled', async () => {
   let recordBody;
   const client = new FeishuClient(
     {
@@ -78,6 +88,7 @@ test('Feishu draft record maps to the existing field names and keeps sending dis
       appSecret: 'secret',
       appToken: 'base',
       tableId: 'table',
+      sendApprovalRequired: true,
     },
     {
       fetchImpl: async (url, options) => {
@@ -86,6 +97,9 @@ test('Feishu draft record maps to the existing field names and keeps sending dis
         }
         if (options.method === 'GET') {
           return jsonResponse({ code: 0, data: { items: makeFields() } });
+        }
+        if (url.includes('/records/search')) {
+          return jsonResponse({ code: 0, data: { items: [] } });
         }
         recordBody = JSON.parse(options.body);
         return jsonResponse({ code: 0, data: { record: { record_id: 'rec1' } } });
@@ -136,6 +150,7 @@ test('Feishu research audit is created before Apollo and updated with all usable
     { fetchImpl: async (url, options) => {
       if (url.includes('/auth/v3/')) return jsonResponse({ code: 0, tenant_access_token: 'token', expire: 7200 });
       if (options.method === 'GET') return jsonResponse({ code: 0, data: { items: [...makeFields(), { field_name: '下一步动作', type: 1 }] } });
+      if (url.includes('/records/search')) return jsonResponse({ code: 0, data: { items: [] } });
       bodies.push(JSON.parse(options.body));
       return jsonResponse({ code: 0, data: { record: { record_id: 'research-1' } } });
     } },
@@ -169,6 +184,50 @@ test('Feishu research audit is created before Apollo and updated with all usable
   assert.match(bodies[1].fields['备注'], /官网直接出现MEAN WELL: 是/);
   assert.equal(bodies[1].fields['筛选结果'], '已进入营销队列');
   assert.equal(bodies[1].fields['排除原因'], '');
+});
+
+test('Feishu reuses one company record and merges individual contact values without duplicates', async () => {
+  let updateBody;
+  const existing = {
+    record_id: 'company-1',
+    fields: {
+      '孚盟客户ID': 'cust1',
+      '孚盟联系人ID': 'contact1; contact2',
+      '联系人姓名': 'Anika; Raj',
+      '联系人邮箱': 'anika@example.com; raj@example.com',
+      '备注': '记录类型: Apollo背调审计',
+    },
+  };
+  const client = new FeishuClient(
+    {
+      baseUrl: 'https://feishu.example', appId: 'app', appSecret: 'secret',
+      appToken: 'base', tableId: 'table', sendApprovalRequired: false,
+    },
+    { fetchImpl: async (url, options) => {
+      if (url.includes('/auth/v3/')) return jsonResponse({ code: 0, tenant_access_token: 'token', expire: 7200 });
+      if (options.method === 'GET') return jsonResponse({ code: 0, data: { items: makeFields() } });
+      if (url.includes('/records/search')) return jsonResponse({ code: 0, data: { items: [existing] } });
+      updateBody = JSON.parse(options.body);
+      return jsonResponse({ code: 0, data: { record: existing } });
+    } },
+  );
+
+  const record = await client.createDraftRecord({
+    customer: { id: 'cust1', companyName: 'Example Power', website: 'example.com', country: 'India' },
+    contact: { id: 'contact2', name: 'Raj', email: 'raj@example.com', jobRole: 'Buyer' },
+    draft: {
+      qualified: true, qualificationReason: 'Relevant distributor', country: 'India', industry: 'Industrial',
+      customerType: 'distributor', customerProfile: 'Industrial distributor', painPoints: [],
+      recommendedProducts: [], emailSubject: 'Power supply support', emailBody: 'Hello',
+      personalizationNotes: [], riskFlags: [], compliance: { approved: true, issues: [] }, debug: {},
+    },
+  });
+
+  assert.equal(record.record_id, 'company-1');
+  assert.equal(updateBody.fields['孚盟联系人ID'], 'contact1; contact2');
+  assert.equal(updateBody.fields['联系人姓名'], 'Anika; Raj');
+  assert.equal(updateBody.fields['联系人邮箱'], 'anika@example.com; raj@example.com');
+  assert.equal(updateBody.fields['是否允许发送'], '是');
 });
 
 test('Feishu draft record normalization handles rich field values', () => {

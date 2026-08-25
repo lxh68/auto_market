@@ -19,6 +19,11 @@ export const FOLLOWUP_FIELDS = [
   '备注',
 ];
 
+export const RESEARCH_AUDIT_FIELDS = [
+  { field_name: '筛选结果', type: 1 },
+  { field_name: '排除原因', type: 1 },
+];
+
 const DEFAULT_DRAFT_LIMIT = 50;
 const MAX_DRAFT_LIMIT = 200;
 
@@ -93,7 +98,16 @@ function researchState(enrichment, decision) {
   return { label: 'Apollo已完成·待AI判断', next: '读取官网并判断客户匹配度' };
 }
 
-function buildResearchNotes({ customer, enrichment, contacts, websiteEvidence, decision, contactOutcomes }) {
+function buildResearchNotes({
+  customer,
+  enrichment,
+  contacts,
+  websiteEvidence,
+  decision,
+  contactOutcomes,
+  screeningResult,
+  exclusionReason,
+}) {
   const organization = enrichment?.organization || {};
   const people = researchContacts(enrichment, contacts);
   const organizationLines = [
@@ -149,6 +163,8 @@ function buildResearchNotes({ customer, enrichment, contacts, websiteEvidence, d
     `孚盟回填: ${changes}`,
     ...evidence,
     `AI公司判断: ${decision ? `${decision.qualified === true ? '精准' : decision.qualified === false ? '不精准' : '证据不足'} - ${decision.reason || '-'}` : '待判断'}`,
+    `筛选结果: ${screeningResult || '背调中'}`,
+    `排除原因: ${exclusionReason || '未排除'}`,
     ...(outcomes.length ? ['联系人处理结果:', ...outcomes] : []),
     `错误: ${enrichment?.error || '-'}`,
     `更新时间: ${new Date().toISOString()}`,
@@ -193,6 +209,8 @@ export function normalizeDraftRecord(record) {
     emailBody: fieldText(fields['AI邮件正文']),
     reviewStatus,
     allowedToSend: isAllowedToSend(fields['是否允许发送']),
+    screeningResult: fieldText(fields['筛选结果']),
+    exclusionReason: fieldText(fields['排除原因']),
     notes: fieldText(fields['备注']),
     createdAt: normalizeTimestamp(record.created_time),
     updatedAt: normalizeTimestamp(record.last_modified_time),
@@ -297,6 +315,25 @@ export class FeishuClient {
     return this.fieldsCache;
   }
 
+  async ensureResearchAuditFields() {
+    const existing = await this.listFields();
+    const names = new Set(existing.map((field) => field.field_name));
+    const created = [];
+    for (const definition of RESEARCH_AUDIT_FIELDS) {
+      if (names.has(definition.field_name)) continue;
+      await this.request(this.tablePath('/fields'), {
+        method: 'POST',
+        body: definition,
+      });
+      created.push(definition.field_name);
+    }
+    if (created.length) {
+      this.fieldsCache = null;
+      this.fieldsCacheExpiresAt = 0;
+    }
+    return { created, fields: created.length ? await this.listFields() : existing };
+  }
+
   async checkDraftFields() {
     const existing = await this.listFields();
     const names = new Set(existing.map((field) => field.field_name));
@@ -377,7 +414,7 @@ export class FeishuClient {
   }
 
   async createResearchRecord({ customer, contacts = [] }) {
-    const fieldDefinitions = await this.listFields();
+    const { fields: fieldDefinitions } = await this.ensureResearchAuditFields();
     const names = new Set(fieldDefinitions.map((field) => field.field_name));
     const website = websiteLink(customer.website);
     const recordFields = {
@@ -390,8 +427,10 @@ export class FeishuClient {
       客户画像: 'Apollo 背调已建档，等待返回公司与联系人信息。',
       人工审核状态: '背调中',
       是否允许发送: '否',
+      筛选结果: '背调中',
+      排除原因: '',
       下一步动作: '等待 Apollo 返回',
-      备注: buildResearchNotes({ customer, contacts }),
+      备注: buildResearchNotes({ customer, contacts, screeningResult: '背调中' }),
     };
     const filtered = Object.fromEntries(Object.entries(recordFields).filter(([name]) => names.has(name)));
     const data = await this.request(this.tablePath('/records'), {
@@ -408,8 +447,10 @@ export class FeishuClient {
     decision,
     draft,
     contactOutcomes = [],
+    screeningResult = '',
+    exclusionReason = '',
   }) {
-    const fieldDefinitions = await this.listFields();
+    const { fields: fieldDefinitions } = await this.ensureResearchAuditFields();
     const names = new Set(fieldDefinitions.map((field) => field.field_name));
     const people = researchContacts(enrichment, contacts);
     const organization = enrichment?.organization || {};
@@ -434,11 +475,36 @@ export class FeishuClient {
       AI推荐产品: (draft?.recommendedProducts || []).map((item) => `${item.name}: ${item.reason}`).join('\n'),
       人工审核状态: state.label,
       是否允许发送: '否',
+      筛选结果: screeningResult || state.label,
+      排除原因: exclusionReason,
       下一步动作: state.next,
-      备注: buildResearchNotes({ customer, enrichment, contacts, websiteEvidence, decision, contactOutcomes }),
+      备注: buildResearchNotes({
+        customer,
+        enrichment,
+        contacts,
+        websiteEvidence,
+        decision,
+        contactOutcomes,
+        screeningResult: screeningResult || state.label,
+        exclusionReason,
+      }),
     };
     const filtered = Object.fromEntries(Object.entries(recordFields).filter(([name]) => names.has(name)));
     return this.updateDraftRecord(recordId, filtered);
+  }
+
+  async updateScreeningOutcome(recordId, { screeningResult, exclusionReason = '', nextAction = '' }) {
+    const { fields: fieldDefinitions } = await this.ensureResearchAuditFields();
+    const names = new Set(fieldDefinitions.map((field) => field.field_name));
+    const fields = {
+      筛选结果: screeningResult,
+      排除原因: exclusionReason,
+      ...(nextAction ? { 下一步动作: nextAction } : {}),
+    };
+    return this.updateDraftRecord(
+      recordId,
+      Object.fromEntries(Object.entries(fields).filter(([name]) => names.has(name))),
+    );
   }
 
   async createDraftRecord({ customer, contact, draft }) {

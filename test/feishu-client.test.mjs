@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   FeishuClient,
   FOLLOWUP_FIELDS,
+  RESEARCH_AUDIT_FIELDS,
   normalizeDraftRecord,
   summarizeDraftRecords,
 } from '../src/lib/feishu-client.mjs';
@@ -12,12 +13,34 @@ function jsonResponse(body, status = 200) {
 }
 
 function makeFields() {
-  return FOLLOWUP_FIELDS.map((fieldName) => ({
+  return [...FOLLOWUP_FIELDS, ...RESEARCH_AUDIT_FIELDS.map((field) => field.field_name)].map((fieldName) => ({
     field_name: fieldName,
     type: fieldName === '官网' ? 15 : 1,
     is_primary: fieldName === '公司名',
   }));
 }
+
+test('Feishu creates missing screening audit fields once', async () => {
+  const created = [];
+  let fields = makeFields().filter((field) => !RESEARCH_AUDIT_FIELDS.some((item) => item.field_name === field.field_name));
+  const client = new FeishuClient(
+    { baseUrl: 'https://feishu.example', appId: 'app', appSecret: 'secret', appToken: 'base', tableId: 'table' },
+    { fetchImpl: async (url, options) => {
+      if (url.includes('/auth/v3/')) return jsonResponse({ code: 0, tenant_access_token: 'token', expire: 7200 });
+      if (options.method === 'GET') return jsonResponse({ code: 0, data: { items: fields } });
+      const body = JSON.parse(options.body);
+      created.push(body.field_name);
+      fields = [...fields, body];
+      return jsonResponse({ code: 0, data: { field: body } });
+    } },
+  );
+
+  const result = await client.ensureResearchAuditFields();
+
+  assert.deepEqual(created, ['筛选结果', '排除原因']);
+  assert.deepEqual(result.created, ['筛选结果', '排除原因']);
+  assert.ok(result.fields.some((field) => field.field_name === '排除原因'));
+});
 
 test('Feishu schema check is read-only and accepts the existing review table', async () => {
   const calls = [];
@@ -134,6 +157,8 @@ test('Feishu research audit is created before Apollo and updated with all usable
     },
     websiteEvidence: { status: 'fetched', title: 'Industrial Controls', description: 'Automation', signals: { meanWellMentioned: true, matchedTerms: ['mean well'] } },
     decision: { qualified: true, reason: 'Official website lists MEAN WELL products.' },
+    screeningResult: '已进入营销队列',
+    exclusionReason: '',
   });
 
   assert.equal(bodies[0].fields['人工审核状态'], '背调中');
@@ -142,6 +167,8 @@ test('Feishu research audit is created before Apollo and updated with all usable
   assert.match(bodies[1].fields['备注'], /buyer@industrial\.example/);
   assert.match(bodies[1].fields['备注'], /孚盟回填=失败: 联系人昵称字段不能为空/);
   assert.match(bodies[1].fields['备注'], /官网直接出现MEAN WELL: 是/);
+  assert.equal(bodies[1].fields['筛选结果'], '已进入营销队列');
+  assert.equal(bodies[1].fields['排除原因'], '');
 });
 
 test('Feishu draft record normalization handles rich field values', () => {
@@ -158,6 +185,8 @@ test('Feishu draft record normalization handles rich field values', () => {
       AI邮件正文: [{ text: 'First line.\n' }, { text: 'Second line.' }],
       人工审核状态: { text: '已批准' },
       是否允许发送: [{ text: '是' }],
+      筛选结果: '已排除·证据不足',
+      排除原因: '官网证据不足',
     },
   });
 
@@ -169,6 +198,8 @@ test('Feishu draft record normalization handles rich field values', () => {
   assert.equal(item.emailBody, 'First line.\nSecond line.');
   assert.equal(item.reviewStatus, '已批准');
   assert.equal(item.allowedToSend, true);
+  assert.equal(item.screeningResult, '已排除·证据不足');
+  assert.equal(item.exclusionReason, '官网证据不足');
   assert.equal(item.createdAt, '2025-08-14T16:00:00.000Z');
   assert.equal(item.updatedAt, '2025-08-15T16:00:00.000Z');
 });

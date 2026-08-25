@@ -17,6 +17,7 @@
     "smoke:apollo": "node scripts/apollo-smoke-test.mjs",
     "pilot:10": "node scripts/run-validation-pilot.mjs",
     "pilot:audit": "node scripts/audit-validation-run.mjs",
+    "feishu:backfill-screening": "node scripts/backfill-screening-outcomes.mjs",
     "preflight": "node scripts/preflight.mjs",
     "n8n:validate": "node scripts/validate-n8n-workflows.mjs",
     "n8n:prepare-import": "node scripts/prepare-n8n-import.mjs",

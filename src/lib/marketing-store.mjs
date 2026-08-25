@@ -252,9 +252,18 @@ export class MarketingStore {
     };
   }
 
-  recordExclusion({ customerId, companyName, country = '', contactEmail = '', reasonCode, reason, details = {} }) {
-    const createdAt = new Date().toISOString();
-    const date = createdAt.slice(0, 10);
+  recordExclusion({
+    customerId,
+    companyName,
+    country = '',
+    contactEmail = '',
+    reasonCode,
+    reason,
+    details = {},
+    createdAt = new Date().toISOString(),
+  }) {
+    const normalizedCreatedAt = new Date(createdAt).toISOString();
+    const date = normalizedCreatedAt.slice(0, 10);
     const dedupeKey = crypto.createHash('sha256')
       .update([date, clean(customerId), clean(contactEmail).toLowerCase(), clean(reasonCode)].join('|'))
       .digest('hex');
@@ -264,12 +273,33 @@ export class MarketingStore {
         id, dedupe_key, customer_id, company_name, country, contact_email,
         reason_code, reason, details_json, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(dedupe_key) DO NOTHING
+      ON CONFLICT(dedupe_key) DO UPDATE SET
+        company_name = excluded.company_name,
+        country = excluded.country,
+        reason = excluded.reason,
+        details_json = excluded.details_json,
+        resolved_at = '',
+        resolution = ''
     `).run(
       id, dedupeKey, clean(customerId), clean(companyName), clean(country), email(contactEmail),
-      clean(reasonCode), clean(reason), JSON.stringify(details || {}), createdAt,
+      clean(reasonCode), clean(reason), JSON.stringify(details || {}), normalizedCreatedAt,
     );
-    return { id, createdAt, dedupeKey };
+    return { id, createdAt: normalizedCreatedAt, dedupeKey };
+  }
+
+  getCustomerJobSummary(customerId) {
+    const row = this.db.prepare(`
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN status IN ('queued', 'retry', 'processing', 'sent') THEN 1 ELSE 0 END) AS active,
+        SUM(CASE WHEN status = 'sent' THEN 1 ELSE 0 END) AS sent
+      FROM marketing_jobs WHERE customer_id = ?
+    `).get(clean(customerId));
+    return {
+      total: Number(row.total || 0),
+      active: Number(row.active || 0),
+      sent: Number(row.sent || 0),
+    };
   }
 
   resolveCompanyExclusions(customerId, resolution = '公司重新核验为精准客户') {

@@ -26,6 +26,52 @@ function recordExclusion(marketing, customer, candidate, reasonCode, reason, det
   });
 }
 
+function decisionReason(decision) {
+  return clean(decision?.reason) || '未提供具体判断依据';
+}
+
+export function screeningOutcome({ enrichment, decision }) {
+  if (enrichment?.status === 'failed') {
+    return {
+      result: '已排除',
+      code: 'research_failed',
+      reason: `Apollo 背调失败：${clean(enrichment.error) || '未知错误'}`,
+    };
+  }
+  if (decision?.qualified === false) {
+    return {
+      result: '已排除',
+      code: 'not_precise',
+      reason: `非精准客户：${decisionReason(decision)}`,
+    };
+  }
+  if (decision?.qualified !== true) {
+    const analysisFailed = decision?.source === 'analysis_error';
+    return {
+      result: '已排除',
+      code: analysisFailed ? 'analysis_failed' : 'qualification_uncertain',
+      reason: analysisFailed
+        ? `AI 公司判断失败，暂不营销：${decisionReason(decision)}`
+        : `背调证据不足，暂不营销：${decisionReason(decision)}`,
+    };
+  }
+  if (enrichment?.status === 'company_mismatch') {
+    return {
+      result: '已排除',
+      code: 'company_mismatch',
+      reason: `客户业务精准，但 Apollo 未匹配到正确公司及已验证关键联系人，暂不营销。${decisionReason(decision)}`,
+    };
+  }
+  if (enrichment?.status !== 'enriched') {
+    return {
+      result: '已排除',
+      code: clean(enrichment?.status) || 'contact_not_found',
+      reason: `客户业务精准，但 Apollo 未找到可用关键联系人，暂不营销。${decisionReason(decision)}`,
+    };
+  }
+  return { result: '联系人与邮件质检中', code: '', reason: '' };
+}
+
 function recordId(record) {
   return record?.record_id || record?.recordId || record?.id || '';
 }
@@ -227,6 +273,7 @@ export class MarketingService {
     try {
       researchRecord = await this.feishu.createResearchRecord({ customer, contacts });
     } catch (error) {
+      recordExclusion(this.marketing, customer, null, 'feishu_create_failed', `飞书背调建档失败，未调用 Apollo：${error.message}`);
       throw new AppError(`飞书背调建档失败，未调用 Apollo：${error.message}`, {
         status: 502,
         code: 'FEISHU_RESEARCH_CREATE_FAILED',
@@ -234,6 +281,7 @@ export class MarketingService {
     }
     const researchRecordId = recordId(researchRecord);
     if (!researchRecordId) {
+      recordExclusion(this.marketing, customer, null, 'feishu_record_missing', '飞书背调建档未返回记录 ID，未调用 Apollo。');
       throw new AppError('飞书背调建档未返回记录 ID，未调用 Apollo', {
         status: 502,
         code: 'FEISHU_RESEARCH_RECORD_ID_MISSING',
@@ -245,8 +293,15 @@ export class MarketingService {
       enrichment = await this.enrichment.enrich(customer, contacts);
     } catch (error) {
       const failed = { status: 'failed', customer, confidence: 0, changes: [], error: error.message };
+      const outcome = screeningOutcome({ enrichment: failed });
       try {
-        await this.feishu.updateResearchRecord(researchRecordId, { customer, contacts, enrichment: failed });
+        await this.feishu.updateResearchRecord(researchRecordId, {
+          customer,
+          contacts,
+          enrichment: failed,
+          screeningResult: outcome.result,
+          exclusionReason: outcome.reason,
+        });
         this.marketing.attachEnrichmentFeishuRecord?.(error.enrichmentRunId, {
           recordId: researchRecordId, status: 'synced',
         });
@@ -255,6 +310,7 @@ export class MarketingService {
           recordId: researchRecordId, status: 'failed', error: syncError.message,
         });
       }
+      recordExclusion(this.marketing, customer, null, outcome.code, outcome.reason, { error: error.message });
       throw error;
     }
     this.marketing.attachEnrichmentFeishuRecord?.(enrichment.runId, {
@@ -306,6 +362,7 @@ export class MarketingService {
         ? { ...firstBundle.draft, qualified: true, qualificationReason: decision.reason }
         : firstBundle.draft
       : undefined;
+    const preliminaryOutcome = screeningOutcome({ enrichment, decision });
     try {
       await this.feishu.updateResearchRecord(researchRecordId, {
         customer: assessedCustomer,
@@ -314,6 +371,8 @@ export class MarketingService {
         websiteEvidence,
         decision,
         draft: firstDraft,
+        screeningResult: preliminaryOutcome.result,
+        exclusionReason: preliminaryOutcome.reason,
       });
       this.marketing.attachEnrichmentFeishuRecord?.(enrichment.runId, {
         recordId: researchRecordId, status: 'synced',
@@ -322,6 +381,13 @@ export class MarketingService {
       this.marketing.attachEnrichmentFeishuRecord?.(enrichment.runId, {
         recordId: researchRecordId, status: 'failed', error: error.message,
       });
+      recordExclusion(
+        this.marketing,
+        customer,
+        null,
+        'feishu_update_failed',
+        `Apollo 已完成，但飞书背调更新失败：${error.message}`,
+      );
       throw new AppError(`Apollo 已完成，但飞书背调更新失败：${error.message}`, {
         status: 502,
         code: 'FEISHU_RESEARCH_UPDATE_FAILED',
@@ -329,7 +395,7 @@ export class MarketingService {
     }
 
     if (decision.qualified === false) {
-      recordExclusion(this.marketing, customer, null, 'not_precise', '官网背调后判断该公司不是精准客户', {
+      recordExclusion(this.marketing, customer, null, preliminaryOutcome.code, preliminaryOutcome.reason, {
         qualificationReason: decision.reason,
         website: websiteEvidence?.finalUrl || assessedCustomer.website,
         matchedTerms: websiteEvidence?.signals?.matchedTerms || [],
@@ -344,6 +410,10 @@ export class MarketingService {
       };
     }
     if (decision.qualified !== true) {
+      recordExclusion(this.marketing, customer, null, preliminaryOutcome.code, preliminaryOutcome.reason, {
+        qualificationReason: decision.reason,
+        website: websiteEvidence?.finalUrl || assessedCustomer.website,
+      });
       return {
         queued: false,
         reason: decision.source === 'analysis_error' ? 'analysis_failed' : 'qualification_uncertain',
@@ -356,6 +426,28 @@ export class MarketingService {
 
     this.marketing.resolveCompanyExclusions?.(customer.id, decision.reason);
     if (enrichment.status !== 'enriched' || !candidates.length) {
+      const outcome = enrichment.status !== 'enriched'
+        ? preliminaryOutcome
+        : {
+            result: '已排除',
+            code: 'contact_not_found',
+            reason: '客户业务精准，但未找到可用联系人邮箱，暂不营销。',
+          };
+      recordExclusion(this.marketing, customer, null, outcome.code, outcome.reason, {
+        qualificationReason: decision.reason,
+      });
+      if (outcome.reason !== preliminaryOutcome.reason) {
+        await this.feishu.updateResearchRecord(researchRecordId, {
+          customer: assessedCustomer,
+          contacts,
+          enrichment,
+          websiteEvidence,
+          decision,
+          draft: firstDraft,
+          screeningResult: outcome.result,
+          exclusionReason: outcome.reason,
+        });
+      }
       return {
         queued: false,
         reason: enrichment.status,
@@ -388,16 +480,24 @@ export class MarketingService {
         changes: candidate.changes,
         writebackApplied: candidate.writebackApplied,
       };
-      const bundle = index === 0
-        ? { ...(firstBundle || {}), draft: firstDraft }
-        : await this.drafts.generateFromData({
-            customer: assessedCustomer,
-            contact: candidate.contact,
-            researchWebsite,
-            websiteEvidence,
-            qualificationDecision: decision,
-            organizationEvidence: enrichment.organization,
-          });
+      let bundle;
+      try {
+        bundle = index === 0
+          ? { ...(firstBundle || {}), draft: firstDraft }
+          : await this.drafts.generateFromData({
+              customer: assessedCustomer,
+              contact: candidate.contact,
+              researchWebsite,
+              websiteEvidence,
+              qualificationDecision: decision,
+              organizationEvidence: enrichment.organization,
+            });
+      } catch (error) {
+        const reason = `AI 邮件生成失败：${error.message}`;
+        excluded.push({ candidate, reason: 'draft_generation_failed' });
+        contactOutcomes.push({ email: candidate.contact.email, status: '未入队', reason });
+        continue;
+      }
       const quality = draftQuality({
         enrichment: candidateEnrichment,
         draft: bundle.draft,
@@ -471,6 +571,18 @@ export class MarketingService {
       contactOutcomes.push({ email: candidate.contact.email, status: '已排队', reason: `飞书邮件记录 ${feishuRecordId}` });
     }
 
+    const queued = queuedJobs.length > 0;
+    const finalExclusionReason = queued
+      ? ''
+      : `未找到通过联系人、邮箱和邮件质检的收件人：${[
+          ...new Set(contactOutcomes.map((item) => item.reason).filter(Boolean)),
+        ].join('；') || '无可用联系人'}`;
+    if (!queued) {
+      recordExclusion(this.marketing, customer, null, 'contact_quality_failed', finalExclusionReason, {
+        contactOutcomes,
+        qualificationReason: decision.reason,
+      });
+    }
     await this.feishu.updateResearchRecord(researchRecordId, {
       customer: assessedCustomer,
       contacts,
@@ -479,6 +591,8 @@ export class MarketingService {
       decision,
       draft: firstDraft,
       contactOutcomes,
+      screeningResult: queued ? '已进入营销队列' : '已排除',
+      exclusionReason: finalExclusionReason,
     });
     return {
       queued: queuedJobs.length > 0,

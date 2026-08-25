@@ -92,10 +92,22 @@ test('daily exclusions are counted and returned with company details', (t) => {
   assert.equal(dashboard.summary.excludedToday, 1);
   assert.equal(dashboard.exclusions[0].companyName, 'Not Precise Ltd');
   assert.equal(dashboard.exclusions[0].reasonCode, 'company_mismatch');
+  store.recordExclusion({
+    customerId: 'customer-1', companyName: 'Not Precise Ltd', country: 'India',
+    reasonCode: 'company_mismatch', reason: '官网确认为财务 SaaS，与电源无直接匹配',
+  });
+  assert.equal(store.getDashboard().exclusions[0].reason, '官网确认为财务 SaaS，与电源无直接匹配');
   store.resolveCompanyExclusions('customer-1', 'Official website confirms a direct fit');
   const resolved = store.getDashboard();
   assert.equal(resolved.summary.excludedToday, 0);
   assert.equal(resolved.exclusions.length, 0);
+});
+
+test('customer job summary distinguishes active queued work', (t) => {
+  const store = makeStore(t);
+  store.enqueue(input({ customerId: 'customer-summary', email: 'one@example.com' }));
+  const summary = store.getCustomerJobSummary('customer-summary');
+  assert.deepEqual(summary, { total: 1, active: 1, sent: 0 });
 });
 
 test('enrichment runs retain Feishu audit synchronization state', (t) => {

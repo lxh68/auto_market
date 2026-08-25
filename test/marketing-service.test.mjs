@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MarketingService, draftQuality, websiteDecision } from '../src/services/marketing-service.mjs';
+import {
+  MarketingService,
+  draftQuality,
+  screeningOutcome,
+  websiteDecision,
+} from '../src/services/marketing-service.mjs';
 
 function goodDraft() {
   return {
@@ -35,6 +40,25 @@ test('automatic draft quality requires verified recipient, applied write-back, a
   assert.ok(blocked.issues.some((issue) => issue.includes('占位符')));
   assert.ok(blocked.issues.some((issue) => issue.includes('回填孚盟')));
   assert.ok(blocked.issues.some((issue) => issue.includes('nickname is required')));
+});
+
+test('screening outcomes explain every company-level exclusion path', () => {
+  assert.deepEqual(
+    screeningOutcome({ enrichment: { status: 'failed', error: 'quota exceeded' } }),
+    { result: '已排除', code: 'research_failed', reason: 'Apollo 背调失败：quota exceeded' },
+  );
+  assert.match(
+    screeningOutcome({ enrichment: { status: 'enriched' }, decision: { qualified: false, reason: 'SaaS only' } }).reason,
+    /非精准客户.*SaaS only/,
+  );
+  assert.match(
+    screeningOutcome({ enrichment: { status: 'enriched' }, decision: { qualified: null, reason: '缺少官网' } }).reason,
+    /证据不足.*缺少官网/,
+  );
+  assert.match(
+    screeningOutcome({ enrichment: { status: 'company_mismatch' }, decision: { qualified: true, reason: '业务精准' } }).reason,
+    /Apollo 未匹配.*业务精准/,
+  );
 });
 
 test('website decision uses substantial website evidence even when AI requests review', () => {

@@ -104,7 +104,7 @@ select:focus, input:focus, textarea:focus { border-color: var(--green); box-shad
 select { min-height: 38px; padding: 7px 30px 7px 10px; }
 
 /* Dashboard */
-.metric-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); background: var(--line); border: 1px solid var(--line); border-radius: 6px; gap: 1px; overflow: hidden; }
+.metric-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); background: var(--line); border: 1px solid var(--line); border-radius: 6px; gap: 1px; overflow: hidden; }
 .metric-card { min-height: 126px; padding: 18px; background: var(--surface); }
 .metric-label { display: flex; align-items: center; justify-content: space-between; color: var(--ink-soft); font-size: 11px; font-weight: 600; }
 .metric-icon { width: 25px; height: 25px; display: grid; place-items: center; border-radius: 4px; font-size: 12px; font-style: normal; font-weight: 800; }
@@ -153,15 +153,17 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
 .status-dot.missing { background: #c17e24; box-shadow: 0 0 0 3px var(--amber-soft); }
 .status-item span:nth-child(2) { flex: 1; font-size: 11px; }
 .status-item small { color: var(--muted); font-size: 9px; }
-.exclusion-section { margin-top: 14px; padding: 19px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow-sm); }
-.exclusion-list { overflow: hidden; }
-.exclusion-row { display: grid; grid-template-columns: minmax(180px,.9fr) minmax(260px,1.6fr) 100px; align-items: center; gap: 16px; min-height: 58px; padding: 10px 4px; border-top: 1px solid var(--line); }
-.exclusion-row:first-child { border-top: 0; }
-.exclusion-company strong, .exclusion-company small { display: block; }
-.exclusion-company strong { overflow: hidden; color: var(--ink); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.exclusion-company small, .exclusion-row time { margin-top: 3px; color: var(--muted); font-size: 9px; }
-.exclusion-row p { margin: 0; color: var(--red); font-size: 10px; line-height: 1.45; }
-.exclusion-row time { text-align: right; font-variant-numeric: tabular-nums; }
+.screening-section { margin-top: 14px; padding: 19px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow-sm); }
+.screening-list { overflow: hidden; }
+.screening-row { display: grid; grid-template-columns: minmax(180px,.9fr) minmax(260px,1.6fr) 100px; align-items: center; gap: 16px; min-height: 58px; padding: 10px 4px; border-top: 1px solid var(--line); }
+.screening-row:first-child { border-top: 0; }
+.screening-company strong, .screening-company small { display: block; }
+.screening-company strong { overflow: hidden; color: var(--ink); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.screening-company small, .screening-row time { margin-top: 3px; color: var(--muted); font-size: 9px; }
+.screening-row p { margin: 0; font-size: 10px; line-height: 1.45; }
+.screening-row.pending p { color: #8a5c16; }
+.screening-row.excluded p { color: var(--red); }
+.screening-row time { text-align: right; font-variant-numeric: tabular-nums; }
 .safety-notice { display: grid; grid-template-columns: 30px minmax(0,1fr) auto; align-items: center; gap: 13px; margin-top: 14px; padding: 14px 17px; color: #654714; background: #fffbf3; border: 1px solid #eadab8; border-radius: 5px; }
 .notice-icon { width: 27px; height: 27px; display: grid; place-items: center; color: #fff; background: var(--amber); border-radius: 50%; font-size: 11px; font-weight: 800; }
 .safety-notice strong { font-size: 11px; }
@@ -470,13 +472,14 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
   .page-heading h1 { font-size: 23px; }
   .heading-actions { width: 100%; flex-wrap: wrap; }
   .metric-grid { grid-template-columns: 1fr 1fr; }
+  .metric-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .metric-card { min-height: 116px; padding: 14px; }
   .metric-card > strong { font-size: 24px; }
   .process-section, .work-section, .activity-section { padding: 15px; }
   .priority-item { grid-template-columns: 1fr auto; }
   .priority-item > span { display: none; }
-  .exclusion-row { grid-template-columns: 1fr; gap: 4px; }
-  .exclusion-row time { text-align: left; }
+  .screening-row { grid-template-columns: 1fr; gap: 4px; }
+  .screening-row time { text-align: left; }
   .safety-notice { grid-template-columns: 28px 1fr; }
   .safety-notice .text-button { display: none; }
   .filter-bar { display: flex; align-items: center; overflow-x: auto; padding: 9px; scroll-snap-type: x proximity; }

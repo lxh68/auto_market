@@ -42,10 +42,10 @@ test('automatic draft quality requires verified recipient, applied write-back, a
   assert.ok(blocked.issues.some((issue) => issue.includes('nickname is required')));
 });
 
-test('screening outcomes explain every company-level exclusion path', () => {
+test('screening outcomes separate explicit exclusion from records needing enrichment', () => {
   assert.deepEqual(
     screeningOutcome({ enrichment: { status: 'failed', error: 'quota exceeded' } }),
-    { result: '已排除', code: 'research_failed', reason: 'Apollo 背调失败：quota exceeded' },
+    { result: '待补全·背调失败', code: 'research_failed', reason: '未排除：Apollo 背调失败，等待重试。quota exceeded' },
   );
   assert.match(
     screeningOutcome({ enrichment: { status: 'enriched' }, decision: { qualified: false, reason: 'SaaS only' } }).reason,
@@ -57,14 +57,30 @@ test('screening outcomes explain every company-level exclusion path', () => {
   );
   assert.match(
     screeningOutcome({ enrichment: { status: 'company_mismatch' }, decision: { qualified: true, reason: '业务精准' } }).reason,
-    /Apollo 未匹配.*业务精准/,
+    /Apollo 尚未匹配.*业务精准/,
+  );
+  assert.equal(
+    screeningOutcome({ enrichment: { status: 'company_mismatch' }, decision: { qualified: true, reason: '业务精准' } }).result,
+    '营销目标·待补全',
   );
 });
 
-test('website decision uses substantial website evidence even when AI requests review', () => {
+test('website decision only rejects when evidence supports a confident model rejection', () => {
   const uncertain = websiteDecision(
     { status: 'failed', text: '', signals: { directFit: false } },
     { qualified: false, reviewRequired: true, qualificationReason: 'Website could not be reviewed.' },
+  );
+  const targetWithoutWebsite = websiteDecision(
+    { status: 'failed', text: '', signals: { directFit: false } },
+    { qualified: true, reviewRequired: false, qualificationReason: 'Apollo organization data confirms an industrial controls company.' },
+  );
+  const uncertainWithText = websiteDecision(
+    {
+      status: 'fetched',
+      text: 'Generic company description without enough product or industry detail. '.repeat(5),
+      signals: { directFit: false },
+    },
+    { qualified: false, reviewRequired: true, qualificationReason: 'Business fit remains uncertain.' },
   );
   const rejected = websiteDecision(
     {
@@ -72,9 +88,11 @@ test('website decision uses substantial website evidence even when AI requests r
       text: '2GIS provides digital city maps, local business listings, navigation, advertising, and consumer discovery tools. '.repeat(3),
       signals: { directFit: false },
     },
-    { qualified: false, reviewRequired: true, qualificationReason: 'Unrelated mapping and advertising platform.' },
+    { qualified: false, reviewRequired: false, qualificationReason: 'Unrelated mapping and advertising platform.' },
   );
   assert.equal(uncertain.qualified, null);
+  assert.equal(targetWithoutWebsite.qualified, true);
+  assert.equal(uncertainWithText.qualified, null);
   assert.equal(rejected.qualified, false);
 });
 

@@ -82,25 +82,35 @@ test('company email guard allows at most five first-touch recipients', (t) => {
   assert.equal(store.canContact({ customerId: 'customer-2', recipient: 'buyer5@example.com', companyEmailLimit: 5 }), true);
 });
 
-test('daily exclusions are counted and returned with company details', (t) => {
+test('dashboard separates explicit exclusions from target customers needing enrichment', (t) => {
   const store = makeStore(t);
   store.recordExclusion({
     customerId: 'customer-1', companyName: 'Not Precise Ltd', country: 'India',
-    reasonCode: 'company_mismatch', reason: '公司匹配度不足，不是精准客户',
+    reasonCode: 'not_precise', reason: '官网确认其主营财务 SaaS，与电源业务无关',
+  });
+  store.recordExclusion({
+    customerId: 'customer-2', companyName: 'Lighting Target Ltd', country: 'Argentina',
+    reasonCode: 'contact_quality_failed', reason: '未排除：联系人邮箱尚未验证，继续补全',
   });
   const dashboard = store.getDashboard();
   assert.equal(dashboard.summary.excludedToday, 1);
+  assert.equal(dashboard.summary.pendingToday, 1);
   assert.equal(dashboard.exclusions[0].companyName, 'Not Precise Ltd');
-  assert.equal(dashboard.exclusions[0].reasonCode, 'company_mismatch');
+  assert.equal(dashboard.exclusions[0].reasonCode, 'not_precise');
+  assert.equal(dashboard.pending[0].companyName, 'Lighting Target Ltd');
+  const stats = store.getDailyMarketingStats();
+  assert.equal(stats.excludedCompaniesToday, 1);
+  assert.equal(stats.pendingCompaniesToday, 1);
   store.recordExclusion({
     customerId: 'customer-1', companyName: 'Not Precise Ltd', country: 'India',
-    reasonCode: 'company_mismatch', reason: '官网确认为财务 SaaS，与电源无直接匹配',
+    reasonCode: 'not_precise', reason: '官网确认为财务 SaaS，与电源无直接匹配',
   });
   assert.equal(store.getDashboard().exclusions[0].reason, '官网确认为财务 SaaS，与电源无直接匹配');
   store.resolveCompanyExclusions('customer-1', 'Official website confirms a direct fit');
   const resolved = store.getDashboard();
   assert.equal(resolved.summary.excludedToday, 0);
   assert.equal(resolved.exclusions.length, 0);
+  assert.equal(resolved.summary.pendingToday, 1);
 });
 
 test('customer job summary distinguishes active queued work', (t) => {

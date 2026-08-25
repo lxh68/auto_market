@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 const ACTIVE_STATUSES = ['queued', 'retry', 'processing', 'needs_attention', 'sent'];
 const EMAIL_STATUSES = ['queued', 'retry', 'processing', 'sent'];
+const EXPLICIT_EXCLUSION_CODE = 'not_precise';
 
 function clean(value) {
   return value === undefined || value === null ? '' : String(value).trim();
@@ -72,6 +73,19 @@ function mapPublicJob(row) {
     updatedAt: job.updatedAt,
     sentAt: job.sentAt,
     feishuRecordId: job.feishuRecordId,
+  };
+}
+
+function mapScreeningRecord(row) {
+  return {
+    customerId: row.customer_id,
+    companyName: row.company_name,
+    country: row.country,
+    contactEmail: row.contact_email,
+    reasonCode: row.reason_code,
+    reason: row.reason,
+    details: parseJson(row.details_json, {}),
+    createdAt: row.created_at,
   };
 }
 
@@ -238,8 +252,14 @@ export class MarketingStore {
     `).get(start.toISOString());
     const excluded = this.db.prepare(`
       SELECT COUNT(DISTINCT customer_id) AS companies, COUNT(*) AS records
-      FROM marketing_exclusions WHERE created_at >= ? AND resolved_at = ''
-    `).get(start.toISOString());
+      FROM marketing_exclusions
+      WHERE created_at >= ? AND resolved_at = '' AND reason_code = ?
+    `).get(start.toISOString(), EXPLICIT_EXCLUSION_CODE);
+    const pending = this.db.prepare(`
+      SELECT COUNT(DISTINCT customer_id) AS companies, COUNT(*) AS records
+      FROM marketing_exclusions
+      WHERE created_at >= ? AND resolved_at = '' AND reason_code <> ?
+    `).get(start.toISOString(), EXPLICIT_EXCLUSION_CODE);
     return {
       companiesPreparedToday: Number(researched.count || 0),
       apolloResearchToday: Number(apolloAudit.total || 0),
@@ -249,6 +269,8 @@ export class MarketingStore {
       emailsSentToday: Number(emailsSent.count || 0),
       excludedCompaniesToday: Number(excluded.companies || 0),
       excludedToday: Number(excluded.records || 0),
+      pendingCompaniesToday: Number(pending.companies || 0),
+      pendingToday: Number(pending.records || 0),
     };
   }
 
@@ -507,20 +529,22 @@ export class MarketingStore {
     start.setHours(0, 0, 0, 0);
     const exclusions = this.db.prepare(`
       SELECT customer_id, company_name, country, contact_email, reason_code, reason, details_json, created_at
-      FROM marketing_exclusions WHERE created_at >= ? AND resolved_at = '' ORDER BY created_at DESC LIMIT ?
-    `).all(start.toISOString(), Math.min(safeLimit, 200)).map((row) => ({
-      customerId: row.customer_id,
-      companyName: row.company_name,
-      country: row.country,
-      contactEmail: row.contact_email,
-      reasonCode: row.reason_code,
-      reason: row.reason,
-      details: parseJson(row.details_json, {}),
-      createdAt: row.created_at,
-    }));
+      FROM marketing_exclusions
+      WHERE created_at >= ? AND resolved_at = '' AND reason_code = ?
+      ORDER BY created_at DESC LIMIT ?
+    `).all(start.toISOString(), EXPLICIT_EXCLUSION_CODE, Math.min(safeLimit, 200)).map(mapScreeningRecord);
+    const pending = this.db.prepare(`
+      SELECT customer_id, company_name, country, contact_email, reason_code, reason, details_json, created_at
+      FROM marketing_exclusions
+      WHERE created_at >= ? AND resolved_at = '' AND reason_code <> ?
+      ORDER BY created_at DESC LIMIT ?
+    `).all(start.toISOString(), EXPLICIT_EXCLUSION_CODE, Math.min(safeLimit, 200)).map(mapScreeningRecord);
     const excludedToday = this.db.prepare(
-      "SELECT COUNT(DISTINCT customer_id) AS count FROM marketing_exclusions WHERE created_at >= ? AND resolved_at = ''",
-    ).get(start.toISOString());
+      "SELECT COUNT(DISTINCT customer_id) AS count FROM marketing_exclusions WHERE created_at >= ? AND resolved_at = '' AND reason_code = ?",
+    ).get(start.toISOString(), EXPLICIT_EXCLUSION_CODE);
+    const pendingToday = this.db.prepare(
+      "SELECT COUNT(DISTINCT customer_id) AS count FROM marketing_exclusions WHERE created_at >= ? AND resolved_at = '' AND reason_code <> ?",
+    ).get(start.toISOString(), EXPLICIT_EXCLUSION_CODE);
     return {
       summary: {
         total: Number(this.db.prepare('SELECT COUNT(*) AS count FROM marketing_jobs').get().count),
@@ -530,11 +554,13 @@ export class MarketingStore {
         suppressed: Number(this.db.prepare('SELECT COUNT(*) AS count FROM marketing_suppressions').get().count),
         enriched: Number(this.db.prepare("SELECT COUNT(*) AS count FROM enrichment_runs WHERE status = 'enriched'").get().count),
         excludedToday: Number(excludedToday.count || 0),
+        pendingToday: Number(pendingToday.count || 0),
         byStatus,
       },
       items: rows.map(mapPublicJob),
       enrichments,
       exclusions,
+      pending,
     };
   }
 

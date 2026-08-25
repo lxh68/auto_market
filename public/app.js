@@ -10,7 +10,7 @@ const state = {
   contacts: [],
   draftBundle: null,
   signature: null,
-  queue: { items: [], enrichments: [], exclusions: [], summary: { total: 0, queued: 0, sent: 0, failed: 0, enriched: 0, suppressed: 0, excludedToday: 0, byStatus: {} } },
+  queue: { items: [], enrichments: [], exclusions: [], pending: [], summary: { total: 0, queued: 0, sent: 0, failed: 0, enriched: 0, suppressed: 0, excludedToday: 0, pendingToday: 0, byStatus: {} } },
   delivery: { summary: { total: 0, sentToday: 0, delivered: 0, opened: 0, failed: 0, stopped: 0 }, items: [], webhookConfigured: false, publicUrlConfigured: false },
   demoMode: new URLSearchParams(window.location.search).get('demo') === '1',
   settingsAdminToken: '',
@@ -82,7 +82,7 @@ function makeDemoDraft(customer, contact) {
 }
 
 const ids = [
-  'page-breadcrumb','global-search','nav-customer-count','metric-customers','metric-customer-note','metric-candidates','metric-marketed','metric-review','metric-sent','metric-excluded','process-customers','process-ai','process-review','process-results','priority-list','system-status-list','start-pilot','excluded-list','excluded-summary',
+  'page-breadcrumb','global-search','nav-customer-count','metric-customers','metric-customer-note','metric-candidates','metric-marketed','metric-review','metric-sent','metric-pending','metric-excluded','process-customers','process-ai','process-review','process-results','priority-list','system-status-list','start-pilot','pending-list','pending-summary','excluded-list','excluded-summary',
   'reload-customers','customer-search','customer-scope-filter','customer-owner-filter','customer-country-filter','customer-industry-filter','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
   'review-model','review-empty','review-workspace','review-customer-name','review-customer-facts','contact-select','generate-draft','research-option','research-website','draft-loading','draft-result','qualification-badge','qualification-title','qualification-reason','profile-facts','customer-profile','recommended-products','draft-warnings','model-name','email-subject','email-body','preview-subject','preview-message','signature-team-name','signature-email','signature-website','sync-status','sync-feishu',
   'queue-pending','queue-approved','queue-list','refresh-queue','delivery-total','delivery-delivered','delivery-opened','delivery-failed','delivery-webhook-state','delivery-status-filter','delivery-message-list','delivery-empty','refresh-delivery','integration-list','check-integrations','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','companies-marketed-today','companies-researched-today','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
@@ -164,26 +164,39 @@ function renderDashboard() {
   elements['process-ai'].textContent = String(state.queue.summary?.enriched || 0);
   elements['process-review'].textContent = String(queued + attention);
   elements['metric-sent'].textContent = String(state.delivery.summary?.sentToday || 0);
+  elements['metric-pending'].textContent = String(state.queue.summary?.pendingToday || 0);
   elements['metric-excluded'].textContent = String(state.queue.summary?.excludedToday || 0);
   elements['process-results'].textContent = String(state.delivery.summary?.eventTotal || 0);
   elements['nav-customer-count'].textContent = String(state.customers.length);
+
+  const buildScreeningRow = (item, tone = '') => {
+    const row = document.createElement('div'); row.className = `screening-row ${tone}`.trim();
+    const company = document.createElement('div'); company.className = 'screening-company';
+    const name = document.createElement('strong'); name.textContent = text(item.companyName, '未命名客户');
+    const meta = document.createElement('small'); meta.textContent = [item.country, item.contactEmail].filter(Boolean).join(' · ') || text(item.customerId); company.append(name, meta);
+    const reason = document.createElement('p'); reason.textContent = text(item.reason, '未说明原因');
+    const time = document.createElement('time'); time.textContent = formatEventTime(item.createdAt); time.dateTime = item.createdAt || '';
+    row.append(company, reason, time); return row;
+  };
+
+  const pending = state.queue.pending || [];
+  elements['pending-summary'].textContent = pending.length
+    ? `今日待补全 ${state.queue.summary?.pendingToday || pending.length} 家`
+    : '暂无待补全记录';
+  if (!pending.length) {
+    elements['pending-list'].innerHTML = '<div class="empty-inline"><strong>今天没有待补全客户</strong><p>缺少联系人、邮箱未验证或资料待核验的目标客户会显示在这里。</p></div>';
+  } else {
+    elements['pending-list'].replaceChildren(...pending.map((item) => buildScreeningRow(item, 'pending')));
+  }
 
   const exclusions = state.queue.exclusions || [];
   elements['excluded-summary'].textContent = exclusions.length
     ? `今日排除 ${state.queue.summary?.excludedToday || exclusions.length} 家`
     : '暂无排除记录';
   if (!exclusions.length) {
-    elements['excluded-list'].innerHTML = '<div class="empty-inline"><strong>今天还没有排除客户</strong><p>系统完成背调后，会在这里列出不精准客户和排除原因。</p></div>';
+    elements['excluded-list'].innerHTML = '<div class="empty-inline"><strong>今天还没有明确排除客户</strong><p>只有可靠证据确认业务不相关的客户才会显示在这里。</p></div>';
   } else {
-    elements['excluded-list'].replaceChildren(...exclusions.map((item) => {
-      const row = document.createElement('div'); row.className = 'exclusion-row';
-      const company = document.createElement('div'); company.className = 'exclusion-company';
-      const name = document.createElement('strong'); name.textContent = text(item.companyName, '未命名客户');
-      const meta = document.createElement('small'); meta.textContent = [item.country, item.contactEmail].filter(Boolean).join(' · ') || text(item.customerId); company.append(name, meta);
-      const reason = document.createElement('p'); reason.textContent = text(item.reason, '未说明原因');
-      const time = document.createElement('time'); time.textContent = formatEventTime(item.createdAt); time.dateTime = item.createdAt || '';
-      row.append(company, reason, time); return row;
-    }));
+    elements['excluded-list'].replaceChildren(...exclusions.map((item) => buildScreeningRow(item, 'excluded')));
   }
 
   const priority = eligible.slice(0, 5);

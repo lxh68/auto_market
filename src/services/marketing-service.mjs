@@ -33,14 +33,14 @@ function decisionReason(decision) {
 export function screeningOutcome({ enrichment, decision }) {
   if (enrichment?.status === 'failed') {
     return {
-      result: '已排除',
+      result: '待补全·背调失败',
       code: 'research_failed',
-      reason: `Apollo 背调失败：${clean(enrichment.error) || '未知错误'}`,
+      reason: `未排除：Apollo 背调失败，等待重试。${clean(enrichment.error) || '未知错误'}`,
     };
   }
   if (decision?.qualified === false) {
     return {
-      result: '已排除',
+      result: '明确排除·非精准',
       code: 'not_precise',
       reason: `非精准客户：${decisionReason(decision)}`,
     };
@@ -48,25 +48,25 @@ export function screeningOutcome({ enrichment, decision }) {
   if (decision?.qualified !== true) {
     const analysisFailed = decision?.source === 'analysis_error';
     return {
-      result: '已排除',
+      result: analysisFailed ? '待补全·AI分析失败' : '待核验',
       code: analysisFailed ? 'analysis_failed' : 'qualification_uncertain',
       reason: analysisFailed
-        ? `AI 公司判断失败，暂不营销：${decisionReason(decision)}`
-        : `背调证据不足，暂不营销：${decisionReason(decision)}`,
+        ? `未排除：AI 公司判断失败，等待重试。${decisionReason(decision)}`
+        : `未排除：当前证据不足，等待补充公司资料。${decisionReason(decision)}`,
     };
   }
   if (enrichment?.status === 'company_mismatch') {
     return {
-      result: '已排除',
+      result: '营销目标·待补全',
       code: 'company_mismatch',
-      reason: `客户业务精准，但 Apollo 未匹配到正确公司及已验证关键联系人，暂不营销。${decisionReason(decision)}`,
+      reason: `未排除：客户业务精准，但 Apollo 尚未匹配到正确公司及已验证关键联系人，继续补全。${decisionReason(decision)}`,
     };
   }
   if (enrichment?.status !== 'enriched') {
     return {
-      result: '已排除',
+      result: '营销目标·待补全',
       code: clean(enrichment?.status) || 'contact_not_found',
-      reason: `客户业务精准，但 Apollo 未找到可用关键联系人，暂不营销。${decisionReason(decision)}`,
+      reason: `未排除：客户业务精准，但 Apollo 尚未找到可用关键联系人，继续补全。${decisionReason(decision)}`,
     };
   }
   return { result: '联系人与邮件质检中', code: '', reason: '' };
@@ -87,6 +87,13 @@ export function websiteDecision(evidence, modelDraft) {
   const reason = clean(modelDraft?.qualificationReason) || 'AI 未提供公司判断依据';
   if (modelDraft?.qualified === true) {
     return { qualified: true, reason, source: 'ai_with_website_evidence' };
+  }
+  if (modelDraft?.reviewRequired) {
+    return {
+      qualified: null,
+      reason,
+      source: 'insufficient_evidence',
+    };
   }
   if (evidence?.status !== 'fetched' || clean(evidence?.text).length < 200) {
     return {
@@ -429,9 +436,9 @@ export class MarketingService {
       const outcome = enrichment.status !== 'enriched'
         ? preliminaryOutcome
         : {
-            result: '已排除',
+            result: '营销目标·待补全',
             code: 'contact_not_found',
-            reason: '客户业务精准，但未找到可用联系人邮箱，暂不营销。',
+            reason: '未排除：客户业务精准，但尚未找到可用联系人邮箱，继续补全。',
           };
       recordExclusion(this.marketing, customer, null, outcome.code, outcome.reason, {
         qualificationReason: decision.reason,
@@ -574,7 +581,7 @@ export class MarketingService {
     const queued = queuedJobs.length > 0;
     const finalExclusionReason = queued
       ? ''
-      : `未找到通过联系人、邮箱和邮件质检的收件人：${[
+      : `未排除：客户业务精准，但尚未找到通过联系人、邮箱和邮件质检的收件人，系统继续补全。当前问题：${[
           ...new Set(contactOutcomes.map((item) => item.reason).filter(Boolean)),
         ].join('；') || '无可用联系人'}`;
     if (!queued) {
@@ -591,7 +598,7 @@ export class MarketingService {
       decision,
       draft: firstDraft,
       contactOutcomes,
-      screeningResult: queued ? '已进入营销队列' : '已排除',
+      screeningResult: queued ? '已进入营销队列' : '营销目标·待补全',
       exclusionReason: finalExclusionReason,
     });
     return {

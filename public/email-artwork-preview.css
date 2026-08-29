@@ -39,8 +39,10 @@ main { width: min(1180px, calc(100% - 48px)); margin: 26px auto 60px; }
 .fine-print { color: #738088; font-size: 11px; line-height: 1.4; }
 .muted { color: #687880; }
 .hero-kicker { color: #8bd19a; font-size: 11px; font-weight: 800; letter-spacing: 1.2px; }
-.strength-hero { padding: 34px 52px 40px; color: #fff; background: #062b45; border-bottom: 5px solid #24a345; }
-.strength-hero img { display: block; width: 190px; margin-bottom: 25px; }
+.strength-brand { padding: 17px 52px; background: #fff; border-bottom: 1px solid #dbe6e1; }
+.strength-brand img { display: inline-block; width: 190px; height: auto; vertical-align: middle; }
+.strength-brand span { float: right; padding-top: 17px; color: #557169; font-size: 11px; font-weight: 700; }
+.strength-hero { padding: 28px 52px 40px; color: #fff; background: #062b45; border-bottom: 5px solid #24a345; }
 .strength-hero h3 { margin: 0 0 13px; font-size: 34px; line-height: 1.15; }
 .strength-hero h3 span { color: #58c873; }
 .strength-hero p:last-child { max-width: 480px; margin-bottom: 0; color: #d6e4e7; }
@@ -139,7 +141,10 @@ main { width: min(1180px, calc(100% - 48px)); margin: 26px auto 60px; }
   .email, .email-table { width: 100%; }
   .email-table { margin: 0; }
   .body-copy { padding-left: 18px; padding-right: 18px; }
-  .strength-hero { padding: 28px 24px 32px; }
+  .strength-brand { padding: 15px 24px; }
+  .strength-brand img { width: 170px; }
+  .strength-brand span { display: none; }
+  .strength-hero { padding: 26px 24px 32px; }
   .strength-hero h3 { font-size: 28px; }
   .stats-grid, .process-table, .feature-table, .project-steps { display: block; width: 100%; margin: 20px 0; }
   .stats-grid tbody, .stats-grid tr, .process-table tbody, .process-table tr, .feature-table tbody, .feature-table tr, .project-steps tbody, .project-steps tr { display: block; }

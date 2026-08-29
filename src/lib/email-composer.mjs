@@ -127,6 +127,7 @@ export function buildFirstTouchEmailHtml({ body, sales, customer = {}, contact =
   const greeting = escapeHtml(templateGreeting({ customer, contact }));
   const companyName = escapeHtml(customer.companyName || 'your company');
   const country = escapeHtml(customer.country || 'your market');
+  const logoUrl = escapeHtml(normalizeWebsite(sales.logoUrl));
   const message = renderMessageParagraphs(body);
 
   return `<!doctype html>
@@ -136,16 +137,20 @@ export function buildFirstTouchEmailHtml({ body, sales, customer = {}, contact =
       <tr><td align="center" style="padding:20px 10px">
         <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="640" style="width:640px;max-width:100%;border-collapse:collapse;background:#fff">
           <tr>
-            <td style="padding:28px 34px 30px;background:#113d35;color:#fff">
+            <td style="padding:17px 34px;background:#fff;border-bottom:1px solid #dbe6e1">
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse">
                 <tr>
-                  <td style="font-size:28px;line-height:32px;font-weight:700;color:#fff">KULON</td>
-                  <td align="right" style="font-size:11px;line-height:16px;color:#cfe8dd">MEAN WELL POWER SUPPLY SOLUTIONS</td>
+                  <td style="vertical-align:middle">${logoUrl ? `<img src="${logoUrl}" width="190" alt="KULON Electronics" style="display:block;width:190px;max-width:100%;height:auto;border:0">` : '<strong style="font-size:28px;line-height:32px;color:#082f4c">KULON</strong>'}</td>
+                  <td align="right" style="vertical-align:middle;font-size:11px;line-height:16px;color:#557169">MEAN WELL POWER SUPPLY SOLUTIONS</td>
                 </tr>
-                <tr><td colspan="2" style="padding-top:26px;font-size:12px;line-height:18px;color:#b9e1ce">MEAN WELL KULON TEAM</td></tr>
-                <tr><td colspan="2" style="padding-top:10px;font-size:27px;line-height:32px;font-weight:700;color:#fff">Power supply sourcing<br><span style="color:#a9e1bd">with a practical local team</span></td></tr>
-                <tr><td colspan="2" style="padding-top:14px;font-size:14px;line-height:22px;color:#e0f0e7">We help distributors, integrators and project buyers find suitable MEAN WELL solutions and move enquiries forward.</td></tr>
               </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:27px 34px 30px;background:#113d35;color:#fff">
+              <p style="margin:0 0 10px;font-size:12px;line-height:18px;color:#a9e1bd">MEAN WELL KULON TEAM</p>
+              <p style="margin:0;font-size:27px;line-height:32px;font-weight:700;color:#fff">Power supply sourcing<br><span style="color:#a9e1bd">with a practical local team</span></p>
+              <p style="margin:14px 0 0;font-size:14px;line-height:22px;color:#e0f0e7">We help distributors, integrators and project buyers find suitable MEAN WELL solutions and move enquiries forward.</p>
             </td>
           </tr>
           <tr><td style="height:5px;background:#45a66f;font-size:0;line-height:0">&nbsp;</td></tr>

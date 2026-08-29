@@ -12,6 +12,7 @@ const sales = {
   email: 'Sales@kulon.com',
   companyName: 'Hangzhou Kulon Electronics Co.,Ltd.',
   website: 'https://meanwell-led.com/',
+  logoUrl: 'https://cdn.shopify.com/kulon-logo.png',
   signatureBackgroundUrl: 'https://meanwell.business/sign_images/bgc.png',
 };
 
@@ -48,6 +49,8 @@ test('first-touch HTML uses the approved layout around AI copy', () => {
   });
 
   assert.match(html, /KULON/);
+  assert.match(html, /https:\/\/cdn\.shopify\.com\/kulon-logo\.png/);
+  assert.match(html, /background:#fff;border-bottom:1px solid #dbe6e1/);
   assert.match(html, /Power supply sourcing/);
   assert.match(html, /3000\+/);
   assert.match(html, /What you can expect/);

@@ -94,6 +94,7 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
       email: env.SALES_EMAIL || 'marketing@kulon.com',
       companyName: env.YOUR_COMPANY_NAME || 'Hangzhou Kulon Electronics Co.,Ltd.',
       website: env.YOUR_WEBSITE || 'https://meanwell-led.com/',
+      logoUrl: env.SALES_LOGO_URL || 'https://cdn.shopify.com/s/files/1/0996/9549/3484/files/kulon-header-logo.png?v=1785212581&width=380',
       signatureBackgroundUrl:
         env.SIGNATURE_BACKGROUND_URL || 'https://meanwell.business/sign_images/bgc.png',
     },

@@ -136,12 +136,15 @@ export function buildFirstTouchEmailHtml({ body, sales, customer = {}, contact =
       <tr><td align="center" style="padding:20px 10px">
         <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="640" style="width:640px;max-width:100%;border-collapse:collapse;background:#fff">
           <tr>
-            <td style="padding:22px 28px;background:#113d35;color:#fff">
+            <td style="padding:28px 34px 30px;background:#113d35;color:#fff">
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse">
                 <tr>
-                  <td style="font-size:25px;line-height:28px;font-weight:700;letter-spacing:.5px">KULON</td>
-                  <td align="right" style="font-size:11px;line-height:16px;letter-spacing:1.2px;color:#cfe8dd">POWER SUPPLY SOLUTIONS</td>
+                  <td style="font-size:28px;line-height:32px;font-weight:700;color:#fff">KULON</td>
+                  <td align="right" style="font-size:11px;line-height:16px;color:#cfe8dd">MEAN WELL POWER SUPPLY SOLUTIONS</td>
                 </tr>
+                <tr><td colspan="2" style="padding-top:26px;font-size:12px;line-height:18px;color:#b9e1ce">MEAN WELL KULON TEAM</td></tr>
+                <tr><td colspan="2" style="padding-top:10px;font-size:27px;line-height:32px;font-weight:700;color:#fff">Power supply sourcing<br><span style="color:#a9e1bd">with a practical local team</span></td></tr>
+                <tr><td colspan="2" style="padding-top:14px;font-size:14px;line-height:22px;color:#e0f0e7">We help distributors, integrators and project buyers find suitable MEAN WELL solutions and move enquiries forward.</td></tr>
               </table>
             </td>
           </tr>
@@ -151,19 +154,19 @@ export function buildFirstTouchEmailHtml({ body, sales, customer = {}, contact =
               <p style="margin:0 0 18px;font-size:17px;font-weight:700;color:#113d35">${greeting}</p>
               <p style="margin:0 0 18px;color:#586267">A practical starting point for ${companyName} in ${country}.</p>
               ${message}
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:22px 0 18px;background:#f0f7f2;border-left:4px solid #45a66f">
-                <tr><td style="padding:13px 16px 4px;font-size:15px;font-weight:700;color:#113d35">Selected price reference</td></tr>
-                <tr><td style="padding:0 16px 13px;font-size:12px;color:#66736d">USD / PC &nbsp; · &nbsp; Indicative lead time: 3-5 days</td></tr>
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:24px 0 20px;background:#f0f7f2">
+                <tr>
+                  <td width="33%" style="width:33%;padding:16px 10px;border-right:1px solid #d5e7dc"><strong style="display:block;color:#113d35;font-size:16px;line-height:20px">MEAN WELL</strong><span style="display:block;color:#66736d;font-size:11px;line-height:17px">product-focused support</span></td>
+                  <td width="33%" style="width:33%;padding:16px 10px;border-right:1px solid #d5e7dc"><strong style="display:block;color:#113d35;font-size:20px;line-height:20px">3000+</strong><span style="display:block;color:#66736d;font-size:11px;line-height:17px">partners worldwide</span></td>
+                  <td width="34%" style="width:34%;padding:16px 10px"><strong style="display:block;color:#113d35;font-size:16px;line-height:20px">1 team</strong><span style="display:block;color:#66736d;font-size:11px;line-height:17px">from enquiry to shipment</span></td>
+                </tr>
               </table>
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:18px">
-                <tr style="background:#113d35;color:#fff"><th align="left" style="padding:9px 8px">Model</th><th align="left" style="padding:9px 8px">USD/PC</th><th align="left" style="padding:9px 8px">EUR/PC</th><th align="left" style="padding:9px 8px">Lead time</th></tr>
-                <tr><td style="padding:8px;border-bottom:1px solid #dce7e1">RSP-100-24</td><td style="padding:8px;border-bottom:1px solid #dce7e1">25.35</td><td style="padding:8px;border-bottom:1px solid #dce7e1">23.38</td><td style="padding:8px;border-bottom:1px solid #dce7e1">3-5 days</td></tr>
-                <tr style="background:#f7faf8"><td style="padding:8px;border-bottom:1px solid #dce7e1">RSP-150-24</td><td style="padding:8px;border-bottom:1px solid #dce7e1">25.79</td><td style="padding:8px;border-bottom:1px solid #dce7e1">23.78</td><td style="padding:8px;border-bottom:1px solid #dce7e1">3-5 days</td></tr>
-                <tr><td style="padding:8px;border-bottom:1px solid #dce7e1">HRP-150-24</td><td style="padding:8px;border-bottom:1px solid #dce7e1">41.02</td><td style="padding:8px;border-bottom:1px solid #dce7e1">37.82</td><td style="padding:8px;border-bottom:1px solid #dce7e1">3-5 days</td></tr>
-                <tr style="background:#f7faf8"><td style="padding:8px">NSP-1600-12</td><td style="padding:8px">245.60</td><td style="padding:8px">226.46</td><td style="padding:8px">3-5 days</td></tr>
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:0 0 22px;background:#fff;border-left:4px solid #45a66f">
+                <tr><td style="padding:13px 16px 4px;font-size:15px;font-weight:700;color:#113d35">What you can expect</td></tr>
+                <tr><td style="padding:0 16px 13px;font-size:12px;line-height:19px;color:#66736d">Clear model information &nbsp;·&nbsp; Responsive quotation support &nbsp;·&nbsp; Practical communication for international orders</td></tr>
               </table>
-              <p style="margin:0 0 20px;font-size:11px;line-height:17px;color:#78837e">Prices are for reference only and should be reconfirmed before quotation. Final model, stock, lead time and shipping terms are confirmed case by case.</p>
-              <p style="margin:0 0 24px"><a href="mailto:${escapeHtml(sales.email)}?subject=Power%20supply%20requirement" style="display:inline-block;padding:11px 18px;background:#45a66f;color:#fff;text-decoration:none;font-weight:700">Reply with your requirement</a></p>
+              <p style="margin:0 0 20px">May I send you a short selection for your current industrial or lighting applications?</p>
+              <p style="margin:0 0 24px"><a href="mailto:${escapeHtml(sales.email)}?subject=MEAN%20WELL%20product%20selection" style="display:inline-block;padding:11px 18px;background:#45a66f;color:#fff;text-decoration:none;font-weight:700">Discuss a product selection</a></p>
             </td>
           </tr>
           <tr><td style="padding:0 34px 28px">${signature}</td></tr>

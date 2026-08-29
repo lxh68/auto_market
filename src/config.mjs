@@ -65,7 +65,6 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
       appSecret: env.FEISHU_APP_SECRET || '',
       appToken: env.FEISHU_APP_TOKEN || '',
       tableId: env.FEISHU_TABLE_ID || '',
-      sendApprovalRequired: parseBoolean(env.FEISHU_SEND_APPROVAL_REQUIRED, false),
     },
     brevo: {
       apiKey: env.BREVO_API_KEY || '',

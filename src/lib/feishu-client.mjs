@@ -15,7 +15,6 @@ export const FOLLOWUP_FIELDS = [
   'AI邮件主题',
   'AI邮件正文',
   '人工审核状态',
-  '是否允许发送',
   '备注',
 ];
 
@@ -173,12 +172,6 @@ function buildResearchNotes({
   ].join('\n');
 }
 
-function isAllowedToSend(value) {
-  if (value === true || value === 1) return true;
-  const normalized = fieldText(value).trim().toLowerCase();
-  return ['是', '允许', '允许发送', '已允许', 'yes', 'true', '1'].includes(normalized);
-}
-
 function normalizeTimestamp(value) {
   if (value === null || value === undefined || value === '') return null;
   const numeric = Number(value);
@@ -228,7 +221,6 @@ export function normalizeDraftRecord(record) {
     emailSubject: fieldText(fields['AI邮件主题']),
     emailBody: fieldText(fields['AI邮件正文']),
     reviewStatus,
-    allowedToSend: isAllowedToSend(fields['是否允许发送']),
     screeningResult: fieldText(fields['筛选结果']),
     exclusionReason: fieldText(fields['排除原因']),
     notes: fieldText(fields['备注']),
@@ -239,18 +231,12 @@ export function normalizeDraftRecord(record) {
 
 export function summarizeDraftRecords(items) {
   const byReviewStatus = {};
-  let allowedToSend = 0;
   for (const item of items) {
     byReviewStatus[item.reviewStatus] = (byReviewStatus[item.reviewStatus] || 0) + 1;
-    if (item.allowedToSend) allowedToSend += 1;
   }
   return {
     total: items.length,
     byReviewStatus,
-    bySendPermission: {
-      allowed: allowedToSend,
-      blocked: items.length - allowedToSend,
-    },
   };
 }
 
@@ -451,6 +437,17 @@ export class FeishuClient {
     return data.data || data;
   }
 
+  async deleteField(fieldId) {
+    const id = String(fieldId || '').trim();
+    if (!id) throw new AppError('飞书字段 ID 不能为空', { status: 400, code: 'FEISHU_FIELD_INVALID' });
+    const data = await this.request(this.tablePath(`/fields/${encodeURIComponent(id)}`), {
+      method: 'DELETE',
+    });
+    this.fieldsCache = null;
+    this.fieldsCacheExpiresAt = 0;
+    return data.data || data;
+  }
+
   async updateSendStatus(recordId, { status, sentAt = new Date(), reason = '' } = {}) {
     const fieldDefinitions = await this.listFields();
     const names = new Set(fieldDefinitions.map((field) => field.field_name));
@@ -478,7 +475,6 @@ export class FeishuClient {
       ...(website ? { 官网: { link: website, text: normalizeDomain(customer.website) } } : {}),
       客户画像: 'Apollo 背调已建档，等待返回公司与联系人信息。',
       人工审核状态: '背调中',
-      是否允许发送: '否',
       筛选结果: '背调中',
       排除原因: '',
       下一步动作: '等待 Apollo 返回',
@@ -519,7 +515,6 @@ export class FeishuClient {
       organization.employeeCount ? `${organization.employeeCount} employees` : '',
       organization.country,
     ].filter(Boolean).join(' | ') || `Apollo状态：${enrichment?.status || 'unknown'}`;
-    const queued = screeningResult === '已进入营销队列';
     const recordFields = {
       公司名: customer.companyName,
       孚盟客户ID: customer.id,
@@ -533,8 +528,7 @@ export class FeishuClient {
       AI推荐产品: (draft?.recommendedProducts || []).map((item) => `${item.name}: ${item.reason}`).join('\n'),
       AI邮件主题: draft?.emailSubject || '',
       AI邮件正文: draft?.emailBody || '',
-      人工审核状态: queued && this.config.sendApprovalRequired ? '待审核' : state.label,
-      是否允许发送: queued && !this.config.sendApprovalRequired ? '是' : '否',
+      人工审核状态: state.label,
       筛选结果: screeningResult || state.label,
       排除原因: exclusionReason,
       下一步动作: state.next,
@@ -608,8 +602,7 @@ export class FeishuClient {
       AI推荐产品: recommendedProducts,
       AI邮件主题: draft.emailSubject,
       AI邮件正文: draft.emailBody,
-      人工审核状态: this.config.sendApprovalRequired ? '待审核' : '背调完成·精准',
-      是否允许发送: this.config.sendApprovalRequired ? '否' : '是',
+      人工审核状态: '背调完成·精准',
       筛选结果: '已进入营销队列',
       排除原因: '',
       下一步动作: '等待定时发送',

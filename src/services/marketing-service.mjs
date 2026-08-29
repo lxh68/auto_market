@@ -582,7 +582,6 @@ export class MarketingService {
       queued: queuedJobs.length > 0,
       queuedCount: queuedJobs.length,
       excludedCount: excluded.length,
-      waitingForFeishuReview: queuedJobs.length > 0 && Boolean(this.config.feishu?.sendApprovalRequired),
       quality: queuedJobs[0]?.quality || excluded[0]?.quality,
       enrichment,
       decision,
@@ -660,36 +659,8 @@ export class MarketingService {
         }
         if (this.feishu?.getDraftRecord && !job.feishuRecordId) {
           this.marketing.deferJob(job.id, '等待绑定飞书记录', new Date(Date.now() + 15 * 60_000).toISOString());
-          results.push({ id: job.id, status: 'waiting_for_review', reason: 'feishu_record_missing' });
+          results.push({ id: job.id, status: 'deferred', reason: 'feishu_record_missing' });
           continue;
-        }
-        if (this.feishu?.getDraftRecord && this.config.feishu?.sendApprovalRequired) {
-          if (!job.feishuRecordId) {
-            this.marketing.markCancelled(job.id, 'Missing Feishu review record');
-            results.push({ id: job.id, status: 'cancelled', reason: 'feishu_record_missing' });
-            continue;
-          }
-          const review = await this.feishu.getDraftRecord(job.feishuRecordId);
-          const reviewStatus = String(review.reviewStatus || '').trim();
-          const rejected = ['已拒绝', '拒绝', '不通过', '取消'].includes(reviewStatus);
-          if (rejected) {
-            this.marketing.markCancelled(job.id, `Feishu review rejected: ${reviewStatus}`);
-            results.push({ id: job.id, status: 'cancelled', reason: 'feishu_rejected' });
-            continue;
-          }
-          if (!review.allowedToSend || !['已批准', '已通过', '批准', '通过', '允许发送'].includes(reviewStatus)) {
-            this.marketing.deferJob(job.id, '等待飞书人工审核或允许发送', new Date(Date.now() + 15 * 60_000).toISOString());
-            results.push({ id: job.id, status: 'waiting_for_review', reason: 'feishu_review_pending' });
-            continue;
-          }
-          const reviewedEmails = String(review.contactEmail || '')
-            .toLowerCase().split(/[;,，\n]+/).map((item) => item.trim()).filter(Boolean);
-          if ((review.customerId && review.customerId !== job.customerId) ||
-              (reviewedEmails.length && !reviewedEmails.includes(job.email.toLowerCase()))) {
-            this.marketing.markCancelled(job.id, 'Feishu review record does not match recipient');
-            results.push({ id: job.id, status: 'cancelled', reason: 'feishu_record_mismatch' });
-            continue;
-          }
         }
         const [customer, contacts] = await Promise.all([
           this.fumeng.getCustomer(job.customerId),

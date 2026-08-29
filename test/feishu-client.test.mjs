@@ -79,7 +79,26 @@ test('Feishu schema check is read-only and accepts the existing review table', a
   assert.deepEqual(calls.map((call) => call.method), ['POST', 'GET']);
 });
 
-test('Feishu draft record maps to the existing field names and keeps approval enabled', async () => {
+test('Feishu can delete a specified obsolete field', async () => {
+  const calls = [];
+  const client = new FeishuClient(
+    { baseUrl: 'https://feishu.example', appId: 'app', appSecret: 'secret', appToken: 'base', tableId: 'table' },
+    { fetchImpl: async (url, options) => {
+      calls.push({ url, method: options.method });
+      if (url.includes('/auth/v3/')) return jsonResponse({ code: 0, tenant_access_token: 'token', expire: 7200 });
+      if (options.method === 'GET') return jsonResponse({ code: 0, data: { items: [{ field_id: 'fld-old', field_name: '是否允许发送' }] } });
+      return jsonResponse({ code: 0, data: { field_id: 'fld-old' } });
+    } },
+  );
+
+  const fields = await client.listFields();
+  await client.deleteField(fields[0].field_id);
+
+  assert.deepEqual(calls.map((call) => call.method), ['POST', 'GET', 'DELETE']);
+  assert.match(calls.at(-1).url, /\/fields\/fld-old$/);
+});
+
+test('Feishu draft record maps to the existing field names without a send permission field', async () => {
   let recordBody;
   const client = new FeishuClient(
     {
@@ -88,7 +107,6 @@ test('Feishu draft record maps to the existing field names and keeps approval en
       appSecret: 'secret',
       appToken: 'base',
       tableId: 'table',
-      sendApprovalRequired: true,
     },
     {
       fetchImpl: async (url, options) => {
@@ -137,8 +155,8 @@ test('Feishu draft record maps to the existing field names and keeps approval en
 
   assert.equal(record.record_id, 'rec1');
   assert.equal(recordBody.fields['公司名'], 'Example Power');
-  assert.equal(recordBody.fields['是否允许发送'], '否');
-  assert.equal(recordBody.fields['人工审核状态'], '待审核');
+  assert.equal('是否允许发送' in recordBody.fields, false);
+  assert.equal(recordBody.fields['人工审核状态'], '背调完成·精准');
   assert.deepEqual(recordBody.fields['官网'], { link: 'https://example.com', text: 'example.com' });
   assert.equal(recordBody.fields['AI邮件主题'], 'Power supply support');
 });
@@ -201,7 +219,7 @@ test('Feishu reuses one company record and merges individual contact values with
   const client = new FeishuClient(
     {
       baseUrl: 'https://feishu.example', appId: 'app', appSecret: 'secret',
-      appToken: 'base', tableId: 'table', sendApprovalRequired: false,
+      appToken: 'base', tableId: 'table',
     },
     { fetchImpl: async (url, options) => {
       if (url.includes('/auth/v3/')) return jsonResponse({ code: 0, tenant_access_token: 'token', expire: 7200 });
@@ -227,7 +245,7 @@ test('Feishu reuses one company record and merges individual contact values with
   assert.equal(updateBody.fields['孚盟联系人ID'], 'contact1; contact2');
   assert.equal(updateBody.fields['联系人姓名'], 'Anika; Raj');
   assert.equal(updateBody.fields['联系人邮箱'], 'anika@example.com; raj@example.com');
-  assert.equal(updateBody.fields['是否允许发送'], '是');
+  assert.equal('是否允许发送' in updateBody.fields, false);
 });
 
 test('Feishu draft record normalization handles rich field values', () => {
@@ -243,7 +261,6 @@ test('Feishu draft record normalization handles rich field values', () => {
       官网: { link: 'https://example.com', text: 'Example' },
       AI邮件正文: [{ text: 'First line.\n' }, { text: 'Second line.' }],
       人工审核状态: { text: '已批准' },
-      是否允许发送: [{ text: '是' }],
       筛选结果: '已排除·证据不足',
       排除原因: '官网证据不足',
     },
@@ -256,24 +273,23 @@ test('Feishu draft record normalization handles rich field values', () => {
   assert.equal(item.website, 'https://example.com');
   assert.equal(item.emailBody, 'First line.\nSecond line.');
   assert.equal(item.reviewStatus, '已批准');
-  assert.equal(item.allowedToSend, true);
+  assert.equal('allowedToSend' in item, false);
   assert.equal(item.screeningResult, '已排除·证据不足');
   assert.equal(item.exclusionReason, '官网证据不足');
   assert.equal(item.createdAt, '2025-08-14T16:00:00.000Z');
   assert.equal(item.updatedAt, '2025-08-15T16:00:00.000Z');
 });
 
-test('Feishu draft summary groups review status and send permission', () => {
+test('Feishu draft summary groups processing status without send permission counts', () => {
   const summary = summarizeDraftRecords([
-    { reviewStatus: '待审核', allowedToSend: false },
-    { reviewStatus: '已批准', allowedToSend: true },
-    { reviewStatus: '已批准', allowedToSend: false },
+    { reviewStatus: '背调中' },
+    { reviewStatus: '背调完成·精准' },
+    { reviewStatus: '背调完成·精准' },
   ]);
 
   assert.deepEqual(summary, {
     total: 3,
-    byReviewStatus: { 待审核: 1, 已批准: 2 },
-    bySendPermission: { allowed: 1, blocked: 2 },
+    byReviewStatus: { 背调中: 1, '背调完成·精准': 2 },
   });
 });
 
@@ -301,7 +317,7 @@ test('Feishu draft listing is read-only, paginated, sorted by recency, and limit
                 {
                   record_id: 'newest',
                   created_time: '3000',
-                  fields: { 公司名: 'Newest', 人工审核状态: '已拒绝', 是否允许发送: '否' },
+                  fields: { 公司名: 'Newest', 人工审核状态: '已拒绝' },
                 },
               ],
               has_more: false,
@@ -315,12 +331,12 @@ test('Feishu draft listing is read-only, paginated, sorted by recency, and limit
               {
                 record_id: 'oldest',
                 created_time: '1000',
-                fields: { 公司名: 'Oldest', 人工审核状态: '待审核', 是否允许发送: '否' },
+                fields: { 公司名: 'Oldest', 人工审核状态: '待审核' },
               },
               {
                 record_id: 'middle',
                 created_time: '2000',
-                fields: { 公司名: 'Middle', 人工审核状态: '已批准', 是否允许发送: true },
+                fields: { 公司名: 'Middle', 人工审核状态: '已批准' },
               },
             ],
             has_more: true,
@@ -337,19 +353,10 @@ test('Feishu draft listing is read-only, paginated, sorted by recency, and limit
   assert.deepEqual(result.summary, {
     total: 2,
     byReviewStatus: { 已拒绝: 1, 已批准: 1 },
-    bySendPermission: { allowed: 1, blocked: 1 },
   });
   assert.equal(calls.length, 3);
   assert.deepEqual(calls.map((call) => call.method), ['POST', 'GET', 'GET']);
   assert.match(calls[2].url, /page_token=next/);
-});
-
-test('Feishu send permission normalization defaults unknown values to blocked', () => {
-  const values = ['否', '待确认', '', null, [{ text: 'no' }]];
-  for (const value of values) {
-    const item = normalizeDraftRecord({ fields: { 是否允许发送: value } });
-    assert.equal(item.allowedToSend, false);
-  }
 });
 
 test('Feishu draft records can be read and updated for send status', async () => {
@@ -363,7 +370,7 @@ test('Feishu draft records can be read and updated for send status', async () =>
         calls.push({ url, method: options.method, body: options.body ? JSON.parse(options.body) : null });
         if (url.includes('/auth/v3/')) return jsonResponse({ code: 0, tenant_access_token: 'token', expire: 7200 });
         if (url.endsWith('/records/rec1')) {
-          if (options.method === 'GET') return jsonResponse({ code: 0, data: { record: { record_id: 'rec1', fields: { 孚盟客户ID: 'cust1', 联系人邮箱: 'buyer@example.com', 人工审核状态: '已批准', 是否允许发送: '是' } } } });
+          if (options.method === 'GET') return jsonResponse({ code: 0, data: { record: { record_id: 'rec1', fields: { 孚盟客户ID: 'cust1', 联系人邮箱: 'buyer@example.com', 人工审核状态: '已批准' } } } });
           return jsonResponse({ code: 0, data: { record: { record_id: 'rec1' } } });
         }
         return jsonResponse({ code: 0, data: { items: [{ field_name: '发送平台' }, { field_name: '送达状态' }, { field_name: '送达时间' }, { field_name: '下一步动作' }] } });
@@ -372,7 +379,6 @@ test('Feishu draft records can be read and updated for send status', async () =>
   );
 
   const record = await client.getDraftRecord('rec1');
-  assert.equal(record.allowedToSend, true);
   assert.equal(record.customerId, 'cust1');
   await client.updateSendStatus('rec1', { status: '已发送', sentAt: new Date('2026-08-22T00:00:00.000Z') });
   assert.deepEqual(calls.map((call) => call.method), ['POST', 'GET', 'GET', 'PUT']);

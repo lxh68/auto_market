@@ -48,10 +48,11 @@ test('first-touch HTML uses the approved layout around AI copy', () => {
   });
 
   assert.match(html, /KULON/);
-  assert.match(html, /Selected price reference/);
-  assert.match(html, /RSP-100-24/);
+  assert.match(html, /Power supply sourcing/);
+  assert.match(html, /3000\+/);
+  assert.match(html, /What you can expect/);
   assert.match(html, /Dear Buyer,/);
   assert.match(html, /We can review your requirement/);
   assert.doesNotMatch(html, /Dear Buyer,.*Dear Buyer,/s);
-  assert.match(html, /mailto:Sales@kulon\.com\?subject=Power%20supply%20requirement/);
+  assert.match(html, /mailto:Sales@kulon\.com\?subject=MEAN%20WELL%20product%20selection/);
 });

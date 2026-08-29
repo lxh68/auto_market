@@ -48,8 +48,7 @@ const items = runs.map((run) => {
     feishuRecordId: run.feishu_record_id,
     feishuSyncStatus: run.feishu_sync_status,
     feishuSyncError: run.feishu_sync_error,
-    feishuReviewStatus: record?.reviewStatus || '未读取到记录',
-    allowedToSend: Boolean(record?.allowedToSend),
+    feishuProcessingStatus: record?.reviewStatus || '未读取到记录',
     website: record?.website || '',
     contacts: record?.contactEmail || '',
     companyDecision: noteValue(record?.notes, 'AI公司判断:'),
@@ -67,10 +66,9 @@ const summary = {
   requested: requestedCustomerIds.length || limit,
   missingCustomerIds,
   feishuSynced: items.filter((item) => item.feishuSyncStatus === 'synced' && item.feishuRecordId).length,
-  allowedToSend: items.filter((item) => item.allowedToSend).length,
   failed: items.filter((item) => item.apolloStatus === 'failed').length,
   byReviewStatus: items.reduce((result, item) => {
-    result[item.feishuReviewStatus] = (result[item.feishuReviewStatus] || 0) + 1;
+    result[item.feishuProcessingStatus] = (result[item.feishuProcessingStatus] || 0) + 1;
     return result;
   }, {}),
 };
@@ -84,6 +82,6 @@ console.log(JSON.stringify({ summary, report: outputPath }, null, 2));
 console.table(items.map((item) => ({
   company: item.companyName,
   apollo: `${item.apolloStatus}/${item.apolloMatchScore}`,
-  feishu: item.feishuReviewStatus,
+  feishu: item.feishuProcessingStatus,
   decision: item.companyDecision.slice(0, 80),
 })));

@@ -284,7 +284,7 @@ test('candidate preparation creates a Feishu review record before queueing', asy
   const result = await service.prepareCustomer({ customerId: 'customer-1' });
   assert.equal(result.feishuRecordId, 'research-1');
   assert.equal(result.researchRecordId, 'research-1');
-  assert.equal(result.waitingForFeishuReview, false);
+  assert.equal('waitingForFeishuReview' in result, false);
   assert.equal(calls.find((item) => !Array.isArray(item)).feishuRecordId, 'research-1');
   assert.equal(calls.some((item) => Array.isArray(item) && item[0] === 'draft-create'), false);
 });
@@ -376,26 +376,30 @@ test('Apollo is not called when the mandatory Feishu research audit cannot be cr
   assert.equal(apolloCalled, false);
 });
 
-test('send dispatcher waits for Feishu approval and does not call Brevo', async () => {
+test('send dispatcher sends a qualified queued email without Feishu approval', async () => {
   let sent = false;
-  const events = [];
+  let getDraftRecordCalled = false;
   const service = new MarketingService({
-    fumeng: {}, enrichment: {}, drafts: {},
+    fumeng: {
+      getCustomer: async () => ({ id: 'customer-1', companyName: 'Example', customerStateId: '2' }),
+      listContacts: async () => [{ id: 'contact-1', name: 'Buyer', email: 'buyer@example.com' }],
+    },
+    enrichment: {}, drafts: {},
     marketing: {
       reserveDue: () => [{ id: 'job-1', customerId: 'customer-1', email: 'buyer@example.com', feishuRecordId: 'rec-1' }],
       isSuppressed: () => false,
-      deferJob: (id, reason) => events.push(['defer', id, reason]),
+      markSent: () => {},
       markCancelled: () => { throw new Error('not expected'); },
       markFailed: () => { throw new Error('not expected'); },
       addEvent: () => {},
     },
-    feishu: { getDraftRecord: async () => ({ reviewStatus: '待审核', allowedToSend: false }) },
+    feishu: { getDraftRecord: async () => { getDraftRecordCalled = true; throw new Error('approval must not be read'); } },
     brevo: { send: async () => { sent = true; return { messageId: 'message' }; } },
-    config: { brevo: { sendingEnabled: true }, feishu: { sendApprovalRequired: true }, fumeng: { writebackEnabled: false }, marketing: { dailySendLimit: 10 } },
+    config: { brevo: { sendingEnabled: true }, fumeng: { writebackEnabled: false }, marketing: { enabled: true, dailySendLimit: 10 } },
   });
   const result = await service.sendDue({ limit: 1 });
-  assert.equal(result.sent, 0);
-  assert.equal(result.results[0].status, 'waiting_for_review');
-  assert.equal(sent, false);
-  assert.equal(events[0][0], 'defer');
+  assert.equal(result.sent, 1);
+  assert.equal(result.results[0].status, 'sent');
+  assert.equal(sent, true);
+  assert.equal(getDraftRecordCalled, false);
 });

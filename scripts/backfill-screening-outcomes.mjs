@@ -49,7 +49,7 @@ const VERIFICATION_REASONS = new Map([
 ]);
 
 function deriveOutcome(item, jobs) {
-  const reviewStatus = String(item.feishuReviewStatus || '');
+  const reviewStatus = String(item.feishuProcessingStatus || item.feishuReviewStatus || '');
   const reason = decisionReason(item);
   if (jobs.active > 0) {
     return {

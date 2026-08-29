@@ -40,7 +40,7 @@ Hard requirements:
 function buildInput(customer, contact, researchWebsite, websiteEvidence, qualificationDecision, organizationEvidence) {
   return JSON.stringify(
     {
-      task: 'Qualify this customer, create a concise profile, suggest relevant MEAN WELL categories, and draft one first-touch email for human review.',
+      task: 'Qualify this customer, create a concise profile, suggest relevant MEAN WELL categories, and draft one first-touch email for automatic delivery when the quality checks pass.',
       evidencePolicy: researchWebsite
         ? 'Use the official website as the primary source, with CRM and Apollo organization data as corroborating evidence. Cite only facts present in the supplied evidence.'
         : 'Use only the CRM fields below. Do not imply that you visited or reviewed the website.',

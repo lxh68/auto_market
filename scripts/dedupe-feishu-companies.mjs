@@ -6,7 +6,7 @@ import { MarketingStore } from '../src/lib/marketing-store.mjs';
 const LIST_FIELDS = ['孚盟联系人ID', '联系人姓名', '联系人邮箱'];
 const FILL_FIELDS = [
   '公司名', '国家', '客户类型', '官网', '客户画像', 'AI推荐产品', 'AI邮件主题', 'AI邮件正文',
-  '人工审核状态', '是否允许发送', '筛选结果', '排除原因', '下一步动作', '备注',
+  '人工审核状态', '筛选结果', '排除原因', '下一步动作', '备注',
 ];
 
 function hasFlag(name) {

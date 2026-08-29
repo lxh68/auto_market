@@ -66,3 +66,21 @@ test('marketing toggle persists and controls sending together', async () => {
   assert.match(fs.readFileSync(envPath, 'utf8'), /EMAIL_SENDING_ENABLED=false/);
   fs.rmSync(directory, { recursive: true, force: true });
 });
+
+test('email sending toggle can be changed independently from the marketing toggle', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kulon-email-toggle-'));
+  const envPath = path.join(directory, '.env');
+  const config = {
+    marketing: { enabled: false, dailyCompanyLimit: 10, dailyResearchLimit: 100, dailySendLimit: 30 },
+    brevo: { sendingEnabled: false },
+  };
+
+  const enabled = await updateMarketingSettings(config, { sendingEnabled: true }, { envPath });
+  assert.equal(enabled.enabled, false);
+  assert.equal(enabled.sendingEnabled, true);
+  assert.equal(enabled.sendingReady, false);
+  assert.match(fs.readFileSync(envPath, 'utf8'), /EMAIL_SENDING_ENABLED=true/);
+  assert.match(fs.readFileSync(envPath, 'utf8'), /MARKETING_AUTOMATION_ENABLED=false/);
+
+  fs.rmSync(directory, { recursive: true, force: true });
+});

@@ -41,6 +41,22 @@ test('marketing queue is idempotent, enforces daily capacity, and suppresses sto
   assert.equal(store.getDashboard().items.find((item) => item.email === 'blocked@example.com').status, 'cancelled');
 });
 
+test('legacy jobs without exact model images are cancelled before delivery', (t) => {
+  const store = makeStore(t);
+  const legacy = store.enqueue(input({ email: 'legacy@example.com' }));
+  const current = store.enqueue(input({
+    email: 'current@example.com',
+    draft: { pricing: { products: [{ model: 'LRS-350-24', imageAvailable: true, imageSource: 'exact_model_asset' }] } },
+  }));
+
+  const cancelled = store.cancelJobsMissingExactProductImages('missing exact model image');
+
+  assert.equal(cancelled, 1);
+  assert.equal(store.getJob(legacy.job.id).status, 'cancelled');
+  assert.equal(store.getJob(legacy.job.id).failureReason, 'missing exact model image');
+  assert.equal(store.getJob(current.job.id).status, 'queued');
+});
+
 test('recent enrichment attempts apply customer cooldown even when no job was queued', (t) => {
   const store = makeStore(t);
   assert.equal(store.hasRecentCustomerActivity('customer-1', 7), false);

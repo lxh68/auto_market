@@ -129,6 +129,9 @@ function validateDraft(draft, responseId) {
   ) {
     invalid.push('compliance');
   }
+  if (Array.isArray(draft?.recommendedProducts) && draft.recommendedProducts.length > 8) {
+    invalid.push('recommendedProducts:length');
+  }
   if (
     Array.isArray(draft?.recommendedProducts) &&
     draft.recommendedProducts.some(

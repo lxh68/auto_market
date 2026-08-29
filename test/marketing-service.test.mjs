@@ -17,7 +17,7 @@ function goodDraft() {
   };
 }
 
-test('automatic draft quality requires verified recipient, applied write-back, and clean content', () => {
+test('automatic draft quality requires a valid recipient, applied write-back, and clean content', () => {
   const base = {
     enrichment: {
       confidence: 100,
@@ -40,6 +40,23 @@ test('automatic draft quality requires verified recipient, applied write-back, a
   assert.ok(blocked.issues.some((issue) => issue.includes('占位符')));
   assert.ok(blocked.issues.some((issue) => issue.includes('回填孚盟')));
   assert.ok(blocked.issues.some((issue) => issue.includes('nickname is required')));
+});
+
+test('automatic draft quality can queue a valid Apollo contact before provider verification', () => {
+  const result = draftQuality({
+    enrichment: {
+      confidence: 100,
+      emailVerified: false,
+      source: 'apollo_search',
+      contact: { email: 'buyer@example.com', jobRole: 'Purchasing Manager' },
+      changes: [],
+      writebackApplied: false,
+    },
+    draft: goodDraft(),
+    autoApproveScore: 85,
+  });
+  assert.equal(result.approved, true);
+  assert.ok(result.warnings.some((warning) => warning.includes('未标记为已验证')));
 });
 
 test('screening outcomes separate explicit exclusion from records needing enrichment', () => {
@@ -287,6 +304,60 @@ test('candidate preparation creates a Feishu review record before queueing', asy
   assert.equal('waitingForFeishuReview' in result, false);
   assert.equal(calls.find((item) => !Array.isArray(item)).feishuRecordId, 'research-1');
   assert.equal(calls.some((item) => Array.isArray(item) && item[0] === 'draft-create'), false);
+});
+
+test('candidate preparation records missing exact model images and does not queue an email', async () => {
+  const updates = [];
+  const service = new MarketingService({
+    fumeng: {
+      getCustomer: async () => ({ id: 'customer-images', companyName: 'Example Power', country: '印度', website: 'example.com' }),
+      listContacts: async () => [{ id: 'contact-images', name: 'Buyer', email: 'buyer@example.com', jobRole: 'Purchasing Manager' }],
+    },
+    enrichment: {
+      enrich: async () => ({
+        status: 'enriched', customer: { id: 'customer-images', companyName: 'Example Power', country: '印度', website: 'example.com' },
+        contact: { id: 'contact-images', name: 'Buyer', email: 'buyer@example.com', jobRole: 'Purchasing Manager' },
+        confidence: 100, emailVerified: true, changes: [], writebackApplied: true, runId: 'run-images',
+      }),
+    },
+    drafts: {
+      analyzeCompanyFromData: async () => ({ draft: {
+        ...goodDraft(), customerType: 'distributor', customerProfile: 'Industrial distributor', country: 'India',
+        industry: 'Industrial', qualificationReason: 'Relevant buyer', recommendedProducts: [{ name: 'LRS series', reason: 'Enclosed models' }],
+      } }),
+    },
+    marketing: {
+      canContact: () => true,
+      enqueue: () => { throw new Error('must not queue without exact images'); },
+      recordExclusion: (input) => { updates.push({ type: 'exclusion', ...input }); },
+      attachEnrichmentFeishuRecord: () => {},
+      resolveCompanyExclusions: () => {},
+    },
+    feishu: {
+      createResearchRecord: async () => ({ record_id: 'research-images' }),
+      updateResearchRecord: async (recordId, input) => { updates.push({ type: 'research', recordId, ...input }); return { record_id: recordId }; },
+    },
+    brevo: {},
+    config: {
+      fumeng: { writebackEnabled: true },
+      marketing: { companyCooldownDays: 7, autoApproveScore: 85, sendWindowStartHour: 9, sendWindowEndHour: 16 },
+      pricing: { maxEmailModels: 6 },
+      sales: { teamName: 'KULON TEAM', email: 'marketing@kulon.com', website: 'https://meanwell-led.com/' },
+    },
+    priceCatalog: {
+      generatedDate: '2026-08-29',
+      entries: Array.from({ length: 6 }, (_, index) => ({
+        model: `LRS-${index + 1}-24`, marketingPrice: 100 + index, currency: 'CNY', quoteDate: '2026-08-29',
+      })),
+    },
+  });
+
+  const result = await service.prepareCustomer({ customerId: 'customer-images' });
+
+  assert.equal(result.queued, false);
+  assert.equal(result.reason, 'product_images_missing');
+  assert.equal(result.missingModels.length, 6);
+  assert.match(updates.filter((item) => item.type === 'research').at(-1).exclusionReason, /具体产品图/);
 });
 
 test('company qualification still runs when Apollo cannot match the organization', async () => {

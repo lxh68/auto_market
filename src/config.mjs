@@ -76,6 +76,13 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
       databasePath: env.DELIVERY_DATABASE_PATH || '.data/delivery.sqlite',
       sendingEnabled: parseBoolean(env.EMAIL_SENDING_ENABLED, false),
     },
+    emailAssets: {
+      publicBaseUrl: (env.EMAIL_ASSET_PUBLIC_BASE_URL || '').replace(/\/$/, ''),
+      productImageDirectory: env.EMAIL_PRODUCT_IMAGE_DIRECTORY || 'public/assets/product-images',
+      productImageManifestPath: env.EMAIL_PRODUCT_IMAGE_MANIFEST_PATH || 'public/assets/product-images/index.json',
+      productImagePublicPath: env.EMAIL_PRODUCT_IMAGE_PUBLIC_PATH || '/product-images',
+      allowBaseModelFallback: parseBoolean(env.EMAIL_PRODUCT_IMAGE_ALLOW_BASE_MODEL_FALLBACK, true),
+    },
     marketing: {
       databasePath: env.MARKETING_DATABASE_PATH || '.data/marketing.sqlite',
       automationToken: env.AUTOMATION_TOKEN || '',
@@ -98,10 +105,18 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
       signatureBackgroundUrl:
         env.SIGNATURE_BACKGROUND_URL || 'https://meanwell.business/sign_images/bgc.png',
     },
+    pricing: {
+      catalogPath: env.PRICE_CATALOG_PATH || '.local_docs/pricing/Kulon最新报价_20260829.md',
+      cutoverDate: env.PRICE_COST_CUTOVER_DATE || '2026-07-01',
+      legacyCostMarkup: Number(env.PRICE_LEGACY_COST_MARKUP || 0.05),
+      marketingMarkup: Number(env.PRICE_MARKETING_MARKUP || 0.05),
+      defaultCurrency: env.PRICE_CURRENCY || 'CNY',
+      maxEmailModels: Math.min(Math.max(Number(env.PRICE_MAX_EMAIL_MODELS || 8), 6), 8),
+    },
   };
 }
 
-export function getCapabilityStatus(config) {
+export function getCapabilityStatus(config, priceCatalog = null) {
   return {
     fumeng: Boolean(config.fumeng.appId && config.fumeng.appSecret),
     fumengWriteback: Boolean(
@@ -132,5 +147,6 @@ export function getCapabilityStatus(config) {
     sending: Boolean(config.brevo.apiKey && config.brevo.sendingEnabled && config.marketing.enabled !== false),
     automation: Boolean(config.marketing.automationToken),
     marketingAutomation: Boolean(config.marketing.automationToken && config.marketing.enabled !== false),
+    pricing: Boolean(priceCatalog?.entries?.length),
   };
 }

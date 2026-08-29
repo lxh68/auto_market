@@ -477,6 +477,27 @@ export class MarketingStore {
     return this.getJob(id);
   }
 
+  cancelJobsMissingExactProductImages(reason = '邮件任务缺少具体型号产品图，已取消。') {
+    const rows = this.db.prepare(
+      "SELECT id, draft_json FROM marketing_jobs WHERE status IN ('queued', 'retry')",
+    ).all();
+    const invalidIds = rows.filter((row) => {
+      const draft = parseJson(row.draft_json, {});
+      const products = draft?.pricing?.products;
+      return !Array.isArray(products) || !products.length || products.some((product) => (
+        !product.imageAvailable || !['exact_model_asset', 'base_model_asset'].includes(product.imageSource)
+      ));
+    }).map((row) => row.id);
+    const now = new Date().toISOString();
+    for (const id of invalidIds) {
+      this.db.prepare(
+        "UPDATE marketing_jobs SET status = 'cancelled', failure_reason = ?, updated_at = ? WHERE id = ? AND status IN ('queued', 'retry')",
+      ).run(clean(reason), now, id);
+      this.addEvent(id, 'cancelled', clean(reason));
+    }
+    return invalidIds.length;
+  }
+
   recordEnrichment(input) {
     const id = crypto.randomUUID();
     const createdAt = new Date().toISOString();

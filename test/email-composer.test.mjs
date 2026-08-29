@@ -46,16 +46,31 @@ test('first-touch HTML uses the approved layout around AI copy', () => {
     sales,
     customer: { companyName: 'Example Power', country: 'India' },
     contact: { name: 'Buyer' },
+    pricedProducts: [
+      { model: 'LRS-350-24', price: 105, currency: 'CNY', availability: 'In Stock' },
+      {
+        model: 'HDR-60-24', price: 63, currency: 'CNY', availability: 'In Stock',
+        imageUrl: 'https://assets.example.test/hdr-60-24.jpg',
+        imageLabel: 'DIN-rail representative image',
+      },
+    ],
+    priceListDate: '2026-08-29',
   });
 
   assert.match(html, /KULON/);
   assert.match(html, /https:\/\/cdn\.shopify\.com\/kulon-logo\.png/);
   assert.match(html, /background:#fff;border-bottom:1px solid #dbe6e1/);
-  assert.match(html, /Power supply sourcing/);
+  assert.match(html, /Selected MEAN WELL/);
   assert.match(html, /3000\+/);
   assert.match(html, /What you can expect/);
   assert.match(html, /Dear Buyer,/);
   assert.match(html, /We can review your requirement/);
+  assert.match(html, /LRS-350-24/);
+  assert.match(html, /https:\/\/assets\.example\.test\/hdr-60-24\.jpg/);
+  assert.match(html, /DIN-rail representative image/);
+  assert.match(html, /CNY \/ PC/);
+  assert.match(html, /In Stock/);
+  assert.match(html, /Request a better quotation/);
   assert.doesNotMatch(html, /Dear Buyer,.*Dear Buyer,/s);
-  assert.match(html, /mailto:Sales@kulon\.com\?subject=MEAN%20WELL%20product%20selection/);
+  assert.match(html, /mailto:Sales@kulon\.com\?subject=MEAN%20WELL%20distributor%20quotation/);
 });

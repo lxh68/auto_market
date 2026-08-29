@@ -25,7 +25,7 @@ Hard requirements:
 - Set reviewRequired based on uncertain company identity or weak factual support, not merely because a recipient has a generic role or mailbox.
 - Every returned string must contain only the requested final audit or email content. Never include hidden reasoning, channel names, drafting instructions, self-talk, or phrases such as "final answer".
 - If evidence is weak, say so in personalizationNotes/riskFlags and use careful language in the email.
-- Recommend at most two MEAN WELL series or product categories. Do not invent exact model numbers when voltage, wattage, enclosure, dimming, certifications, and application details are unknown.
+- Recommend 2-8 relevant MEAN WELL series or product categories based on the company evidence. Prefer recognizable family names such as LRS, RSP, HDR, EDR, ELG, HLG, GST, or IRM when the evidence supports them; do not invent exact model numbers when voltage, wattage, enclosure, dimming, certifications, and application details are unknown. The application will map these recommendations to current priced models.
 - The email must be professional English, 120-190 words, without Markdown.
 - Start the email with "Dear <company name> Team," or "Dear <contact name>," when a real contact name is supplied.
 - emailBody must contain only the greeting and message body. Do not add a sender name, sign-off block, email address, WhatsApp number, website, or any other signature. The application appends the approved HTML signature separately.

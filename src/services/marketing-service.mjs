@@ -2,6 +2,8 @@ import { buildFirstTouchEmailHtml } from '../lib/email-composer.mjs';
 import { isMarketableCustomerState } from '../lib/customer-eligibility.mjs';
 import { AppError } from '../lib/errors.mjs';
 import { nextSendTime, resolveTimeZone } from '../lib/scheduling.mjs';
+import { formatPrice, selectPricedModels } from '../lib/price-catalog.mjs';
+import { getProductImage, listProductImageModels } from '../lib/product-images.mjs';
 import { scorePerson } from './enrichment-service.mjs';
 
 function clean(value) {
@@ -13,6 +15,20 @@ function validEmail(value) {
 }
 
 const COMPANY_EMAIL_LIMIT = 5;
+const MIN_EMAIL_MODELS = 6;
+const ACCEPTED_PRODUCT_IMAGE_SOURCES = new Set(['exact_model_asset', 'base_model_asset']);
+
+function priceText(pricedProducts, priceListDate) {
+  if (!pricedProducts.length) return '';
+  const lines = pricedProducts.map((product) =>
+    `${product.model}: ${formatPrice(product.price, product.currency)} (${product.availability || 'In Stock'})`);
+  return [
+    'Selected distributor references:',
+    ...lines,
+    priceListDate ? `Price list date: ${priceListDate}` : '',
+    'Prices are for initial reference only. Contact us for a more favorable quotation based on model, quantity, destination and commercial terms.',
+  ].filter(Boolean).join('\n');
+}
 
 function recordExclusion(marketing, customer, candidate, reasonCode, reason, details = {}) {
   marketing.recordExclusion?.({
@@ -111,19 +127,21 @@ export function websiteDecision(evidence, modelDraft) {
 
 function draftQuality({ enrichment, draft, autoApproveScore }) {
   const issues = [];
+  const warnings = [];
   const subject = clean(draft.emailSubject);
   const body = clean(draft.emailBody);
   const wordCount = body.split(/\s+/).filter(Boolean).length;
   if (!draft.qualified) issues.push('客户被 AI 判定为不适合营销');
   if (!draft.compliance?.approved) issues.push(...(draft.compliance?.issues || ['AI 合规检查未通过']));
-  if (draft.reviewRequired) issues.push('AI 标记为需要核对');
+  if (draft.reviewRequired && !draft.qualified) issues.push('AI 标记为需要核对');
+  if (draft.reviewRequired && draft.qualified) warnings.push('AI 建议核对，但公司已判定为精准客户');
   if (!subject || subject.length > 100) issues.push('邮件主题为空或过长');
   if (wordCount < 70 || wordCount > 230) issues.push('邮件正文长度不在 70-230 词范围');
   if (/\{\{|\[\s*(name|company|email)\s*\]|<\s*(name|company|email)\s*>/i.test(`${subject}\n${body}`)) {
     issues.push('邮件仍包含未替换占位符');
   }
   if (!validEmail(enrichment.contact?.email)) issues.push('收件邮箱格式无效');
-  if (!enrichment.emailVerified) issues.push('收件邮箱未验证');
+  if (!enrichment.emailVerified) warnings.push('收件邮箱未标记为已验证，已通过格式和来源检查');
   if (enrichment.writebackError) issues.push(`Apollo 新信息回填孚盟失败：${enrichment.writebackError}`);
   if (enrichment.changes?.length && !enrichment.writebackApplied) issues.push('Apollo 新信息尚未回填孚盟');
 
@@ -133,13 +151,19 @@ function draftQuality({ enrichment, draft, autoApproveScore }) {
     title: enrichment.contact?.jobRole,
     linkedinUrl: enrichment.contact?.linkedin,
   }), 10);
+  if (validEmail(enrichment.contact?.email)) score += 10;
   if (draft.qualified && draft.compliance?.approved) score += 10;
   score = Math.min(Math.max(score - Math.max(issues.length - 1, 0) * 5, 0), 100);
-  return { approved: issues.length === 0 && score >= autoApproveScore, score, issues, wordCount };
+  const trustedContactSource = ['apollo_match', 'apollo_search', 'fumeng'].includes(clean(enrichment.source));
+  const approved = issues.length === 0 && (
+    score >= autoApproveScore ||
+    (draft.qualified && trustedContactSource && validEmail(enrichment.contact?.email))
+  );
+  return { approved, score, issues, warnings, wordCount };
 }
 
 export class MarketingService {
-  constructor({ fumeng, enrichment, drafts, marketing, brevo, feishu = null, config }) {
+  constructor({ fumeng, enrichment, drafts, marketing, brevo, feishu = null, config, priceCatalog = null }) {
     this.fumeng = fumeng;
     this.enrichment = enrichment;
     this.drafts = drafts;
@@ -147,6 +171,7 @@ export class MarketingService {
     this.brevo = brevo;
     this.feishu = feishu;
     this.config = config;
+    this.priceCatalog = priceCatalog;
   }
 
   async listCandidates({ limit = 10 } = {}) {
@@ -196,6 +221,24 @@ export class MarketingService {
       return {
         paused: true,
         reason: 'marketing_disabled',
+        targetCompanies,
+        researchLimit: maxResearch,
+        dailySendLimit,
+        companiesMarketedToday: Number(stats.companiesMarketedToday || 0),
+        emailsAllocatedToday: Number(stats.emailsAllocatedToday || 0),
+        remainingEmailsToday: Math.max(dailySendLimit - Number(stats.emailsSentToday || 0), 0),
+        researched: 0,
+        scanned: 0,
+        sourceTotal: 0,
+        results: [],
+      };
+    }
+    if (this.priceCatalog && !listProductImageModels(this.config.emailAssets).length) {
+      const stats = initialStats;
+      return {
+        paused: true,
+        reason: 'product_images_not_ready',
+        message: '尚未上传任何具体型号产品图，暂不继续背调或排队。',
         targetCompanies,
         researchLimit: maxResearch,
         dailySendLimit,
@@ -464,6 +507,66 @@ export class MarketingService {
         websiteEvidence,
       };
     }
+
+    const pricedProducts = this.priceCatalog
+      ? selectPricedModels({
+          recommendedProducts: firstDraft?.recommendedProducts || [],
+          catalog: this.priceCatalog,
+          limit: this.config.pricing?.maxEmailModels || 8,
+        })
+      : [];
+    const productsWithImages = pricedProducts.map((product) => ({
+      ...product,
+      ...getProductImage(product.model, this.config.emailAssets),
+    }));
+    if (this.priceCatalog && !this.priceCatalog.entries?.length) {
+      const reason = `未排除：客户业务精准且联系人可用，但报价目录不可用，暂不发送。${this.priceCatalog.error || '报价目录没有有效型号。'}`;
+      recordExclusion(this.marketing, customer, null, 'price_catalog_unavailable', reason, {
+        qualificationReason: decision.reason,
+        priceCatalogError: this.priceCatalog.error || 'empty',
+      });
+      await this.feishu.updateResearchRecord(researchRecordId, {
+        customer: assessedCustomer, contacts, enrichment, websiteEvidence, decision, draft: firstDraft,
+        screeningResult: '营销目标·待补全', exclusionReason: reason,
+      });
+      return { queued: false, reason: 'price_catalog_unavailable', enrichment, decision, researchRecordId, websiteEvidence };
+    }
+    const missingProductImages = productsWithImages.filter((product) => !product.imageAvailable);
+    if (this.priceCatalog && missingProductImages.length) {
+      const missingModels = missingProductImages.map((product) => product.model).join(', ');
+      const reason = `未排除：客户业务精准且联系人可用，但报价型号缺少对应的具体产品图，暂不发送。待补充型号：${missingModels}。图片不能用系列横幅或分类代表图代替。`;
+      recordExclusion(this.marketing, customer, null, 'product_images_missing', reason, {
+        qualificationReason: decision.reason,
+        missingModels: missingProductImages.map((product) => product.model),
+        matchedModels: productsWithImages.filter((product) => product.imageAvailable).map((product) => product.model),
+      });
+      await this.feishu.updateResearchRecord(researchRecordId, {
+        customer: assessedCustomer, contacts, enrichment, websiteEvidence, decision, draft: firstDraft,
+        screeningResult: '营销目标·待补全', exclusionReason: reason,
+      });
+      return {
+        queued: false,
+        reason: 'product_images_missing',
+        missingModels: missingProductImages.map((product) => product.model),
+        pricedProducts,
+        enrichment,
+        decision,
+        researchRecordId,
+        websiteEvidence,
+      };
+    }
+    if (this.priceCatalog && productsWithImages.length < MIN_EMAIL_MODELS) {
+      const reason = `未排除：客户业务精准且联系人可用，但 AI 推荐只匹配到 ${productsWithImages.length} 个型号，少于首封邮件要求的 ${MIN_EMAIL_MODELS}-${this.config.pricing?.maxEmailModels || 8} 个型号，暂不发送。`;
+      recordExclusion(this.marketing, customer, null, 'price_models_insufficient', reason, {
+        recommendedProducts: firstDraft?.recommendedProducts || [],
+        matchedModels: productsWithImages.map((product) => product.model),
+      });
+      await this.feishu.updateResearchRecord(researchRecordId, {
+        customer: assessedCustomer, contacts, enrichment, websiteEvidence, decision, draft: firstDraft,
+        screeningResult: '营销目标·待补全', exclusionReason: reason,
+      });
+      return { queued: false, reason: 'price_models_insufficient', enrichment, decision, researchRecordId, websiteEvidence, pricedProducts };
+    }
     const queuedJobs = [];
     const excluded = [];
     const contactOutcomes = [];
@@ -484,6 +587,7 @@ export class MarketingService {
         contact: candidate.contact,
         person: candidate.person,
         emailVerified: candidate.emailVerified,
+        source: candidate.source,
         changes: candidate.changes,
         writebackApplied: candidate.writebackApplied,
       };
@@ -525,8 +629,15 @@ export class MarketingService {
         endHour: this.config.marketing.sendWindowEndHour,
         jitterMinutes,
       });
-      const htmlContent = buildFirstTouchEmailHtml({ body: bundle.draft.emailBody, sales: this.config.sales, customer: assessedCustomer, contact: candidate.contact });
-      const textContent = `${bundle.draft.emailBody}\n\n${this.config.sales.teamName}\nEmail: ${this.config.sales.email}\nWebsite: ${this.config.sales.website}`;
+      const htmlContent = buildFirstTouchEmailHtml({
+        body: bundle.draft.emailBody,
+        sales: this.config.sales,
+        customer: assessedCustomer,
+        contact: candidate.contact,
+        pricedProducts: productsWithImages,
+        priceListDate: this.priceCatalog?.generatedDate || '',
+      });
+      const textContent = `${bundle.draft.emailBody}\n\n${priceText(productsWithImages, this.priceCatalog?.generatedDate || '')}\n\n${this.config.sales.teamName}\nEmail: ${this.config.sales.email}\nWebsite: ${this.config.sales.website}`;
       const result = this.marketing.enqueue({
         customerId: customer.id,
         contactId: candidate.contact.id,
@@ -547,7 +658,7 @@ export class MarketingService {
           confidence: enrichment.confidence,
           emailVerified: candidate.emailVerified,
         },
-        draft: bundle.draft,
+        draft: { ...bundle.draft, pricing: { priceListDate: this.priceCatalog?.generatedDate || '', products: productsWithImages } },
         writeback: { applied: candidate.writebackApplied, changes: candidate.changes },
         feishuRecordId,
       });
@@ -602,8 +713,33 @@ export class MarketingService {
       endHour: this.config.marketing.sendWindowEndHour,
       jitterMinutes,
     });
-    const htmlContent = buildFirstTouchEmailHtml({ body: draft.emailBody, sales: this.config.sales, customer, contact });
-    const textContent = `${draft.emailBody}\n\n${this.config.sales.teamName}\nEmail: ${this.config.sales.email}\nWebsite: ${this.config.sales.website}`;
+    const pricedProducts = this.priceCatalog
+      ? selectPricedModels({
+          recommendedProducts: draft.recommendedProducts || [],
+          catalog: this.priceCatalog,
+          limit: this.config.pricing?.maxEmailModels || 8,
+        })
+      : [];
+    const productsWithImages = pricedProducts.map((product) => ({
+      ...product,
+      ...getProductImage(product.model, this.config.emailAssets),
+    }));
+    if (this.priceCatalog && productsWithImages.some((product) => !product.imageAvailable)) {
+      throw new AppError('邮件暂未排队：报价型号缺少对应的具体产品图，请先补充型号图片', {
+        status: 422,
+        code: 'PRODUCT_IMAGES_MISSING',
+        details: { missingModels: productsWithImages.filter((product) => !product.imageAvailable).map((product) => product.model) },
+      });
+    }
+    const htmlContent = buildFirstTouchEmailHtml({
+      body: draft.emailBody,
+      sales: this.config.sales,
+      customer,
+      contact,
+      pricedProducts: productsWithImages,
+      priceListDate: this.priceCatalog?.generatedDate || '',
+    });
+    const textContent = `${draft.emailBody}\n\n${priceText(productsWithImages, this.priceCatalog?.generatedDate || '')}\n\n${this.config.sales.teamName}\nEmail: ${this.config.sales.email}\nWebsite: ${this.config.sales.website}`;
     const existing = this.marketing.findLatestJob?.({ customerId: customer.id, recipient: contact.email });
     if (existing) {
       return {
@@ -632,7 +768,7 @@ export class MarketingService {
       status: 'queued',
       score: 0,
       scheduledAt,
-      draft,
+      draft: { ...draft, pricing: { priceListDate: this.priceCatalog?.generatedDate || '', products: productsWithImages } },
       feishuRecordId,
     });
   }
@@ -655,6 +791,20 @@ export class MarketingService {
         if (this.marketing.isSuppressed(job.email)) {
           results.push({ id: job.id, status: 'cancelled', reason: 'suppressed' });
           this.marketing.markCancelled(job.id, 'Recipient is suppressed');
+          continue;
+        }
+        if (this.priceCatalog && !job.draft?.pricing?.products?.length) {
+          const reason = '旧版邮件任务未使用当前报价模板，已取消，避免发送过期内容。';
+          this.marketing.markCancelled(job.id, reason);
+          results.push({ id: job.id, status: 'cancelled', reason: 'legacy_template' });
+          continue;
+        }
+        if (this.priceCatalog && job.draft?.pricing?.products?.some((product) => (
+          !product.imageAvailable || !ACCEPTED_PRODUCT_IMAGE_SOURCES.has(product.imageSource)
+        ))) {
+          const reason = '邮件任务缺少具体型号产品图，已取消，避免把系列横幅或分类图当作型号实物图发送。';
+          this.marketing.markCancelled(job.id, reason);
+          results.push({ id: job.id, status: 'cancelled', reason: 'product_images_missing' });
           continue;
         }
         if (this.feishu?.getDraftRecord && !job.feishuRecordId) {

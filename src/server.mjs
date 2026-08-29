@@ -19,8 +19,11 @@ import { MarketingService } from './services/marketing-service.mjs';
 import { getRelaySettings, updateRelaySettings } from './lib/relay-settings.mjs';
 import { getMarketingSettings, updateMarketingSettings } from './lib/marketing-settings.mjs';
 import { isPrivateNetworkAddress } from './lib/network-access.mjs';
+import { loadPriceCatalog } from './lib/price-catalog.mjs';
+import { listProductImageModels } from './lib/product-images.mjs';
 
 const config = createConfig();
+const priceCatalog = await loadPriceCatalog(config.pricing);
 const fumeng = new FumengClient(config.fumeng);
 const apollo = new ApolloClient(config.apollo);
 const openai = new OpenAIClient(config.openai);
@@ -29,9 +32,15 @@ const brevo = new BrevoClient(config.brevo);
 const drafts = new DraftService({ fumeng, openai, sales: config.sales });
 const delivery = new DeliveryStore({ databasePath: path.resolve(config.brevo.databasePath) });
 const marketingStore = new MarketingStore({ databasePath: path.resolve(config.marketing.databasePath) });
+const cancelledLegacyMarketingJobs = priceCatalog.entries.length
+  ? marketingStore.cancelJobsMissingExactProductImages()
+  : 0;
+if (cancelledLegacyMarketingJobs) {
+  console.warn(`Cancelled ${cancelledLegacyMarketingJobs} legacy marketing jobs without exact model images.`);
+}
 const enrichment = new EnrichmentService({ apollo, fumeng, marketing: marketingStore, config });
 const marketing = new MarketingService({
-  fumeng, enrichment, drafts, marketing: marketingStore, brevo, feishu, config,
+  fumeng, enrichment, drafts, marketing: marketingStore, brevo, feishu, config, priceCatalog,
 });
 let dailyMarketingRun = null;
 const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
@@ -136,12 +145,26 @@ function runMarketingBatchSafely() {
 async function handleApi(request, response, url) {
   if (request.method === 'GET' && url.pathname === '/api/health') {
     const dailyStats = marketingStore.getDailyMarketingStats();
+    const productImageModels = listProductImageModels(config.emailAssets);
     return sendJson(response, 200, {
       ok: true,
-      capabilities: getCapabilityStatus(config),
+      capabilities: {
+        ...getCapabilityStatus(config, priceCatalog),
+        productImages: productImageModels.length > 0,
+      },
       model: config.openai.model,
       dailySendLimit: config.marketing.dailySendLimit,
       marketing: getMarketingSettings(config, dailyStats),
+      pricing: {
+        available: Boolean(priceCatalog.entries.length),
+        entryCount: priceCatalog.entries.length,
+        generatedDate: priceCatalog.generatedDate,
+        error: priceCatalog.error,
+      },
+      productImages: {
+        ready: productImageModels.length > 0,
+        availableCount: productImageModels.length,
+      },
       bind: `${config.server.host}:${config.server.port}`,
     });
   }
@@ -167,13 +190,16 @@ async function handleApi(request, response, url) {
     requireMarketingSettingsAccess(request);
     const body = await readBody(request);
     const settings = await updateMarketingSettings(config, body);
-    const requestedEnabled = body.enabled === true || ['1', 'true', 'yes', 'on'].includes(String(body.enabled || '').toLowerCase());
-    if (settings.enabled && requestedEnabled) {
-      void runMarketingBatchSafely().catch((error) => console.error('Marketing batch start failed:', error));
+    const requestedMarketingEnabled = body.enabled === true || ['1', 'true', 'yes', 'on'].includes(String(body.enabled || '').toLowerCase());
+    const requestedSendingEnabled = body.sendingEnabled === true || ['1', 'true', 'yes', 'on'].includes(String(body.sendingEnabled || '').toLowerCase());
+    if (settings.enabled && settings.sendingEnabled && (requestedMarketingEnabled || requestedSendingEnabled)) {
+      void runMarketingBatchSafely()
+        .then(() => marketing.sendDue({ limit: config.marketing.dailySendLimit }))
+        .catch((error) => console.error('Marketing start failed:', error));
     }
     return sendJson(response, 200, {
       ...settings,
-      starting: Boolean(settings.enabled && requestedEnabled),
+      starting: Boolean(settings.enabled && settings.sendingEnabled && (requestedMarketingEnabled || requestedSendingEnabled)),
     });
   }
 
@@ -368,7 +394,11 @@ async function handleApi(request, response, url) {
 }
 
 async function serveStatic(response, pathname) {
-  const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\//, '');
+  const relative = pathname === '/'
+    ? 'index.html'
+    : pathname.startsWith('/email-assets/')
+      ? `assets/${pathname.slice('/email-assets/'.length)}`
+      : pathname.replace(/^\//, '');
   const target = path.resolve(publicDir, relative);
   if (!target.startsWith(`${publicDir}${path.sep}`)) {
     throw new AppError('文件不存在', { status: 404, code: 'NOT_FOUND' });

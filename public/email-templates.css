@@ -73,6 +73,13 @@ main { width: min(1180px, calc(100% - 48px)); margin: 34px auto 60px; }
 .price-table tbody tr:nth-child(even) { background: #f1f7f4; }
 .price-table td:first-child { color: #17384e; font-weight: 700; }
 .price-table td:not(:first-child), .price-table th:not(:first-child) { text-align: right; }
+.product-grid { width: 100%; margin: 20px 0 14px; border-collapse: separate; border-spacing: 8px; }
+.product-grid td { width: 50%; padding: 0 0 11px; background: #f5f8f8; border: 1px solid #dbe5e7; vertical-align: top; }
+.product-grid img { display: block; width: 100%; height: 108px; object-fit: cover; }
+.product-image-pending { display: flex; align-items: center; justify-content: center; height: 108px; padding: 12px; color: #78868b; background: #edf2f2; font-size: 11px; line-height: 1.5; text-align: center; }
+.product-grid strong, .product-grid span { display: block; padding: 0 11px; }
+.product-grid strong { margin-top: 9px; color: #17384e; font-size: 14px; }
+.product-grid span { margin-top: 3px; color: #687880; font-size: 11px; line-height: 1.4; }
 .fine-print { margin: 9px 0 18px !important; color: #738088; font-size: 11px; line-height: 1.4; }
 .cta-line { margin-top: 20px !important; }
 .reply-cta { display: inline-block; padding: 11px 18px; color: #fff !important; background: #118f42; font-weight: 700; }
@@ -141,6 +148,9 @@ main { width: min(1180px, calc(100% - 48px)); margin: 34px auto 60px; }
   .price-intro span { display: block; margin-top: 4px; }
   .price-table { font-size: 10px; }
   .price-table th, .price-table td { padding: 7px 4px; }
+  .product-grid { display: block; width: 100%; margin: 20px 0; }
+  .product-grid tbody, .product-grid tr { display: block; }
+  .product-grid td { display: block; width: 100%; margin-bottom: 9px; }
   .hero-band { padding-left: 30px; padding-right: 30px; }
   .hero-band h3 { font-size: 28px; }
   .feature-grid, .feature-grid tbody, .feature-grid tr { display: block; }

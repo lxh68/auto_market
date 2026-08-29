@@ -112,6 +112,46 @@ function renderMessageParagraphs(body) {
     .join('');
 }
 
+function formatReferencePrice(value, currency = 'CNY') {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return '--';
+  return `${escapeHtml(currency || 'CNY')} ${amount.toFixed(2)}`;
+}
+
+function renderPriceBlock(pricedProducts = [], priceListDate = '') {
+  if (!Array.isArray(pricedProducts) || !pricedProducts.length) return '';
+  const currency = escapeHtml(pricedProducts[0]?.currency || 'CNY');
+  const cards = pricedProducts.map((product) => `
+                    <td width="50%" style="width:50%;padding:7px;vertical-align:top">
+                      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;height:104px;border:1px solid #dce6e8;border-collapse:collapse;background:#fff">
+                        <tr>
+                          <td width="92" style="width:92px;padding:7px;vertical-align:middle;background:#f4f7f7">
+                            ${product.imageUrl
+                              ? `<img src="${escapeHtml(product.imageUrl)}" width="78" height="76" alt="${escapeHtml(product.model)} ${escapeHtml(product.imageLabel || 'exact product image')}" style="display:block;width:78px;height:76px;object-fit:contain;border:0">`
+                              : '<span style="display:block;color:#7c898e;font-size:10px;line-height:14px;text-align:center">Exact model image pending</span>'}
+                          </td>
+                          <td style="padding:8px 7px;vertical-align:middle">
+                            <span style="display:block;color:#65747b;font-size:9px;line-height:13px;text-transform:uppercase">MEAN WELL</span>
+                            <strong style="display:block;margin:2px 0 5px;color:#17384e;font-size:13px;line-height:17px">${escapeHtml(product.model)}</strong>
+                            <span style="display:block;color:#17384e;font-size:11px;line-height:15px">${formatReferencePrice(product.price, product.currency)} / PC</span>
+                            <span style="display:block;margin-top:2px;color:#118f42;font-size:10px;line-height:14px;font-weight:700">${escapeHtml(product.availability || 'In Stock')}</span>
+                          </td>
+                        </tr>
+                      </table>
+                    </td>`);
+  const cardRows = [];
+  for (let index = 0; index < cards.length; index += 2) {
+    cardRows.push(`<tr>${cards.slice(index, index + 2).join('')}${cards[index + 1] ? '' : '<td width="50%" style="width:50%;padding:7px">&nbsp;</td>'}</tr>`);
+  }
+  const dateNote = priceListDate ? ` List updated ${escapeHtml(priceListDate)}.` : '';
+  return `
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:24px 0 8px">
+                <tr><td style="padding:0 0 8px;color:#17384e;font-size:16px;font-weight:700">Selected MEAN WELL models</td><td align="right" style="padding:0 0 8px;color:#687880;font-size:11px">${currency} / PC</td></tr>
+                <tr><td colspan="2" style="padding:0"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;font-size:12px;line-height:1.3">${cardRows.join('')}</table></td></tr>
+                <tr><td colspan="2" style="padding:8px 0 0;color:#738088;font-size:11px;line-height:17px">Prices are for initial reference only.${dateNote} Final price depends on model, quantity, destination and commercial terms.</td></tr>
+              </table>`;
+}
+
 function templateGreeting({ customer, contact }) {
   const name = String(contact?.name || '').trim();
   const company = String(customer?.companyName || '').trim();
@@ -122,13 +162,15 @@ function templateGreeting({ customer, contact }) {
  * Production first-touch layout. The AI supplies only the personalized copy;
  * the surrounding structure stays consistent with the approved template preview.
  */
-export function buildFirstTouchEmailHtml({ body, sales, customer = {}, contact = {} }) {
+export function buildFirstTouchEmailHtml({ body, sales, customer = {}, contact = {}, pricedProducts = [], priceListDate = '' }) {
   const signature = buildEmailSignatureHtml(sales);
   const greeting = escapeHtml(templateGreeting({ customer, contact }));
   const companyName = escapeHtml(customer.companyName || 'your company');
   const country = escapeHtml(customer.country || 'your market');
   const logoUrl = escapeHtml(normalizeWebsite(sales.logoUrl));
   const message = renderMessageParagraphs(body);
+  const priceBlock = renderPriceBlock(pricedProducts, priceListDate);
+  const referenceCurrency = escapeHtml(pricedProducts[0]?.currency || 'CNY');
 
   return `<!doctype html>
 <html lang="en">
@@ -140,25 +182,37 @@ export function buildFirstTouchEmailHtml({ body, sales, customer = {}, contact =
             <td style="padding:17px 34px;background:#fff;border-bottom:1px solid #dbe6e1">
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse">
                 <tr>
-                  <td style="vertical-align:middle">${logoUrl ? `<img src="${logoUrl}" width="190" alt="KULON Electronics" style="display:block;width:190px;max-width:100%;height:auto;border:0">` : '<strong style="font-size:28px;line-height:32px;color:#082f4c">KULON</strong>'}</td>
+                  <td style="vertical-align:middle">${logoUrl ? `<img src="${logoUrl}" width="190" alt="MEAN WELL KULON" style="display:block;width:190px;max-width:100%;height:auto;border:0">` : '<strong style="font-size:28px;line-height:32px;color:#082f4c">MEAN WELL KULON</strong>'}</td>
                   <td align="right" style="vertical-align:middle;font-size:11px;line-height:16px;color:#557169">MEAN WELL POWER SUPPLY SOLUTIONS</td>
                 </tr>
               </table>
             </td>
           </tr>
           <tr>
-            <td style="padding:27px 34px 30px;background:#113d35;color:#fff">
-              <p style="margin:0 0 10px;font-size:12px;line-height:18px;color:#a9e1bd">MEAN WELL KULON TEAM</p>
-              <p style="margin:0;font-size:27px;line-height:32px;font-weight:700;color:#fff">Power supply sourcing<br><span style="color:#a9e1bd">with a practical local team</span></p>
-              <p style="margin:14px 0 0;font-size:14px;line-height:22px;color:#e0f0e7">We help distributors, integrators and project buyers find suitable MEAN WELL solutions and move enquiries forward.</p>
+            <td style="padding:0;background:#082f49;color:#fff;border-bottom:5px solid #45a66f">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse">
+                <tr>
+                  <td style="padding:29px 24px 31px 34px;vertical-align:top">
+                    <p style="margin:0 0 10px;font-size:11px;line-height:17px;color:#85d496;font-weight:800">DISTRIBUTOR PRICE BRIEF</p>
+                    <p style="margin:0;font-size:27px;line-height:32px;font-weight:700;color:#fff">Selected MEAN WELL<br><span style="color:#72d48a">models for your market</span></p>
+                    <p style="margin:14px 0 0;font-size:13px;line-height:20px;color:#d5e2e6">A practical price reference for industrial power supply sourcing and quotation planning.</p>
+                  </td>
+                  <td style="width:30%;padding:31px 24px;border-left:1px solid #31566a;vertical-align:top">
+                    <p style="margin:0 0 4px;font-size:9px;line-height:13px;color:#9eb5bf;font-weight:700">REFERENCE CURRENCY</p>
+                    <p style="margin:0 0 20px;font-size:15px;line-height:19px;color:#fff;font-weight:700">${referenceCurrency} / PC</p>
+                    <p style="margin:0 0 4px;font-size:9px;line-height:13px;color:#9eb5bf;font-weight:700">AVAILABILITY</p>
+                    <p style="margin:0;font-size:15px;line-height:19px;color:#fff;font-weight:700">In Stock</p>
+                  </td>
+                </tr>
+              </table>
             </td>
           </tr>
-          <tr><td style="height:5px;background:#45a66f;font-size:0;line-height:0">&nbsp;</td></tr>
           <tr>
             <td style="padding:30px 34px 10px;font-size:15px;line-height:1.6">
               <p style="margin:0 0 18px;font-size:17px;font-weight:700;color:#113d35">${greeting}</p>
               <p style="margin:0 0 18px;color:#586267">A practical starting point for ${companyName} in ${country}.</p>
               ${message}
+              ${priceBlock}
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:24px 0 20px;background:#f0f7f2">
                 <tr>
                   <td width="33%" style="width:33%;padding:16px 10px;border-right:1px solid #d5e7dc"><strong style="display:block;color:#113d35;font-size:16px;line-height:20px">MEAN WELL</strong><span style="display:block;color:#66736d;font-size:11px;line-height:17px">product-focused support</span></td>
@@ -170,8 +224,8 @@ export function buildFirstTouchEmailHtml({ body, sales, customer = {}, contact =
                 <tr><td style="padding:13px 16px 4px;font-size:15px;font-weight:700;color:#113d35">What you can expect</td></tr>
                 <tr><td style="padding:0 16px 13px;font-size:12px;line-height:19px;color:#66736d">Clear model information &nbsp;·&nbsp; Responsive quotation support &nbsp;·&nbsp; Practical communication for international orders</td></tr>
               </table>
-              <p style="margin:0 0 20px">May I send you a short selection for your current industrial or lighting applications?</p>
-              <p style="margin:0 0 24px"><a href="mailto:${escapeHtml(sales.email)}?subject=MEAN%20WELL%20product%20selection" style="display:inline-block;padding:11px 18px;background:#45a66f;color:#fff;text-decoration:none;font-weight:700">Discuss a product selection</a></p>
+              <p style="margin:0 0 20px">Contact us with your target models, quantity and destination, and we will check whether a more favorable distributor quotation is available for you.</p>
+              <p style="margin:0 0 24px"><a href="mailto:${escapeHtml(sales.email)}?subject=MEAN%20WELL%20distributor%20quotation" style="display:inline-block;padding:11px 18px;background:#45a66f;color:#fff;text-decoration:none;font-weight:700">Request a better quotation</a></p>
             </td>
           </tr>
           <tr><td style="padding:0 34px 28px">${signature}</td></tr>

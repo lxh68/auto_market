@@ -85,7 +85,7 @@ const ids = [
   'page-breadcrumb','global-search','nav-customer-count','metric-customers','metric-customer-note','metric-candidates','metric-marketed','metric-review','metric-sent','metric-pending','metric-excluded','process-customers','process-ai','process-review','process-results','priority-list','system-status-list','start-pilot','pending-list','pending-summary','excluded-list','excluded-summary',
   'reload-customers','customer-search','customer-scope-filter','customer-owner-filter','customer-country-filter','customer-industry-filter','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
   'review-model','review-empty','review-workspace','review-customer-name','review-customer-facts','contact-select','generate-draft','research-option','research-website','draft-loading','draft-result','qualification-badge','qualification-title','qualification-reason','profile-facts','customer-profile','recommended-products','draft-warnings','model-name','email-subject','email-body','preview-subject','preview-message','signature-team-name','signature-email','signature-website','sync-status','sync-feishu',
-  'queue-pending','queue-approved','queue-list','refresh-queue','delivery-total','delivery-delivered','delivery-opened','delivery-failed','delivery-webhook-state','delivery-status-filter','delivery-message-list','delivery-empty','refresh-delivery','integration-list','check-integrations','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','companies-marketed-today','companies-researched-today','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
+  'queue-pending','queue-approved','queue-list','refresh-queue','delivery-total','delivery-delivered','delivery-opened','delivery-failed','delivery-webhook-state','delivery-status-filter','delivery-message-list','delivery-empty','refresh-delivery','integration-list','check-integrations','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
   'customer-drawer','drawer-code','drawer-name','drawer-website','drawer-facts','drawer-contacts','drawer-generate','toast',
 ];
 const elements = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
@@ -100,6 +100,7 @@ const capabilityInfo = [
   { key: 'deliveryTracking', name: 'Brevo 状态回传', symbol: 'BR', detail: '送达、打开、点击、退信与停止事件' },
   { key: 'signature', name: '邮件身份', symbol: '@', detail: 'marketing@kulon.com 与团队签名' },
   { key: 'automation', name: 'n8n 调度', symbol: 'N8', detail: '定时选客、补全、排队与触发发送' },
+  { key: 'productImages', name: '具体型号产品图', symbol: 'PI', detail: '每个报价型号对应一张实物图' },
   { key: 'sending', name: 'Brevo 发送', symbol: '→', detail: '发送开关和每日限额均已配置时才可执行' },
 ];
 
@@ -230,13 +231,26 @@ function renderSystemStatus() {
   }));
   elements['review-model'].textContent = state.demoMode ? 'synthetic-preview' : state.health.model || '模型待配置';
   elements['integration-list'].replaceChildren(...capabilityInfo.map((item) => {
-    const ready = Boolean(capabilities[item.key]);
+    const ready = item.key === 'sending'
+      ? Boolean(capabilities[item.key] && capabilities.productImages)
+      : Boolean(capabilities[item.key]);
     const row = document.createElement('div'); row.className = 'integration-row';
     const symbol = document.createElement('span'); symbol.className = 'integration-symbol'; symbol.textContent = item.symbol;
     const identity = document.createElement('div');
     const title = document.createElement('strong'); title.textContent = item.name;
     const sub = document.createElement('small'); sub.textContent = item.key === 'openai' ? text(state.health.model, item.detail) : item.detail; identity.append(title, sub);
-    const description = document.createElement('p'); description.textContent = ready ? '配置完整，服务可调用。' : item.key === 'sending' ? '正式发送开关仍关闭。' : '请在本机 .env 中完成配置。';
+    const description = document.createElement('p');
+    description.textContent = ready
+      ? item.key === 'productImages'
+        ? `已发现 ${state.health.productImages?.availableCount || 0} 个具体型号图片。`
+        : '配置完整，服务可调用。'
+      : item.key === 'productImages'
+        ? '尚未上传具体型号图片，营销会暂停在背调前。'
+        : item.key === 'sending' && !capabilities.productImages
+          ? '具体型号图片未准备完成，实际发送会被拦截。'
+          : item.key === 'sending'
+            ? '正式发送开关仍关闭。'
+            : '请在本机 .env 中完成配置。';
     const status = document.createElement('span'); status.className = `connection-state ${ready ? 'ready' : 'missing'}`; status.textContent = ready ? '● 已连接' : '○ 未连接';
     row.append(symbol, identity, description, status); return row;
   }));
@@ -284,6 +298,15 @@ function renderMarketingSettings(settings) {
   elements['marketing-toggle-status'].textContent = enabled
     ? '当前已开启，后台会继续运行'
     : '当前已暂停，不会新增背调或发送';
+  const sendingEnabled = settings.sendingEnabled === true;
+  elements['email-sending-toggle'].classList.toggle('is-active', sendingEnabled);
+  elements['email-sending-toggle'].classList.toggle('is-paused', !sendingEnabled);
+  elements['email-sending-toggle'].setAttribute('aria-pressed', String(sendingEnabled));
+  elements['email-sending-toggle'].setAttribute('aria-label', sendingEnabled ? '暂停邮箱发送' : '开启邮箱发送');
+  elements['email-sending-toggle-label'].textContent = sendingEnabled ? '暂停发信' : '开启发信';
+  elements['email-sending-toggle-status'].textContent = sendingEnabled
+    ? (enabled ? '已开启，排期到期后会调用 Brevo 发送' : '已开启，但营销总开关关闭，暂不会发送')
+    : '当前已关闭，不会真正发信';
   document.querySelectorAll('[data-daily-limit]').forEach((element) => {
     element.textContent = String(settings.dailySendLimit || 300);
   });
@@ -328,6 +351,7 @@ async function toggleMarketing() {
       body: JSON.stringify({
         dailyCompanyLimit: Number(elements['daily-company-limit'].value),
         enabled: next,
+        sendingEnabled: state.marketingSettings?.sendingEnabled === true,
       }),
     });
     renderMarketingSettings(settings);
@@ -341,6 +365,31 @@ async function toggleMarketing() {
     toast(error.message, 'error');
   } finally {
     elements['marketing-toggle'].disabled = false;
+  }
+}
+
+async function toggleEmailSending() {
+  const current = state.marketingSettings?.sendingEnabled === true;
+  const next = !current;
+  elements['email-sending-toggle'].disabled = true;
+  elements['email-sending-toggle-status'].textContent = next ? '正在开启 Brevo 发信...' : '正在暂停 Brevo 发信...';
+  try {
+    const settings = await api('/api/settings/marketing', {
+      method: 'PUT', headers: settingsHeaders(),
+      body: JSON.stringify({
+        dailyCompanyLimit: Number(elements['daily-company-limit'].value),
+        enabled: state.marketingSettings?.enabled === true,
+        sendingEnabled: next,
+      }),
+    });
+    renderMarketingSettings(settings);
+    await checkHealth();
+    toast(next ? '邮箱发送已开启' : '邮箱发送已暂停', 'success');
+  } catch (error) {
+    elements['email-sending-toggle-status'].textContent = error.message;
+    toast(error.message, 'error');
+  } finally {
+    elements['email-sending-toggle'].disabled = false;
   }
 }
 
@@ -674,7 +723,7 @@ async function loadDelivery() {
 }
 
 async function checkHealth() {
-  state.health = state.demoMode ? { capabilities: { fumeng: true, apollo: true, fumengWriteback: true, openai: true, feishu: true, deliveryTracking: true, automation: true, signature: true, sending: false, webSearch: false }, model: 'synthetic-preview', dailySendLimit: 10, marketing: { dailyCompanyLimit: 10, companiesMarketedToday: 0, remainingCompaniesToday: 10 } } : await api('/api/health');
+  state.health = state.demoMode ? { capabilities: { fumeng: true, apollo: true, fumengWriteback: true, openai: true, feishu: true, deliveryTracking: true, automation: true, signature: true, sending: false, webSearch: false }, model: 'synthetic-preview', dailySendLimit: 10, marketing: { dailyCompanyLimit: 10, companiesMarketedToday: 0, remainingCompaniesToday: 10, enabled: false, sendingEnabled: false } } : await api('/api/health');
   renderSystemStatus();
   document.querySelectorAll('[data-daily-limit]').forEach((element) => {
     element.textContent = String(state.health.dailySendLimit || 10);
@@ -737,7 +786,7 @@ document.querySelectorAll('[data-sort]').forEach((button) => button.addEventList
 elements['global-search'].addEventListener('input', (event) => { elements['customer-search'].value = event.target.value; if (event.target.value.trim()) { goTo('customers'); renderCustomers(); } });
 elements['start-pilot'].addEventListener('click', () => goTo('queue'));
 elements['drawer-generate'].addEventListener('click', openReviewForCustomer);
-elements['generate-draft'].addEventListener('click', generateDraft); elements['email-subject'].addEventListener('input', updateEmailPreview); elements['email-body'].addEventListener('input', updateEmailPreview); elements['sync-feishu'].addEventListener('click', syncFeishu); elements['relay-settings-form'].addEventListener('submit', saveRelaySettings); elements['daily-company-form'].addEventListener('submit', saveMarketingSettings); elements['marketing-toggle'].addEventListener('click', toggleMarketing);
+elements['generate-draft'].addEventListener('click', generateDraft); elements['email-subject'].addEventListener('input', updateEmailPreview); elements['email-body'].addEventListener('input', updateEmailPreview); elements['sync-feishu'].addEventListener('click', syncFeishu); elements['relay-settings-form'].addEventListener('submit', saveRelaySettings); elements['daily-company-form'].addEventListener('submit', saveMarketingSettings); elements['marketing-toggle'].addEventListener('click', toggleMarketing); elements['email-sending-toggle'].addEventListener('click', toggleEmailSending);
 elements['refresh-queue'].addEventListener('click', async () => { await loadQueue(); await loadDelivery(); });
 elements['refresh-delivery'].addEventListener('click', loadDelivery);
 elements['delivery-status-filter'].addEventListener('change', renderDelivery);

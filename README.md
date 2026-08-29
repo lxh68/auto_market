@@ -112,6 +112,13 @@ npm test
 - `DAILY_COMPANY_LIMIT`：每日营销公司目标/上限，网页可以修改；实际公司数可能因候选质量或缺少已验证联系人而更低。
 - `DAILY_RESEARCH_LIMIT`：系统每天最多实际调用 Apollo 背调的次数。公司数量不是发送数量，邮件队列超过当天发送额度后仍可继续寻找精准客户。
 - `DAILY_SEND_LIMIT`：Brevo 每天实际发送的邮箱上限，当前基础营销上限为 300 封；它不限制背调或排队数量。
+- `EMAIL_ASSET_PUBLIC_BASE_URL`：邮件图片的公网前缀，当前为 `https://meanwell.business`。产品卡片只接受完整型号对应的具体产品图，或有明确产品型号前缀的具体基础型号图，不使用纯系列横幅或分类代表图。
+- `EMAIL_PRODUCT_IMAGE_DIRECTORY`：本地具体型号图片目录，默认是 `public/assets/product-images`。
+- `EMAIL_PRODUCT_IMAGE_MANIFEST_PATH`：可选的型号到图片文件/公网 URL 映射，默认是 `public/assets/product-images/index.json`。
+- `EMAIL_PRODUCT_IMAGE_PUBLIC_PATH`：Hostinger 下的产品图片目录，当前为 `/MarketResource/AllSeriesPicturesOfMEANWELL`。
+- `EMAIL_PRODUCT_IMAGE_ALLOW_BASE_MODEL_FALLBACK`：完整型号没有图片时，是否允许匹配已有的具体基础型号图片，例如 `HLG-100-24` 匹配 `HLG-100H.png`；纯 `HLG`、`LRS` 等系列名不会匹配。
+- Hostinger 现有型号图片位于 `public_html/MarketResource/AllSeriesPicturesOfMEANWELL/`，按产品类型、系列和型号分层存放。邮件 Logo、Banner 和签名背景位于 `public_html/email_images/` 与 `public_html/sign_images/`。
+- 上传包还包含 `signature-bgc.png`，用于邮件签名背景；上传后首封邮件的图片从 Hostinger 加载。
 - 同一家公司首轮最多排入 5 个不同联系人；非精准、证据不足或联系人质检未通过的客户都会进入网页“今日排除客户”明细，但保留不同的筛选结果，不会把“证据不足”误标为“非精准”。
 
 背调证据不足、Apollo 公司待核对、无关键联系人、邮箱未验证、邮件质检失败和飞书写入失败都属于“未进入营销”，必须保留具体原因。飞书缺少审计字段时，系统会自动创建两个普通文本字段。已有审计文件可用以下命令回填，该命令不会调用 Apollo 或发信：

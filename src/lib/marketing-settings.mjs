@@ -49,7 +49,8 @@ export function getMarketingSettings(config, stats = {}) {
     emailsSentToday: Number(stats.emailsSentToday || 0),
     remainingEmailsToday: Math.max(config.marketing.dailySendLimit - Number(stats.emailsSentToday || 0), 0),
     excludedToday: Number(stats.excludedCompaniesToday || 0),
-    sendingEnabled: Boolean(config.marketing.enabled !== false && config.brevo.sendingEnabled),
+    sendingEnabled: Boolean(config.brevo.sendingEnabled),
+    sendingReady: Boolean(config.marketing.enabled !== false && config.brevo.sendingEnabled),
   };
 }
 
@@ -58,12 +59,19 @@ export async function updateMarketingSettings(config, input, { envPath = '.env' 
   const dailyCompanyLimit = validateCompanyLimit(
     body.dailyCompanyLimit === undefined ? config.marketing.dailyCompanyLimit : body.dailyCompanyLimit,
   );
-  const enabled = body.enabled === undefined
+  const hasMarketingToggle = body.enabled !== undefined;
+  const hasSendingToggle = body.sendingEnabled !== undefined;
+  const enabled = !hasMarketingToggle
     ? config.marketing.enabled !== false
     : validateMarketingEnabled(body.enabled);
+  const sendingEnabled = hasSendingToggle
+    ? validateMarketingEnabled(body.sendingEnabled)
+    : hasMarketingToggle
+      ? enabled
+      : Boolean(config.brevo.sendingEnabled);
   config.marketing.dailyCompanyLimit = dailyCompanyLimit;
   config.marketing.enabled = enabled;
-  if (body.enabled !== undefined) config.brevo.sendingEnabled = enabled;
+  config.brevo.sendingEnabled = sendingEnabled;
 
   const absoluteEnvPath = path.resolve(envPath);
   let source = '';
@@ -74,7 +82,7 @@ export async function updateMarketingSettings(config, input, { envPath = '.env' 
     ['DAILY_COMPANY_LIMIT', dailyCompanyLimit],
     ['MARKETING_AUTOMATION_ENABLED', enabled],
   ];
-  if (body.enabled !== undefined) values.push(['EMAIL_SENDING_ENABLED', enabled]);
+  if (hasMarketingToggle || hasSendingToggle) values.push(['EMAIL_SENDING_ENABLED', sendingEnabled]);
   let output = source;
   for (const [key, value] of values) {
     const line = envLine(key, value);

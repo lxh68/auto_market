@@ -34,5 +34,8 @@ sync_gemini_prompt_only.mjs
 # Local screenshots / binary captures
 image.png
 
+# Hostinger upload bundle is kept locally for deployment, not committed.
+hostinger-email-assets/
+
 # Duplicate source archives copied into test/ are not test fixtures.
 test/*.zip

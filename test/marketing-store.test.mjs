@@ -102,6 +102,22 @@ test('provider-wide deferral restores the reserved attempt', (t) => {
   assert.equal(restored.attempts, 0);
 });
 
+test('queue reservation skips due jobs outside their recipient send window', (t) => {
+  const store = makeStore(t);
+  store.enqueue(input({ email: 'inside@example.com', timeZone: 'America/New_York' }));
+  store.enqueue(input({ customerId: 'customer-2', email: 'outside@example.com', timeZone: 'Asia/Kolkata' }));
+  const jobs = store.reserveDue({
+    limit: 10,
+    dailyLimit: 10,
+    now: new Date('2026-09-01T13:00:00.000Z'),
+    isEligible: (job) => job.timeZone === 'America/New_York',
+  });
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].email, 'inside@example.com');
+  assert.equal(store.findLatestJob({ customerId: 'customer-2', recipient: 'outside@example.com' }).status, 'queued');
+  assert.equal(store.findLatestJob({ customerId: 'customer-2', recipient: 'outside@example.com' }).attempts, 0);
+});
+
 test('Brevo authentication failures are recovered after account access returns', (t) => {
   const store = makeStore(t);
   const first = store.enqueue(input({ email: 'first@example.com' }));

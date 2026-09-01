@@ -168,6 +168,27 @@ test('send dispatcher does not reserve jobs while sending is disabled', async ()
   assert.equal(reserved, false);
 });
 
+test('send dispatcher only reserves recipients currently inside their local business window', async () => {
+  let eligibility;
+  const service = new MarketingService({
+    fumeng: {}, enrichment: {}, drafts: {},
+    marketing: {
+      recoverBrevoAuthFailures: () => 0,
+      reserveDue: (options) => { eligibility = options.isEligible; return []; },
+    },
+    brevo: { checkAccess: async () => ({ ok: true }) },
+    config: {
+      brevo: { sendingEnabled: true },
+      marketing: { enabled: true, dailySendLimit: 300, sendWindowStartHour: 9, sendWindowEndHour: 16 },
+    },
+  });
+  const now = new Date('2026-09-01T13:00:00.000Z');
+  await service.sendDue({ limit: 10, now });
+  assert.equal(eligibility({ timeZone: 'America/New_York' }), true);
+  assert.equal(eligibility({ timeZone: 'Asia/Kolkata' }), false);
+  assert.equal(eligibility({ timeZone: '' }), false);
+});
+
 test('candidate selection scans beyond the first 1000 records and skips recent enrichment attempts', async () => {
   let calls = 0;
   const service = new MarketingService({

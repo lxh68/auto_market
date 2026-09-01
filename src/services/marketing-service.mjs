@@ -1,7 +1,12 @@
 import { buildFirstTouchEmailHtml, buildFirstTouchEmailText } from '../lib/email-composer.mjs';
 import { isMarketableCustomerState } from '../lib/customer-eligibility.mjs';
 import { AppError } from '../lib/errors.mjs';
-import { nextSendTime, resolveTimeZone } from '../lib/scheduling.mjs';
+import {
+  isInsideSendWindow,
+  nextSendTime,
+  resolveCountryCode,
+  resolveTimeZone,
+} from '../lib/scheduling.mjs';
 import { selectPricedModels } from '../lib/price-catalog.mjs';
 import { getProductImage, listProductImageModels } from '../lib/product-images.mjs';
 import { scorePerson } from './enrichment-service.mjs';
@@ -614,7 +619,28 @@ export class MarketingService {
         continue;
       }
       const feishuRecordId = researchRecordId;
-      const timeZone = resolveTimeZone(assessedCustomer.country, enrichment.organization?.countryCode);
+      const customerCountryCode = resolveCountryCode(
+        assessedCustomer.country,
+        assessedCustomer.countryCode || enrichment.organization?.countryCode,
+      );
+      const organizationCountryCode = resolveCountryCode(
+        enrichment.organization?.country,
+        enrichment.organization?.countryCode,
+      );
+      const organizationLocation = !organizationCountryCode || organizationCountryCode === customerCountryCode
+        ? { state: enrichment.organization?.state, city: enrichment.organization?.city }
+        : {};
+      const timeZone = resolveTimeZone(
+        assessedCustomer.country,
+        customerCountryCode,
+        organizationLocation,
+      );
+      if (!timeZone) {
+        const reason = '客户国家无法匹配可靠时区，暂不发送，等待补充国家信息。';
+        excluded.push({ candidate, reason: 'timezone_missing' });
+        contactOutcomes.push({ email: candidate.contact.email, status: '未入队', reason });
+        continue;
+      }
       const jitterMinutes = [...String(customer.id + candidate.contact.email)].reduce((sum, character) => sum + character.charCodeAt(0), 0) % 45;
       const scheduledAt = nextSendTime({
         timeZone,
@@ -706,6 +732,12 @@ export class MarketingService {
 
   async queueManualDraft({ customer, contact, draft, feishuRecordId }) {
     const timeZone = resolveTimeZone(customer.country, customer.countryCode);
+    if (!timeZone) {
+      throw new AppError('邮件暂未排队：客户国家无法匹配可靠时区，请先补充国家信息', {
+        status: 422,
+        code: 'TIMEZONE_MISSING',
+      });
+    }
     const jitterMinutes = [...String(customer.id)].reduce((sum, character) => sum + character.charCodeAt(0), 0) % 45;
     const scheduledAt = nextSendTime({
       timeZone,
@@ -780,7 +812,7 @@ export class MarketingService {
     });
   }
 
-  async sendDue({ limit = 10 } = {}) {
+  async sendDue({ limit = 10, now = new Date() } = {}) {
     if (this.config.marketing.enabled === false) {
       return { reserved: 0, sent: 0, failed: 0, cancelled: 0, skipped: 'marketing_disabled', results: [] };
     }
@@ -804,7 +836,11 @@ export class MarketingService {
     const jobs = this.marketing.reserveDue({
       limit,
       dailyLimit: this.config.marketing.dailySendLimit,
-      now: new Date(),
+      now,
+      isEligible: (job) => isInsideSendWindow(now, job.timeZone, {
+        startHour: this.config.marketing.sendWindowStartHour,
+        endHour: this.config.marketing.sendWindowEndHour,
+      }),
     });
     const results = [];
     for (const [index, job] of jobs.entries()) {

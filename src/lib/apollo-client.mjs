@@ -39,6 +39,7 @@ function mapOrganization(raw = {}) {
     country: clean(raw.country || raw.country_name),
     countryCode: clean(raw.country_code),
     city: clean(raw.city),
+    state: clean(raw.state || raw.state_name),
     industry: clean(raw.industry),
     description: clean(raw.short_description || raw.seo_description || raw.description),
     keywords: Array.isArray(raw.keywords) ? raw.keywords.map(clean).filter(Boolean) : [],

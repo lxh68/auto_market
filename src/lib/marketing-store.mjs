@@ -420,7 +420,7 @@ export class MarketingStore {
       .run(clean(jobId), clean(event), clean(detail), new Date().toISOString());
   }
 
-  reserveDue({ limit = 10, dailyLimit = 10, now = new Date() } = {}) {
+  reserveDue({ limit = 10, dailyLimit = 10, now = new Date(), isEligible = () => true } = {}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 10, 1), 50);
     const start = new Date(now);
     start.setHours(0, 0, 0, 0);
@@ -431,12 +431,13 @@ export class MarketingStore {
     if (!available) return [];
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      const rows = this.db.prepare(`
+      const candidates = this.db.prepare(`
         SELECT j.* FROM marketing_jobs j
         LEFT JOIN marketing_suppressions s ON s.email = j.email
         WHERE j.status IN ('queued', 'retry') AND j.scheduled_at <= ? AND s.email IS NULL
-        ORDER BY j.scheduled_at ASC, j.created_at ASC LIMIT ?
-      `).all(now.toISOString(), available);
+        ORDER BY j.scheduled_at ASC, j.created_at ASC LIMIT 10000
+      `).all(now.toISOString());
+      const rows = candidates.filter((row) => isEligible(mapJob(row))).slice(0, available);
       const update = this.db.prepare(
         "UPDATE marketing_jobs SET status = 'processing', attempts = attempts + 1, updated_at = ? WHERE id = ?",
       );

@@ -86,7 +86,8 @@ const ids = [
   'reload-customers','customer-search','customer-scope-filter','customer-owner-filter','customer-country-filter','customer-industry-filter','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
   'review-model','review-empty','review-workspace','review-customer-name','review-customer-facts','contact-select','generate-draft','research-option','research-website','draft-loading','draft-result','qualification-badge','qualification-title','qualification-reason','profile-facts','customer-profile','recommended-products','draft-warnings','model-name','email-subject','email-body','preview-subject','preview-message','signature-team-name','signature-email','signature-website','sync-status','sync-feishu',
   'queue-pending','queue-approved','queue-sent','queue-list','refresh-queue','nav-delivery-count','delivery-today','delivery-total','delivery-delivered','delivery-opened','delivery-clicked','delivery-failed','delivery-webhook-state','delivery-status-filter','delivery-message-list','delivery-empty','refresh-delivery','integration-list','check-integrations','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
-  'customer-drawer','drawer-code','drawer-name','drawer-website','drawer-facts','drawer-contacts','drawer-generate','toast',
+  'customer-drawer','drawer-code','drawer-name','drawer-website','drawer-facts','drawer-contacts','drawer-generate',
+  'email-detail-drawer','email-detail-subject','email-detail-status','email-detail-company','email-detail-recipient','email-detail-time','email-detail-message-id','email-detail-frame','email-detail-empty','toast',
 ];
 const elements = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
 
@@ -569,7 +570,39 @@ function renderDrawerContacts() {
   }));
 }
 
-function closeDrawer() { setHidden(elements['customer-drawer'], true); document.body.style.overflow = ''; }
+function syncDrawerBodyState() {
+  const drawerOpen = !elements['customer-drawer'].classList.contains('hidden')
+    || !elements['email-detail-drawer'].classList.contains('hidden');
+  document.body.style.overflow = drawerOpen ? 'hidden' : '';
+}
+
+function closeDrawer() { setHidden(elements['customer-drawer'], true); syncDrawerBodyState(); }
+
+function openEmailDetail(item) {
+  elements['email-detail-subject'].textContent = text(item.subject, '未填写主题');
+  elements['email-detail-status'].textContent = item.statusLabel || item.status || '未知状态';
+  elements['email-detail-status'].className = `delivery-status ${item.tone || 'info'}`;
+  elements['email-detail-company'].textContent = text(item.companyName, '未关联公司');
+  elements['email-detail-recipient'].textContent = [item.contactName, item.email].filter(Boolean).join(' · ') || '-';
+  elements['email-detail-time'].textContent = formatEventTime(item.lastEventAt);
+  elements['email-detail-message-id'].textContent = text(item.messageId, '-');
+  elements['email-detail-message-id'].title = item.messageId || '';
+  const hasPreview = Boolean(item.emailPreviewAvailable && item.jobId);
+  setHidden(elements['email-detail-frame'], !hasPreview);
+  setHidden(elements['email-detail-empty'], hasPreview);
+  elements['email-detail-frame'].src = hasPreview
+    ? `/api/marketing/jobs/${encodeURIComponent(item.jobId)}/email-preview/document`
+    : 'about:blank';
+  setHidden(elements['email-detail-drawer'], false);
+  syncDrawerBodyState();
+  elements['email-detail-drawer'].querySelector('.drawer-close')?.focus();
+}
+
+function closeEmailDetail() {
+  setHidden(elements['email-detail-drawer'], true);
+  elements['email-detail-frame'].src = 'about:blank';
+  syncDrawerBodyState();
+}
 
 function openReviewForCustomer() {
   if (!state.selectedCustomer) return;
@@ -713,6 +746,13 @@ function renderDelivery() {
     const count = document.createElement('span'); count.className = 'event-count'; count.textContent = `${item.events?.length || 0} 条`;
     heading.append(identity, status, time, count);
     const timeline = document.createElement('div'); timeline.className = 'delivery-timeline';
+    const actions = document.createElement('div'); actions.className = 'delivery-record-actions';
+    const preview = document.createElement('button'); preview.className = 'button button-secondary delivery-preview-button'; preview.type = 'button';
+    preview.textContent = '查看完整邮件';
+    preview.addEventListener('click', () => openEmailDetail(item));
+    const availability = document.createElement('span'); availability.className = 'delivery-preview-availability';
+    availability.textContent = item.emailPreviewAvailable ? '显示实际发送版本' : '早期记录可能没有正文';
+    actions.append(preview, availability); timeline.append(actions);
     for (const event of item.events || []) {
       const row = document.createElement('div'); row.className = 'delivery-event';
       const dot = document.createElement('i'); dot.className = event.tone || 'info';
@@ -778,6 +818,7 @@ async function init() {
   });
   document.querySelectorAll('[data-go]').forEach((button) => button.addEventListener('click', () => goTo(button.dataset.go)));
   document.querySelectorAll('[data-close-drawer]').forEach((button) => button.addEventListener('click', closeDrawer));
+  document.querySelectorAll('[data-close-email-drawer]').forEach((button) => button.addEventListener('click', closeEmailDetail));
   const initialView = location.hash.replace('#', ''); goTo(viewNames[initialView] ? initialView : 'dashboard', { updateHash: false });
   try {
     await checkHealth();
@@ -815,7 +856,11 @@ elements['refresh-delivery'].addEventListener('click', loadDelivery);
 elements['delivery-status-filter'].addEventListener('change', loadDelivery);
 elements['check-integrations'].addEventListener('click', async () => { try { await checkHealth(); await loadRelaySettings(); await loadMarketingSettings(); await loadDelivery(); toast('连接状态已更新', 'success'); } catch (error) { toast(error.message, 'error'); } });
 window.addEventListener('hashchange', () => goTo(location.hash.replace('#', ''), { updateHash: false }));
-document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeDrawer(); });
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  closeEmailDetail();
+  closeDrawer();
+});
 
 updateSortHeaders();
 init();

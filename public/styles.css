@@ -342,6 +342,23 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
 .delivery-event small { margin-top: 2px; color: var(--muted); font-size: 9px; overflow-wrap: anywhere; }
 .delivery-event time { color: var(--muted); font-size: 9px; text-align: right; }
 .delivery-stop-notice { margin: 8px 0; padding: 8px 10px; color: var(--red); background: var(--red-soft); border-left: 2px solid var(--red); font-size: 9px; }
+.delivery-record-actions { min-height: 50px; display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.delivery-preview-button { min-height: 32px; padding: 5px 10px; }
+.delivery-preview-availability { color: var(--muted); font-size: 9px; }
+.email-detail-panel { width: min(900px,96vw); height: 100%; display: flex; flex-direction: column; overflow: hidden; padding: 27px 26px 24px; }
+.email-detail-heading { min-height: 60px; display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding-right: 42px; }
+.email-detail-heading h2 { margin: 0; font-size: 19px; line-height: 1.35; }
+.email-detail-heading .delivery-status { margin-top: 2px; flex: 0 0 auto; }
+.email-detail-facts { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); margin: 12px 0 16px; overflow: hidden; background: var(--line); border: 1px solid var(--line); border-radius: 5px; gap: 1px; }
+.email-detail-facts > div { min-width: 0; padding: 11px 12px; background: var(--surface-soft); }
+.email-detail-facts span, .email-detail-facts strong { display: block; }
+.email-detail-facts span { color: var(--muted); font-size: 9px; }
+.email-detail-facts strong { margin-top: 4px; overflow: hidden; color: var(--ink); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.email-detail-stage { min-height: 0; flex: 1; overflow: hidden; background: #edf1ef; border: 1px solid var(--line); border-radius: 5px; }
+.email-detail-stage iframe { width: 100%; height: 100%; display: block; background: #fff; border: 0; }
+.email-detail-empty { height: 100%; min-height: 320px; display: grid; place-items: center; align-content: center; padding: 30px; color: var(--muted); text-align: center; }
+.email-detail-empty strong { color: var(--ink); font-size: 14px; }
+.email-detail-empty p { max-width: 360px; margin: 7px 0 0; font-size: 10px; }
 .template-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; }
 .template-card { min-height: 205px; display: grid; grid-template-columns: minmax(220px,.95fr) minmax(200px,1fr); overflow: hidden; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
 .template-card.recommended { border-color: #a7c9b8; box-shadow: inset 0 3px var(--green); }
@@ -506,6 +523,12 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
   .event-count { grid-column: 2; grid-row: 2; }
   .delivery-event { grid-template-columns: 9px minmax(0,1fr); }
   .delivery-event time { grid-column: 2; text-align: left; }
+  .delivery-preview-availability { display: none; }
+  .email-detail-panel { width: 100vw; max-width: 100vw; padding: 22px 14px 14px; }
+  .email-detail-heading { min-height: 72px; display: block; padding: 0 42px 0 2px; }
+  .email-detail-heading .delivery-status { margin-top: 8px; }
+  .email-detail-facts { grid-template-columns: repeat(2,minmax(0,1fr)); margin: 10px 0 12px; }
+  .email-detail-facts strong { white-space: normal; }
   .template-card { display: block; }
   .template-info { padding: 18px; }
   .integration-row { grid-template-columns: 36px 1fr auto; }

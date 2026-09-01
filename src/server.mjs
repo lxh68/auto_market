@@ -230,8 +230,19 @@ async function handleApi(request, response, url) {
       limit: url.searchParams.get('limit'),
       status: url.searchParams.get('status'),
     });
+    const items = result.items.map((item) => {
+      const job = marketingStore.findJobByMessageId(item.messageId);
+      return {
+        ...item,
+        jobId: job?.id || '',
+        companyName: job?.companyName || '',
+        contactName: job?.contactName || '',
+        emailPreviewAvailable: Boolean(job?.htmlContent),
+      };
+    });
     return sendJson(response, 200, {
       ...result,
+      items,
       webhookConfigured: Boolean(config.brevo.webhookToken),
       publicUrlConfigured: Boolean(config.brevo.webhookPublicUrl),
     });

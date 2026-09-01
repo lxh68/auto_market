@@ -110,6 +110,7 @@ export class MarketingStore {
       CREATE INDEX IF NOT EXISTS marketing_jobs_due_idx ON marketing_jobs(status, scheduled_at);
       CREATE INDEX IF NOT EXISTS marketing_jobs_customer_idx ON marketing_jobs(customer_id, created_at);
       CREATE INDEX IF NOT EXISTS marketing_jobs_email_idx ON marketing_jobs(email, created_at);
+      CREATE INDEX IF NOT EXISTS marketing_jobs_message_idx ON marketing_jobs(message_id);
       CREATE TABLE IF NOT EXISTS marketing_suppressions (
         email TEXT PRIMARY KEY, reason TEXT NOT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL
       );
@@ -362,6 +363,17 @@ export class MarketingStore {
 
   getJob(id) {
     const row = this.db.prepare('SELECT * FROM marketing_jobs WHERE id = ?').get(clean(id));
+    return row ? mapJob(row) : null;
+  }
+
+  findJobByMessageId(messageId) {
+    const normalizedMessageId = clean(messageId);
+    if (!normalizedMessageId) return null;
+    const row = this.db.prepare(`
+      SELECT * FROM marketing_jobs
+      WHERE message_id = ?
+      ORDER BY sent_at DESC LIMIT 1
+    `).get(normalizedMessageId);
     return row ? mapJob(row) : null;
   }
 

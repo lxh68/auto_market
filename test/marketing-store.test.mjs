@@ -43,6 +43,19 @@ test('marketing queue is idempotent, enforces daily capacity, and suppresses sto
   assert.equal(store.getDashboard().items.find((item) => item.email === 'blocked@example.com').status, 'cancelled');
 });
 
+test('sent jobs can be resolved from a Brevo message id for email previews', (t) => {
+  const store = makeStore(t);
+  const created = store.enqueue(input());
+  store.markSent(created.job.id, '<preview-message@brevo>');
+
+  const found = store.findJobByMessageId('<preview-message@brevo>');
+  assert.equal(found.id, created.job.id);
+  assert.equal(found.companyName, 'Example');
+  assert.equal(found.htmlContent, '<p>Hello</p>');
+  assert.equal(store.findJobByMessageId(''), null);
+  assert.equal(store.findJobByMessageId('<missing@brevo>'), null);
+});
+
 test('legacy jobs without exact model images are cancelled before delivery', (t) => {
   const store = makeStore(t);
   const legacy = store.enqueue(input({ email: 'legacy@example.com' }));

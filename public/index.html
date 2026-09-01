@@ -162,6 +162,23 @@
     </div>
 
     <aside id="customer-drawer" class="drawer hidden" aria-label="客户详情"><div class="drawer-backdrop" data-close-drawer></div><div class="drawer-panel"><button class="drawer-close" type="button" title="关闭" aria-label="关闭" data-close-drawer>×</button><p id="drawer-code" class="eyebrow"></p><h2 id="drawer-name"></h2><a id="drawer-website" target="_blank" rel="noreferrer"></a><div id="drawer-facts" class="drawer-facts"></div><section><div class="section-heading compact"><div><p class="eyebrow">客户联系人</p><h3>联系人</h3></div></div><div id="drawer-contacts" class="drawer-contacts"></div></section><div class="drawer-actions"><button id="drawer-generate" class="button button-primary full-width" type="button"><span aria-hidden="true">✦</span>进入 AI 分析</button></div></div></aside>
+    <aside id="email-detail-drawer" class="drawer email-detail-drawer hidden" role="dialog" aria-modal="true" aria-labelledby="email-detail-subject">
+      <div class="drawer-backdrop" data-close-email-drawer></div>
+      <div class="drawer-panel email-detail-panel">
+        <button class="drawer-close" type="button" title="关闭" aria-label="关闭邮件详情" data-close-email-drawer>×</button>
+        <div class="email-detail-heading"><div><p class="eyebrow">实际发送内容</p><h2 id="email-detail-subject">邮件详情</h2></div><span id="email-detail-status" class="delivery-status info">读取中</span></div>
+        <div class="email-detail-facts">
+          <div><span>公司</span><strong id="email-detail-company">-</strong></div>
+          <div><span>联系人 / 收件邮箱</span><strong id="email-detail-recipient">-</strong></div>
+          <div><span>最后更新</span><strong id="email-detail-time">-</strong></div>
+          <div><span>Brevo Message ID</span><strong id="email-detail-message-id">-</strong></div>
+        </div>
+        <div class="email-detail-stage">
+          <iframe id="email-detail-frame" title="实际发送的完整邮件" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>
+          <div id="email-detail-empty" class="email-detail-empty hidden"><strong>无正文记录</strong><p>这是一封早期测试邮件或外部发送记录，系统没有保存当时的 HTML 正文。</p></div>
+        </div>
+      </div>
+    </aside>
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
     <script type="module" src="/app.js"></script>
   </body>

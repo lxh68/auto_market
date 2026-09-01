@@ -231,8 +231,9 @@ function renderSystemStatus() {
   }));
   elements['review-model'].textContent = state.demoMode ? 'synthetic-preview' : state.health.model || '模型待配置';
   elements['integration-list'].replaceChildren(...capabilityInfo.map((item) => {
+    const brevoBlocked = item.key === 'sending' && state.health.brevo?.ok === false;
     const ready = item.key === 'sending'
-      ? Boolean(capabilities[item.key] && capabilities.productImages)
+      ? Boolean(capabilities[item.key] && capabilities.productImages && !brevoBlocked)
       : Boolean(capabilities[item.key]);
     const row = document.createElement('div'); row.className = 'integration-row';
     const symbol = document.createElement('span'); symbol.className = 'integration-symbol'; symbol.textContent = item.symbol;
@@ -244,14 +245,16 @@ function renderSystemStatus() {
       ? item.key === 'productImages'
         ? `已发现 ${state.health.productImages?.availableCount || 0} 个具体型号图片。`
         : '配置完整，服务可调用。'
-      : item.key === 'productImages'
+      : brevoBlocked
+        ? text(state.health.brevo.message, 'Brevo 账户授权检查失败。')
+        : item.key === 'productImages'
         ? '尚未上传具体型号图片，营销会暂停在背调前。'
         : item.key === 'sending' && !capabilities.productImages
           ? '具体型号图片未准备完成，实际发送会被拦截。'
           : item.key === 'sending'
             ? '正式发送开关仍关闭。'
             : '请在本机 .env 中完成配置。';
-    const status = document.createElement('span'); status.className = `connection-state ${ready ? 'ready' : 'missing'}`; status.textContent = ready ? '● 已连接' : '○ 未连接';
+    const status = document.createElement('span'); status.className = `connection-state ${ready ? 'ready' : 'missing'}`; status.textContent = ready ? '● 已连接' : brevoBlocked ? '○ 授权受阻' : '○ 未连接';
     row.append(symbol, identity, description, status); return row;
   }));
   setHidden(elements['research-option'], !capabilities.webSearch);
@@ -299,13 +302,16 @@ function renderMarketingSettings(settings) {
     ? '当前已开启，后台会继续运行'
     : '当前已暂停，不会新增背调或发送';
   const sendingEnabled = settings.sendingEnabled === true;
+  const brevoBlocked = state.health?.brevo?.ok === false;
   elements['email-sending-toggle'].classList.toggle('is-active', sendingEnabled);
   elements['email-sending-toggle'].classList.toggle('is-paused', !sendingEnabled);
   elements['email-sending-toggle'].setAttribute('aria-pressed', String(sendingEnabled));
   elements['email-sending-toggle'].setAttribute('aria-label', sendingEnabled ? '暂停邮箱发送' : '开启邮箱发送');
   elements['email-sending-toggle-label'].textContent = sendingEnabled ? '暂停发信' : '开启发信';
   elements['email-sending-toggle-status'].textContent = sendingEnabled
-    ? (enabled ? '已开启，排期到期后会调用 Brevo 发送' : '已开启，但营销总开关关闭，暂不会发送')
+    ? (brevoBlocked
+      ? text(state.health.brevo.message, 'Brevo 授权受阻，队列已保留')
+      : enabled ? '已开启，排期到期后会调用 Brevo 发送' : '已开启，但营销总开关关闭，暂不会发送')
     : '当前已关闭，不会真正发信';
   document.querySelectorAll('[data-daily-limit]').forEach((element) => {
     element.textContent = String(settings.dailySendLimit || 300);
@@ -647,7 +653,9 @@ function renderQueue() {
     const company = document.createElement('div');
     const name = document.createElement('strong'); name.textContent = text(item.companyName);
     const recipient = document.createElement('small'); recipient.textContent = [item.contactName, item.email].filter(Boolean).join(' · '); company.append(name, recipient);
-    const subject = document.createElement('small'); subject.textContent = `${text(item.subject)} · ${text(item.timeZone, 'UTC')} · ${formatEventTime(item.scheduledAt)}`;
+    const subject = document.createElement('small');
+    const failure = ['failed', 'retry'].includes(item.status) && item.failureReason ? ` · ${item.failureReason}` : '';
+    subject.textContent = `${text(item.subject)} · ${text(item.timeZone, 'UTC')} · ${formatEventTime(item.scheduledAt)}${failure}`;
     const status = document.createElement('span');
     const blocked = ['failed', 'cancelled', 'needs_attention'].includes(item.status);
     status.className = `state-pill ${blocked ? 'blocked' : 'eligible'}`;
@@ -735,7 +743,9 @@ async function checkHealth() {
       : !state.health.marketing?.enabled
         ? '自动营销已暂停 · 不会继续背调或发送'
         : state.health.capabilities.sending
-          ? '自动营销运行中 · 每分钟更新结果'
+          ? state.health.brevo?.ok === false
+            ? '发信队列已保留 · Brevo 授权受阻'
+            : '自动营销运行中 · 每分钟更新结果'
           : '自动筛选运行中 · 邮件发送已关闭';
   }
 }

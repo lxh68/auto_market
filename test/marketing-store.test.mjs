@@ -76,6 +76,36 @@ test('marketing queue persists the Feishu review record id', (t) => {
   assert.equal(store.getDashboard().items[0].feishuRecordId, 'rec-1');
 });
 
+test('provider-wide deferral restores the reserved attempt', (t) => {
+  const store = makeStore(t);
+  const created = store.enqueue(input());
+  const [reserved] = store.reserveDue({ limit: 1, dailyLimit: 10 });
+  assert.equal(reserved.attempts, 1);
+  store.deferJob(created.job.id, 'Brevo account blocked', new Date().toISOString(), { restoreAttempt: true });
+  const restored = store.getJob(created.job.id);
+  assert.equal(restored.status, 'queued');
+  assert.equal(restored.attempts, 0);
+});
+
+test('Brevo authentication failures are recovered after account access returns', (t) => {
+  const store = makeStore(t);
+  const first = store.enqueue(input({ email: 'first@example.com' }));
+  const second = store.enqueue(input({ customerId: 'customer-2', email: 'second@example.com' }));
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const due = store.reserveDue({ limit: 10, dailyLimit: 10, now: new Date(Date.now() + attempt * 60_000) });
+    assert.equal(due.length, 2);
+    for (const job of due) {
+      store.markFailed(job.id, new Error('Brevo 请求失败（HTTP 401）'), { retryDelayMinutes: 0 });
+    }
+  }
+  assert.equal(store.getJob(first.job.id).status, 'failed');
+  assert.equal(store.getJob(second.job.id).status, 'failed');
+  assert.equal(store.recoverBrevoAuthFailures(), 2);
+  assert.equal(store.getJob(first.job.id).status, 'queued');
+  assert.equal(store.getJob(first.job.id).attempts, 0);
+  assert.equal(store.recoverBrevoAuthFailures(), 0);
+});
+
 test('company Feishu relink updates every job and enrichment audit reference', (t) => {
   const store = makeStore(t);
   store.enqueue(input({ customerId: 'customer-1', email: 'one@example.com', feishuRecordId: 'draft-1' }));

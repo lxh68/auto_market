@@ -780,13 +780,27 @@ export class MarketingService {
     if (!this.config.brevo.sendingEnabled) {
       return { reserved: 0, sent: 0, failed: 0, cancelled: 0, skipped: 'sending_disabled', results: [] };
     }
+    try {
+      await this.brevo.checkAccess?.();
+    } catch (error) {
+      return {
+        reserved: 0,
+        sent: 0,
+        failed: 0,
+        cancelled: 0,
+        skipped: 'brevo_access_blocked',
+        error: error.message,
+        results: [],
+      };
+    }
+    const recovered = this.marketing.recoverBrevoAuthFailures?.() || 0;
     const jobs = this.marketing.reserveDue({
       limit,
       dailyLimit: this.config.marketing.dailySendLimit,
       now: new Date(),
     });
     const results = [];
-    for (const job of jobs) {
+    for (const [index, job] of jobs.entries()) {
       try {
         if (this.marketing.isSuppressed(job.email)) {
           results.push({ id: job.id, status: 'cancelled', reason: 'suppressed' });
@@ -861,6 +875,20 @@ export class MarketingService {
         }
         results.push({ id: job.id, status: 'sent', messageId: sent.messageId });
       } catch (error) {
+        const upstreamStatus = Number(error?.details?.httpStatus || 0);
+        if (error?.code === 'BREVO_ACCESS_BLOCKED' || [401, 403].includes(upstreamStatus)) {
+          const retryAt = new Date(Date.now() + 15 * 60_000).toISOString();
+          for (const reservedJob of jobs.slice(index)) {
+            this.marketing.deferJob(
+              reservedJob.id,
+              `Brevo 账户级授权异常：${error.message}`,
+              retryAt,
+              { restoreAttempt: true },
+            );
+            results.push({ id: reservedJob.id, status: 'deferred', error: error.message });
+          }
+          break;
+        }
         const updated = this.marketing.markFailed(job.id, error);
         results.push({ id: job.id, status: updated?.status || 'failed', error: error.message });
       }
@@ -870,6 +898,7 @@ export class MarketingService {
       sent: results.filter((item) => item.status === 'sent').length,
       failed: results.filter((item) => ['failed', 'retry'].includes(item.status)).length,
       cancelled: results.filter((item) => item.status === 'cancelled').length,
+      recovered,
       results,
     };
   }

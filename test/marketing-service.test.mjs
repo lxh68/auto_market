@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { AppError } from '../src/lib/errors.mjs';
 import {
   MarketingService,
   draftQuality,
@@ -473,4 +474,58 @@ test('send dispatcher sends a qualified queued email without Feishu approval', a
   assert.equal(result.results[0].status, 'sent');
   assert.equal(sent, true);
   assert.equal(getDraftRecordCalled, false);
+});
+
+test('send dispatcher does not reserve jobs while Brevo account access is blocked', async () => {
+  let reserved = false;
+  const service = new MarketingService({
+    fumeng: {}, enrichment: {}, drafts: {}, feishu: {},
+    marketing: {
+      reserveDue: () => { reserved = true; return []; },
+    },
+    brevo: {
+      checkAccess: async () => {
+        throw new AppError('Brevo 暂停发信：Unrecognised IP address', {
+          status: 503,
+          code: 'BREVO_ACCESS_BLOCKED',
+        });
+      },
+    },
+    config: { brevo: { sendingEnabled: true }, marketing: { enabled: true, dailySendLimit: 10 } },
+  });
+  const result = await service.sendDue({ limit: 10 });
+  assert.equal(result.skipped, 'brevo_access_blocked');
+  assert.equal(result.reserved, 0);
+  assert.equal(reserved, false);
+});
+
+test('send dispatcher recovers Brevo auth failures only after access succeeds', async () => {
+  let recovered = 0;
+  const service = new MarketingService({
+    fumeng: {
+      getCustomer: async () => ({ id: 'customer-1', companyName: 'Example', customerStateId: '2' }),
+      listContacts: async () => [{ id: 'contact-1', name: 'Buyer', email: 'buyer@example.com' }],
+    },
+    enrichment: {}, drafts: {}, feishu: {},
+    marketing: {
+      recoverBrevoAuthFailures: () => { recovered += 1; return 933; },
+      reserveDue: () => [{ id: 'job-1', customerId: 'customer-1', contactId: 'contact-1', email: 'buyer@example.com' }],
+      isSuppressed: () => false,
+      markSent: () => {},
+      addEvent: () => {},
+    },
+    brevo: {
+      checkAccess: async () => ({ ok: true }),
+      send: async () => ({ messageId: 'message' }),
+    },
+    config: {
+      brevo: { sendingEnabled: true },
+      fumeng: { writebackEnabled: false },
+      marketing: { enabled: true, dailySendLimit: 10 },
+    },
+  });
+  const result = await service.sendDue({ limit: 1 });
+  assert.equal(result.sent, 1);
+  assert.equal(result.recovered, 933);
+  assert.equal(recovered, 1);
 });

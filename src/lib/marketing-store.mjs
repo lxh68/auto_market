@@ -446,13 +446,44 @@ export class MarketingStore {
     return this.getJob(id);
   }
 
-  deferJob(id, reason, scheduledAt = new Date(Date.now() + 15 * 60_000).toISOString()) {
+  deferJob(
+    id,
+    reason,
+    scheduledAt = new Date(Date.now() + 15 * 60_000).toISOString(),
+    { restoreAttempt = false } = {},
+  ) {
     this.db.prepare(`
-      UPDATE marketing_jobs SET status = 'queued', failure_reason = ?, scheduled_at = ?, updated_at = ?
+      UPDATE marketing_jobs SET status = 'queued', failure_reason = ?, scheduled_at = ?,
+        attempts = CASE WHEN ? = 1 AND attempts > 0 THEN attempts - 1 ELSE attempts END,
+        updated_at = ?
       WHERE id = ?
-    `).run(clean(reason), scheduledAt, new Date().toISOString(), clean(id));
+    `).run(clean(reason), scheduledAt, restoreAttempt ? 1 : 0, new Date().toISOString(), clean(id));
     this.addEvent(id, 'deferred', clean(reason));
     return this.getJob(id);
+  }
+
+  recoverBrevoAuthFailures(now = new Date()) {
+    const scheduledAt = now.toISOString();
+    const rows = this.db.prepare(`
+      SELECT id FROM marketing_jobs
+      WHERE status IN ('failed', 'retry')
+        AND (failure_reason LIKE '%Brevo%HTTP 401%' OR failure_reason LIKE '%Brevo%HTTP 403%')
+    `).all();
+    if (!rows.length) return 0;
+    const update = this.db.prepare(`
+      UPDATE marketing_jobs SET status = 'queued', attempts = 0, failure_reason = '',
+        scheduled_at = ?, updated_at = ? WHERE id = ?
+    `);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const row of rows) update.run(scheduledAt, scheduledAt, row.id);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    for (const row of rows) this.addEvent(row.id, 'provider_access_recovered', 'Brevo authorization restored');
+    return rows.length;
   }
 
   markFailed(id, error, { retryDelayMinutes = 30 } = {}) {

@@ -8,6 +8,46 @@ export class BrevoClient {
   constructor(config, { fetchImpl = fetch } = {}) {
     this.config = config;
     this.fetch = fetchImpl;
+    this.accessStatus = { ok: null, checkedAt: '', httpStatus: 0, message: '' };
+  }
+
+  getAccessStatus() {
+    return { ...this.accessStatus };
+  }
+
+  async checkAccess() {
+    requireConfiguration({ BREVO_API_KEY: this.config.apiKey }, 'Brevo');
+    try {
+      const response = await this.fetch('https://api.brevo.com/v3/account', {
+        headers: { accept: 'application/json', 'api-key': this.config.apiKey },
+        signal: AbortSignal.timeout(15_000),
+      });
+      await readJsonResponse(response, 'Brevo');
+      this.accessStatus = {
+        ok: true,
+        checkedAt: new Date().toISOString(),
+        httpStatus: response.status,
+        message: '',
+      };
+      return this.getAccessStatus();
+    } catch (error) {
+      const upstreamMessage = clean(error?.details?.message);
+      const httpStatus = Number(error?.details?.httpStatus || 0);
+      const message = upstreamMessage
+        ? `Brevo 暂停发信：${upstreamMessage}`
+        : `Brevo 暂停发信：${clean(error?.message) || '无法连接账户接口'}`;
+      this.accessStatus = {
+        ok: false,
+        checkedAt: new Date().toISOString(),
+        httpStatus,
+        message,
+      };
+      throw new AppError(message, {
+        status: 503,
+        code: 'BREVO_ACCESS_BLOCKED',
+        details: { httpStatus, message: upstreamMessage },
+      });
+    }
   }
 
   async send({ to, toName = '', subject, htmlContent, textContent = '', customerId = '', jobId = '' }) {

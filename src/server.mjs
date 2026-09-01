@@ -165,6 +165,7 @@ async function handleApi(request, response, url) {
         ready: productImageModels.length > 0,
         availableCount: productImageModels.length,
       },
+      brevo: brevo.getAccessStatus(),
       bind: `${config.server.host}:${config.server.port}`,
     });
   }

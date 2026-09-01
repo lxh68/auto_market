@@ -29,3 +29,30 @@ test('Brevo client sends tagged transactional email with reply-to identity', asy
   assert.match(request.body.headers['X-Mailin-custom'], /customerId=customer-1/);
   assert.deepEqual(request.body.tags, ['kulon-automation', 'customer_customer-1', 'job_job-1']);
 });
+
+test('Brevo access check exposes an authorised account without returning account data', async () => {
+  const client = new BrevoClient({ apiKey: 'key' }, {
+    fetchImpl: async () => new Response(JSON.stringify({ email: 'private@example.com' }), { status: 200 }),
+  });
+  const status = await client.checkAccess();
+  assert.equal(status.ok, true);
+  assert.equal(status.httpStatus, 200);
+  assert.equal('email' in status, false);
+  assert.equal(client.getAccessStatus().ok, true);
+});
+
+test('Brevo access check reports an IP allowlist block clearly', async () => {
+  const client = new BrevoClient({ apiKey: 'key' }, {
+    fetchImpl: async () => new Response(JSON.stringify({
+      code: 'unauthorized',
+      message: 'Unrecognised IP address 203.0.113.10',
+    }), { status: 401 }),
+  });
+  await assert.rejects(() => client.checkAccess(), (error) => {
+    assert.equal(error.code, 'BREVO_ACCESS_BLOCKED');
+    assert.equal(error.details.httpStatus, 401);
+    assert.match(error.message, /203\.0\.113\.10/);
+    return true;
+  });
+  assert.equal(client.getAccessStatus().ok, false);
+});

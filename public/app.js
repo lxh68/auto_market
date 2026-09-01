@@ -85,12 +85,12 @@ const ids = [
   'page-breadcrumb','global-search','nav-customer-count','metric-customers','metric-customer-note','metric-candidates','metric-marketed','metric-review','metric-sent','metric-pending','metric-excluded','process-customers','process-ai','process-review','process-results','priority-list','system-status-list','start-pilot','pending-list','pending-summary','excluded-list','excluded-summary',
   'reload-customers','customer-search','customer-scope-filter','customer-owner-filter','customer-country-filter','customer-industry-filter','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
   'review-model','review-empty','review-workspace','review-customer-name','review-customer-facts','contact-select','generate-draft','research-option','research-website','draft-loading','draft-result','qualification-badge','qualification-title','qualification-reason','profile-facts','customer-profile','recommended-products','draft-warnings','model-name','email-subject','email-body','preview-subject','preview-message','signature-team-name','signature-email','signature-website','sync-status','sync-feishu',
-  'queue-pending','queue-approved','queue-list','refresh-queue','delivery-total','delivery-delivered','delivery-opened','delivery-failed','delivery-webhook-state','delivery-status-filter','delivery-message-list','delivery-empty','refresh-delivery','integration-list','check-integrations','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
+  'queue-pending','queue-approved','queue-sent','queue-list','refresh-queue','nav-delivery-count','delivery-today','delivery-total','delivery-delivered','delivery-opened','delivery-clicked','delivery-failed','delivery-webhook-state','delivery-status-filter','delivery-message-list','delivery-empty','refresh-delivery','integration-list','check-integrations','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
   'customer-drawer','drawer-code','drawer-name','drawer-website','drawer-facts','drawer-contacts','drawer-generate','toast',
 ];
 const elements = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
 
-  const viewNames = { dashboard: '营销总览', customers: '客户池', review: 'AI 草稿预览', queue: '发送队列', templates: '邮件模板', guide: '使用说明', integrations: '系统连接' };
+const viewNames = { dashboard: '营销总览', customers: '客户池', review: 'AI 草稿预览', queue: '发送队列', delivery: '邮件状态', templates: '邮件模板', guide: '使用说明', integrations: '系统连接' };
 const sortLabels = { company: '公司', owner: '所属人', country: '国家/地区', state: '客户状态', industry: '行业', contact: '主联系人', lastTrack: '最后跟进' };
 const capabilityInfo = [
   { key: 'fumeng', name: '孚盟 CRM', symbol: 'FM', detail: '客户与联系人数据源' },
@@ -164,7 +164,7 @@ function renderDashboard() {
   elements['process-customers'].textContent = String(eligible.length);
   elements['process-ai'].textContent = String(state.queue.summary?.enriched || 0);
   elements['process-review'].textContent = String(queued + attention);
-  elements['metric-sent'].textContent = String(state.delivery.summary?.sentToday || 0);
+  elements['metric-sent'].textContent = String(state.marketingSettings?.emailsSentToday ?? state.delivery.summary?.sentToday ?? 0);
   elements['metric-pending'].textContent = String(state.queue.summary?.pendingToday || 0);
   elements['metric-excluded'].textContent = String(state.queue.summary?.excludedToday || 0);
   elements['process-results'].textContent = String(state.delivery.summary?.eventTotal || 0);
@@ -642,6 +642,7 @@ function renderQueue() {
   const summary = state.queue.summary || {};
   elements['queue-pending'].textContent = String(summary.enriched || 0);
   elements['queue-approved'].textContent = String(summary.queued || 0);
+  elements['queue-sent'].textContent = String(summary.sent || 0);
   const jobs = state.queue.items || [];
   const statusLabels = {
     queued: '待发送', retry: '等待重试', processing: '发送中', sent: '已发送',
@@ -680,10 +681,13 @@ function formatEventTime(value) {
 
 function renderDelivery() {
   const summary = state.delivery.summary || {};
+  elements['delivery-today'].textContent = String(state.marketingSettings?.emailsSentToday ?? summary.sentToday ?? 0);
   elements['delivery-total'].textContent = String(summary.total || 0);
   elements['delivery-delivered'].textContent = String(summary.delivered || 0);
   elements['delivery-opened'].textContent = String(summary.opened || 0);
+  elements['delivery-clicked'].textContent = String(summary.clicked || 0);
   elements['delivery-failed'].textContent = String(summary.failed || 0);
+  elements['nav-delivery-count'].textContent = String(summary.total || 0);
   const configured = state.delivery.webhookConfigured && state.delivery.publicUrlConfigured;
   const receiving = configured && Number(summary.eventTotal || 0) > 0;
   elements['delivery-webhook-state'].className = `connection-chip ${receiving ? 'ready' : 'waiting'}`;
@@ -729,7 +733,10 @@ function renderDelivery() {
 
 async function loadDelivery() {
   try {
-    state.delivery = state.demoMode ? demoDelivery : await api('/api/delivery?limit=100');
+    const status = elements['delivery-status-filter'].value;
+    const query = new URLSearchParams({ limit: '500' });
+    if (status !== 'all') query.set('status', status);
+    state.delivery = state.demoMode ? demoDelivery : await api(`/api/delivery?${query}`);
     renderDelivery();
   } catch (error) {
     toast(`邮件状态读取失败：${error.message}`, 'error');
@@ -800,12 +807,12 @@ document.querySelectorAll('[data-sort]').forEach((button) => button.addEventList
   await loadCustomers({ reset: true });
 }));
 elements['global-search'].addEventListener('input', (event) => { elements['customer-search'].value = event.target.value; if (event.target.value.trim()) { goTo('customers'); renderCustomers(); } });
-elements['start-pilot'].addEventListener('click', () => goTo('queue'));
+elements['start-pilot'].addEventListener('click', () => goTo('delivery'));
 elements['drawer-generate'].addEventListener('click', openReviewForCustomer);
 elements['generate-draft'].addEventListener('click', generateDraft); elements['email-subject'].addEventListener('input', updateEmailPreview); elements['email-body'].addEventListener('input', updateEmailPreview); elements['sync-feishu'].addEventListener('click', syncFeishu); elements['relay-settings-form'].addEventListener('submit', saveRelaySettings); elements['daily-company-form'].addEventListener('submit', saveMarketingSettings); elements['marketing-toggle'].addEventListener('click', toggleMarketing); elements['email-sending-toggle'].addEventListener('click', toggleEmailSending);
 elements['refresh-queue'].addEventListener('click', async () => { await loadQueue(); await loadDelivery(); });
 elements['refresh-delivery'].addEventListener('click', loadDelivery);
-elements['delivery-status-filter'].addEventListener('change', renderDelivery);
+elements['delivery-status-filter'].addEventListener('change', loadDelivery);
 elements['check-integrations'].addEventListener('click', async () => { try { await checkHealth(); await loadRelaySettings(); await loadMarketingSettings(); await loadDelivery(); toast('连接状态已更新', 'success'); } catch (error) { toast(error.message, 'error'); } });
 window.addEventListener('hashchange', () => goTo(location.hash.replace('#', ''), { updateHash: false }));
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeDrawer(); });

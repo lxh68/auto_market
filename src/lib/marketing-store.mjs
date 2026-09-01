@@ -630,5 +630,14 @@ export class MarketingStore {
     };
   }
 
+  listSentJobs({ limit = 50_000 } = {}) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 50_000, 1), 50_000);
+    return this.db.prepare(`
+      SELECT * FROM marketing_jobs
+      WHERE status = 'sent' AND message_id <> '' AND sent_at <> ''
+      ORDER BY sent_at DESC LIMIT ?
+    `).all(safeLimit).map(mapPublicJob);
+  }
+
   close() { this.db.close(); }
 }

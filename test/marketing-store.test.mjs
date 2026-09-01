@@ -32,6 +32,8 @@ test('marketing queue is idempotent, enforces daily capacity, and suppresses sto
   const due = store.reserveDue({ limit: 10, dailyLimit: 1 });
   assert.equal(due.length, 1);
   store.markSent(due[0].id, '<message-1>');
+  assert.equal(store.listSentJobs().length, 1);
+  assert.equal(store.listSentJobs()[0].messageId, '<message-1>');
   assert.equal(store.reserveDue({ limit: 10, dailyLimit: 1 }).length, 0);
 
   store.enqueue(input({ customerId: 'customer-2', email: 'blocked@example.com' }));

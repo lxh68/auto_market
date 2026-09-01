@@ -20,6 +20,7 @@
           <button class="nav-item" type="button" data-view="customers" aria-label="客户池"><span class="nav-icon" aria-hidden="true">◎</span><span>客户池</span><span id="nav-customer-count" class="nav-count">0</span></button>
           <button class="nav-item" type="button" data-view="review" aria-label="AI 草稿预览"><span class="nav-icon" aria-hidden="true">✦</span><span>AI 草稿预览</span></button>
           <button class="nav-item" type="button" data-view="queue" aria-label="发送队列"><span class="nav-icon" aria-hidden="true">→</span><span>发送队列</span></button>
+          <button class="nav-item" type="button" data-view="delivery" aria-label="邮件状态"><span class="nav-icon" aria-hidden="true">@</span><span>邮件状态</span><span id="nav-delivery-count" class="nav-count">0</span></button>
           <p class="nav-group-label">内容与帮助</p>
           <button class="nav-item" type="button" data-view="templates" aria-label="邮件模板"><span class="nav-icon" aria-hidden="true">▤</span><span>邮件模板</span></button>
           <button class="nav-item" type="button" data-view="guide" aria-label="使用说明"><span class="nav-icon" aria-hidden="true">?</span><span>使用说明</span></button>
@@ -62,7 +63,7 @@
                 <button class="process-step" type="button" data-go="queue"><span class="step-number">2</span><span><strong>Apollo 补全</strong><small>公司、联系人与已验证邮箱</small></span><b id="process-ai">0</b></button><span class="process-arrow">›</span>
                 <button class="process-step" type="button" data-go="queue"><span class="step-number">3</span><span><strong>AI 生成</strong><small>自动质检后进入队列</small></span><b id="process-review">0</b></button><span class="process-arrow">›</span>
                 <button class="process-step" type="button" data-go="queue"><span class="step-number">4</span><span><strong>定时发送</strong><small>按客户当地工作时间</small></span><b>0</b></button><span class="process-arrow">›</span>
-                <button class="process-step" type="button" data-go="queue"><span class="step-number">5</span><span><strong>结果追踪</strong><small>送达、退信、回复与停止</small></span><b id="process-results">0</b></button>
+                <button class="process-step" type="button" data-go="delivery"><span class="step-number">5</span><span><strong>结果追踪</strong><small>送达、退信、回复与停止</small></span><b id="process-results">0</b></button>
               </div>
             </section>
             <div class="dashboard-grid">
@@ -96,13 +97,21 @@
 
           <section id="view-queue" class="view" data-view-panel="queue">
             <div class="page-heading"><div><p class="eyebrow">发送控制</p><h1>发送队列</h1><p>Apollo 补全、孚盟回填和 AI 质检通过后自动排期，n8n 负责后台执行。</p></div><span class="mode-label muted">环境开关控制发送</span></div>
-            <div class="queue-summary"><div><span>已补全</span><strong id="queue-pending">0</strong></div><div><span>待发送</span><strong id="queue-approved">0</strong></div><div><span>已发送</span><strong id="delivery-total">0</strong></div><div><span>已送达</span><strong id="delivery-delivered">0</strong></div><div><span>已打开</span><strong id="delivery-opened">0</strong></div><div><span>异常 / 停止</span><strong id="delivery-failed">0</strong></div></div>
+            <div class="queue-summary queue-only"><div><span>已补全</span><strong id="queue-pending">0</strong></div><div><span>待发送</span><strong id="queue-approved">0</strong></div><div><span>累计已发送</span><strong id="queue-sent">0</strong></div></div>
             <section class="queue-board"><div class="queue-rules"><div class="section-heading compact"><div><p class="eyebrow">试运行规则</p><h2>发送护栏</h2></div></div><ul><li><span>每日发送上限</span><strong><span data-daily-limit>配置限额</span> 封</strong></li><li><span>同一公司</span><strong>最多 5 个联系人</strong></li><li><span>客户冷却期</span><strong>7 天</strong></li><li><span>发送前置条件</span><strong>有效客户与关键联系人</strong></li><li><span>停止条件</span><strong>退信 / 退订 / 投诉</strong></li></ul></div><div class="queue-list-section"><div class="section-heading compact"><div><p class="eyebrow">自动化队列</p><h2>营销任务</h2></div><button id="refresh-queue" class="text-button" type="button">刷新</button></div><div id="queue-list" class="empty-inline"><strong>队列为空</strong><p>n8n 准备完成首个客户后，任务会出现在这里。</p></div></div></section>
+          </section>
+
+          <section id="view-delivery" class="view" data-view-panel="delivery">
+            <div class="page-heading">
+              <div><p class="eyebrow">Brevo 实时事件</p><h1>邮件状态</h1><p>集中查看每封营销邮件的发送、送达、打开、点击、退信和停止状态。</p></div>
+              <div class="heading-actions"><span id="delivery-webhook-state" class="connection-chip">检查中</span><button id="refresh-delivery" class="button button-secondary" type="button"><span aria-hidden="true">↻</span>刷新状态</button></div>
+            </div>
+            <div class="queue-summary delivery-summary"><div><span>今日已发送</span><strong id="delivery-today">0</strong></div><div><span>累计已追踪</span><strong id="delivery-total">0</strong></div><div><span>已送达</span><strong id="delivery-delivered">0</strong></div><div><span>已打开</span><strong id="delivery-opened">0</strong></div><div><span>已点击</span><strong id="delivery-clicked">0</strong></div><div><span>异常 / 停止</span><strong id="delivery-failed">0</strong></div></div>
             <section class="delivery-panel">
-              <div class="section-heading compact"><div><p class="eyebrow">Brevo 实时事件</p><h2>邮件状态</h2></div><div class="delivery-tools"><span id="delivery-webhook-state" class="connection-chip">检查中</span><select id="delivery-status-filter" aria-label="筛选邮件状态"><option value="all">全部状态</option><option value="delivered">已送达</option><option value="opened">已打开</option><option value="clicked">已点击</option><option value="soft_bounce">软退信</option><option value="hard_bounce">硬退信</option><option value="blocked">被拦截</option><option value="spam">垃圾邮件投诉</option><option value="unsubscribed">已退订</option><option value="error">发送错误</option></select><button id="refresh-delivery" class="button button-secondary" type="button"><span aria-hidden="true">↻</span>刷新状态</button></div></div>
+              <div class="section-heading compact"><div><p class="eyebrow">状态明细</p><h2>邮件与收件人</h2></div><div class="delivery-tools"><select id="delivery-status-filter" aria-label="筛选邮件状态"><option value="all">全部状态</option><option value="accepted">Brevo 已接收</option><option value="sent">已发送</option><option value="delivered">已送达</option><option value="opened">已打开</option><option value="clicked">已点击</option><option value="deferred">延迟投递</option><option value="soft_bounce">软退信</option><option value="invalid_email">无效邮箱</option><option value="hard_bounce">硬退信</option><option value="blocked">被拦截</option><option value="spam">垃圾邮件投诉</option><option value="unsubscribed">已退订</option><option value="error">发送错误</option></select></div></div>
               <div class="delivery-list-header"><span>邮件 / 收件人</span><span>当前状态</span><span>最后更新</span><span>事件</span></div>
               <div id="delivery-message-list" class="delivery-message-list"></div>
-              <div id="delivery-empty" class="empty-inline hidden"><strong>还没有 Brevo 状态</strong><p>Webhook 收到第一条发送事件后会显示在这里。</p></div>
+              <div id="delivery-empty" class="empty-inline hidden"><strong>当前筛选条件下没有邮件</strong><p>邮件发送成功后会先显示“已发送”，收到 Brevo 事件后继续更新状态。</p></div>
             </section>
           </section>
 

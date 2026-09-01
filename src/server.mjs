@@ -32,6 +32,10 @@ const brevo = new BrevoClient(config.brevo);
 const drafts = new DraftService({ fumeng, openai, sales: config.sales });
 const delivery = new DeliveryStore({ databasePath: path.resolve(config.brevo.databasePath) });
 const marketingStore = new MarketingStore({ databasePath: path.resolve(config.marketing.databasePath) });
+const deliveryBackfill = delivery.recordSentJobs(marketingStore.listSentJobs());
+if (deliveryBackfill.accepted) {
+  console.log(`Added ${deliveryBackfill.accepted} sent marketing emails to delivery tracking.`);
+}
 const cancelledLegacyMarketingJobs = priceCatalog.entries.length
   ? marketingStore.cancelJobsMissingExactProductImages()
   : 0;
@@ -40,7 +44,7 @@ if (cancelledLegacyMarketingJobs) {
 }
 const enrichment = new EnrichmentService({ apollo, fumeng, marketing: marketingStore, config });
 const marketing = new MarketingService({
-  fumeng, enrichment, drafts, marketing: marketingStore, brevo, feishu, config, priceCatalog,
+  fumeng, enrichment, drafts, marketing: marketingStore, brevo, delivery, feishu, config, priceCatalog,
 });
 let dailyMarketingRun = null;
 const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');

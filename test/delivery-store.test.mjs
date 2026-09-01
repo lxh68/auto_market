@@ -62,3 +62,21 @@ test('delivery store deduplicates events and derives message outcomes', (t) => {
   assert.equal(dashboard.items.find((item) => item.messageId === 'message-2').status, 'hard_bounce');
   assert.equal(dashboard.items.find((item) => item.messageId === 'message-2').failureReason, 'Mailbox does not exist');
 });
+
+test('delivery store records sent marketing jobs idempotently before provider events arrive', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kulon-delivery-sent-'));
+  const store = new DeliveryStore({ databasePath: path.join(directory, 'delivery.sqlite') });
+  t.after(() => { store.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+
+  const sent = {
+    messageId: '<message-sent>', email: 'buyer@example.com', subject: 'Power supplies',
+    occurredAt: '2026-09-01T08:00:00.000Z', recordId: 'rec-1', customerId: 'customer-1',
+  };
+  assert.equal(store.recordSent(sent).accepted, 1);
+  assert.equal(store.recordSentJobs([sent]).duplicates, 1);
+
+  const dashboard = store.getDashboard();
+  assert.equal(dashboard.summary.total, 1);
+  assert.equal(dashboard.items[0].status, 'sent');
+  assert.equal(dashboard.items[0].recordId, 'rec-1');
+});

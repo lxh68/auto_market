@@ -283,6 +283,7 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
 
 /* Queue and templates */
 .queue-summary { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); margin-bottom: 13px; overflow: hidden; background: var(--line); border: 1px solid var(--line); border-radius: 6px; gap: 1px; }
+.queue-summary.queue-only { grid-template-columns: repeat(3,minmax(0,1fr)); }
 .queue-summary > div { padding: 15px 19px; background: #fff; }
 .queue-summary span, .queue-summary strong { display: block; }
 .queue-summary span { color: var(--muted); font-size: 10px; }
@@ -302,7 +303,7 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
 .queue-record small { margin-top: 3px; color: var(--muted); font-size: 9px; }
 .queue-preview-link { color: var(--blue); font-size: 9px; font-weight: 750; text-decoration: none; white-space: nowrap; }
 .queue-preview-link:hover { text-decoration: underline; }
-.delivery-panel { margin-top: 13px; padding: 20px; background: #fff; border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow-sm); }
+.delivery-panel { padding: 20px; background: #fff; border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow-sm); }
 .delivery-tools { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .delivery-tools select { min-width: 130px; font-size: 10px; }
 .connection-chip { min-height: 26px; display: inline-flex; align-items: center; padding: 3px 8px; border: 1px solid var(--line); border-radius: 3px; font-size: 9px; font-weight: 700; white-space: nowrap; }

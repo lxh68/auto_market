@@ -155,12 +155,13 @@ function draftQuality({ enrichment, draft, autoApproveScore }) {
 }
 
 export class MarketingService {
-  constructor({ fumeng, enrichment, drafts, marketing, brevo, feishu = null, config, priceCatalog = null }) {
+  constructor({ fumeng, enrichment, drafts, marketing, brevo, delivery = null, feishu = null, config, priceCatalog = null }) {
     this.fumeng = fumeng;
     this.enrichment = enrichment;
     this.drafts = drafts;
     this.marketing = marketing;
     this.brevo = brevo;
+    this.delivery = delivery;
     this.feishu = feishu;
     this.config = config;
     this.priceCatalog = priceCatalog;
@@ -859,6 +860,21 @@ export class MarketingService {
         });
         const sentAt = new Date();
         this.marketing.markSent(job.id, sent.messageId, sentAt.toISOString());
+        if (this.delivery?.recordSent) {
+          try {
+            this.delivery.recordSent({
+              messageId: sent.messageId,
+              email: job.email,
+              subject: job.subject,
+              occurredAt: sentAt.toISOString(),
+              recordId: job.feishuRecordId,
+              customerId: job.customerId,
+            });
+            this.marketing.addEvent(job.id, 'delivery_status_recorded');
+          } catch (error) {
+            this.marketing.addEvent(job.id, 'delivery_status_record_failed', error.message);
+          }
+        }
         if (this.feishu?.updateSendStatus && job.feishuRecordId) {
           try {
             await this.feishu.updateSendStatus(job.feishuRecordId, {

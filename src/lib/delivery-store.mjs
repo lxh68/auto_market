@@ -173,6 +173,32 @@ export class DeliveryStore {
     return { received: incoming.length, accepted: accepted.length, ignored: incoming.length - normalized.length, duplicates };
   }
 
+  recordSent({ messageId, email, subject, occurredAt, recordId = '', customerId = '' } = {}) {
+    return this.ingest({
+      event: 'sent',
+      email,
+      subject,
+      'message-id': messageId,
+      timestamp: occurredAt,
+      'X-Mailin-custom': { recordId, customerId },
+    });
+  }
+
+  recordSentJobs(jobs = []) {
+    const payloads = jobs.map((job) => ({
+      event: 'sent',
+      email: job.email,
+      subject: job.subject,
+      'message-id': job.messageId,
+      timestamp: job.sentAt || job.occurredAt,
+      'X-Mailin-custom': {
+        recordId: job.feishuRecordId || job.recordId,
+        customerId: job.customerId,
+      },
+    }));
+    return this.ingest(payloads);
+  }
+
   rebuildMessage(messageKey) {
     const events = this.db.prepare('SELECT * FROM delivery_events WHERE message_key = ? ORDER BY occurred_at ASC, received_at ASC').all(messageKey);
     if (!events.length) return;

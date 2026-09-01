@@ -1,8 +1,8 @@
-import { buildFirstTouchEmailHtml } from '../lib/email-composer.mjs';
+import { buildFirstTouchEmailHtml, buildFirstTouchEmailText } from '../lib/email-composer.mjs';
 import { isMarketableCustomerState } from '../lib/customer-eligibility.mjs';
 import { AppError } from '../lib/errors.mjs';
 import { nextSendTime, resolveTimeZone } from '../lib/scheduling.mjs';
-import { formatPrice, selectPricedModels } from '../lib/price-catalog.mjs';
+import { selectPricedModels } from '../lib/price-catalog.mjs';
 import { getProductImage, listProductImageModels } from '../lib/product-images.mjs';
 import { scorePerson } from './enrichment-service.mjs';
 
@@ -17,18 +17,6 @@ function validEmail(value) {
 const COMPANY_EMAIL_LIMIT = 5;
 const MIN_EMAIL_MODELS = 6;
 const ACCEPTED_PRODUCT_IMAGE_SOURCES = new Set(['exact_model_asset', 'base_model_asset']);
-
-function priceText(pricedProducts, priceListDate) {
-  if (!pricedProducts.length) return '';
-  const lines = pricedProducts.map((product) =>
-    `${product.model}: ${formatPrice(product.price, product.currency)} (${product.availability || 'In Stock'})`);
-  return [
-    'Selected distributor references:',
-    ...lines,
-    priceListDate ? `Price list date: ${priceListDate}` : '',
-    'Prices are for initial reference only. Contact us for a more favorable quotation based on model, quantity, destination and commercial terms.',
-  ].filter(Boolean).join('\n');
-}
 
 function recordExclusion(marketing, customer, candidate, reasonCode, reason, details = {}) {
   marketing.recordExclusion?.({
@@ -139,6 +127,10 @@ function draftQuality({ enrichment, draft, autoApproveScore }) {
   if (wordCount < 70 || wordCount > 230) issues.push('邮件正文长度不在 70-230 词范围');
   if (/\{\{|\[\s*(name|company|email)\s*\]|<\s*(name|company|email)\s*>/i.test(`${subject}\n${body}`)) {
     issues.push('邮件仍包含未替换占位符');
+  }
+  const bodyWithoutGreeting = body.replace(/^dear\s+[^,\n]{1,120},?\s*/i, '').trim();
+  if (/[\u3400-\u9fff\uf900-\ufaff]/.test(`${subject}\n${bodyWithoutGreeting}`)) {
+    issues.push('英文邮件正文仍包含中文字符');
   }
   if (!validEmail(enrichment.contact?.email)) issues.push('收件邮箱格式无效');
   if (!enrichment.emailVerified) warnings.push('收件邮箱未标记为已验证，已通过格式和来源检查');
@@ -637,7 +629,14 @@ export class MarketingService {
         pricedProducts: productsWithImages,
         priceListDate: this.priceCatalog?.generatedDate || '',
       });
-      const textContent = `${bundle.draft.emailBody}\n\n${priceText(productsWithImages, this.priceCatalog?.generatedDate || '')}\n\n${this.config.sales.teamName}\nEmail: ${this.config.sales.email}\nWebsite: ${this.config.sales.website}`;
+      const textContent = buildFirstTouchEmailText({
+        body: bundle.draft.emailBody,
+        sales: this.config.sales,
+        customer: assessedCustomer,
+        contact: candidate.contact,
+        pricedProducts: productsWithImages,
+        priceListDate: this.priceCatalog?.generatedDate || '',
+      });
       const result = this.marketing.enqueue({
         customerId: customer.id,
         contactId: candidate.contact.id,
@@ -739,7 +738,14 @@ export class MarketingService {
       pricedProducts: productsWithImages,
       priceListDate: this.priceCatalog?.generatedDate || '',
     });
-    const textContent = `${draft.emailBody}\n\n${priceText(productsWithImages, this.priceCatalog?.generatedDate || '')}\n\n${this.config.sales.teamName}\nEmail: ${this.config.sales.email}\nWebsite: ${this.config.sales.website}`;
+    const textContent = buildFirstTouchEmailText({
+      body: draft.emailBody,
+      sales: this.config.sales,
+      customer,
+      contact,
+      pricedProducts: productsWithImages,
+      priceListDate: this.priceCatalog?.generatedDate || '',
+    });
     const existing = this.marketing.findLatestJob?.({ customerId: customer.id, recipient: contact.email });
     if (existing) {
       return {

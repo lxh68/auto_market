@@ -61,6 +61,11 @@ function safeMarkup(value, fallback = 0.05) {
   return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : fallback;
 }
 
+function safeExchangeRate(value, fallback = 7.2) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 function safeDate(value, fallback) {
   const candidate = clean(value);
   return ISO_DATE.test(candidate) ? candidate : fallback;
@@ -102,8 +107,8 @@ function recommendationScore(entry, recommendation) {
 function entryForEmail(entry, recommendation) {
   return {
     model: entry.model,
-    price: entry.marketingPrice,
-    currency: entry.currency,
+    price: Number.isFinite(entry.emailPrice) ? entry.emailPrice : entry.marketingPrice,
+    currency: entry.emailCurrency || entry.currency,
     availability: 'In Stock',
     quoteDate: entry.quoteDate,
     recommendation: clean(recommendation?.reason),
@@ -115,6 +120,8 @@ export function parsePriceCatalog(markdown, options = {}) {
   const legacyCostMarkup = safeMarkup(options.legacyCostMarkup, 0.05);
   const marketingMarkup = safeMarkup(options.marketingMarkup, 0.05);
   const defaultCurrency = clean(options.defaultCurrency) || 'CNY';
+  const emailCurrency = (clean(options.emailCurrency) || 'USD').toUpperCase();
+  const cnyPerUsd = safeExchangeRate(options.cnyPerUsd, 7.2);
   const text = String(markdown || '').replaceAll('\r', '');
   const entries = [];
 
@@ -129,13 +136,22 @@ export function parsePriceCatalog(markdown, options = {}) {
     const sourceIsCost = quoteDate >= cutoverDate;
     const costPrice = roundMoney(sourcePrice * (sourceIsCost ? 1 : 1 + legacyCostMarkup));
     const marketingPrice = roundMoney(costPrice * (1 + marketingMarkup));
+    const currency = /元|人民币|CNY/i.test(rawPrice) ? 'CNY' : defaultCurrency;
+    const converted = convertPriceForEmail({
+      price: marketingPrice,
+      currency,
+      emailCurrency,
+      cnyPerUsd,
+    });
     entries.push({
       model,
       family: parseFamilyFromModel(model),
       sourcePrice,
       costPrice,
       marketingPrice,
-      currency: /元|人民币|CNY/i.test(rawPrice) ? 'CNY' : defaultCurrency,
+      currency,
+      emailPrice: converted.price,
+      emailCurrency: converted.currency,
       currencyExplicit: /元|人民币|CNY/i.test(rawPrice),
       quoteDate,
       sourceIsCost,
@@ -155,8 +171,22 @@ export function parsePriceCatalog(markdown, options = {}) {
     legacyCostMarkup,
     marketingMarkup,
     defaultCurrency,
+    emailCurrency,
+    cnyPerUsd,
     entries: [...unique.values()],
   };
+}
+
+export function convertPriceForEmail({ price, currency = 'CNY', emailCurrency = 'USD', cnyPerUsd = 7.2 } = {}) {
+  const amount = Number(price);
+  const source = (clean(currency) || 'CNY').toUpperCase();
+  const target = (clean(emailCurrency) || 'USD').toUpperCase();
+  const rate = safeExchangeRate(cnyPerUsd, 7.2);
+  if (!Number.isFinite(amount)) return { price: null, currency: target };
+  if (source === target) return { price: roundMoney(amount), currency: target };
+  if (source === 'CNY' && target === 'USD') return { price: roundMoney(amount / rate), currency: target };
+  if (source === 'USD' && target === 'CNY') return { price: roundMoney(amount * rate), currency: target };
+  return { price: roundMoney(amount), currency: source };
 }
 
 export async function loadPriceCatalog(options = {}) {

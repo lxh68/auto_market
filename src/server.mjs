@@ -159,6 +159,8 @@ async function handleApi(request, response, url) {
         available: Boolean(priceCatalog.entries.length),
         entryCount: priceCatalog.entries.length,
         generatedDate: priceCatalog.generatedDate,
+        emailCurrency: priceCatalog.emailCurrency,
+        cnyPerUsd: priceCatalog.cnyPerUsd,
         error: priceCatalog.error,
       },
       productImages: {
@@ -236,6 +238,38 @@ async function handleApi(request, response, url) {
       limit: url.searchParams.get('limit'),
       status: url.searchParams.get('status'),
     }));
+  }
+
+  const emailPreviewDocumentMatch = url.pathname.match(/^\/api\/marketing\/jobs\/([^/]+)\/email-preview\/document$/);
+  if (request.method === 'GET' && emailPreviewDocumentMatch) {
+    const job = marketingStore.getJob(decodeURIComponent(emailPreviewDocumentMatch[1]));
+    if (!job) throw new AppError('邮件任务不存在', { status: 404, code: 'NOT_FOUND' });
+    response.writeHead(200, {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; font-src https: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+    });
+    response.end(job.htmlContent);
+    return;
+  }
+
+  const emailPreviewMatch = url.pathname.match(/^\/api\/marketing\/jobs\/([^/]+)\/email-preview$/);
+  if (request.method === 'GET' && emailPreviewMatch) {
+    const job = marketingStore.getJob(decodeURIComponent(emailPreviewMatch[1]));
+    if (!job) throw new AppError('邮件任务不存在', { status: 404, code: 'NOT_FOUND' });
+    return sendJson(response, 200, {
+      id: job.id,
+      companyName: job.companyName,
+      contactName: job.contactName,
+      email: job.email,
+      subject: job.subject,
+      status: job.status,
+      scheduledAt: job.scheduledAt,
+      sentAt: job.sentAt,
+      messageId: job.messageId,
+      documentUrl: `/api/marketing/jobs/${encodeURIComponent(job.id)}/email-preview/document`,
+    });
   }
 
   if (request.method === 'POST' && url.pathname === '/api/webhooks/brevo') {
@@ -410,7 +444,7 @@ async function serveStatic(response, pathname) {
       'content-type': MIME_TYPES[path.extname(target)] || 'application/octet-stream',
       'cache-control': 'no-cache',
       'x-content-type-options': 'nosniff',
-      'content-security-policy': "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'",
+      'content-security-policy': "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data: https:; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'",
     });
     response.end(body);
   } catch (error) {

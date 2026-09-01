@@ -7,6 +7,15 @@ function escapeHtml(value) {
     .replaceAll("'", '&#39;');
 }
 
+function containsCjk(value) {
+  return /[\u3400-\u9fff\uf900-\ufaff]/.test(String(value || ''));
+}
+
+function outboundLabel(value, fallback = '') {
+  const text = String(value || '').trim();
+  return text && !containsCjk(text) ? text : fallback;
+}
+
 function normalizeWebsite(value) {
   const candidate = String(value || '').trim();
   if (!candidate) return '';
@@ -153,9 +162,39 @@ function renderPriceBlock(pricedProducts = [], priceListDate = '') {
 }
 
 function templateGreeting({ customer, contact }) {
-  const name = String(contact?.name || '').trim();
-  const company = String(customer?.companyName || '').trim();
+  const name = outboundLabel(contact?.name);
+  const company = outboundLabel(customer?.companyName);
   return name || company ? `Dear ${name || `${company} Team`},` : 'Dear Team,';
+}
+
+function marketContextLine(customer) {
+  const company = outboundLabel(customer?.companyName, 'your company');
+  const country = outboundLabel(customer?.countryEnglish || customer?.country);
+  return country
+    ? `A practical starting point for ${company} in ${country}.`
+    : `A practical starting point for ${company}.`;
+}
+
+export function buildFirstTouchEmailText({ body, sales, customer = {}, contact = {}, pricedProducts = [], priceListDate = '' }) {
+  const prices = pricedProducts.map((product) => (
+    `${product.model}: ${formatReferencePrice(product.price, product.currency)} / PC (${product.availability || 'In Stock'})`
+  ));
+  return [
+    templateGreeting({ customer, contact }),
+    '',
+    marketContextLine(customer),
+    '',
+    stripGeneratedGreeting(body),
+    '',
+    prices.length ? 'Selected MEAN WELL models:' : '',
+    ...prices,
+    prices.length && priceListDate ? `Price list updated ${priceListDate}.` : '',
+    prices.length ? 'Contact us with your target models, quantity and destination for a more favorable distributor quotation.' : '',
+    '',
+    sales.teamName,
+    `Email: ${sales.email}`,
+    `Website: ${sales.website}`,
+  ].filter((line, index, lines) => line || (index > 0 && lines[index - 1])).join('\n').trim();
 }
 
 /**
@@ -165,8 +204,7 @@ function templateGreeting({ customer, contact }) {
 export function buildFirstTouchEmailHtml({ body, sales, customer = {}, contact = {}, pricedProducts = [], priceListDate = '' }) {
   const signature = buildEmailSignatureHtml(sales);
   const greeting = escapeHtml(templateGreeting({ customer, contact }));
-  const companyName = escapeHtml(customer.companyName || 'your company');
-  const country = escapeHtml(customer.country || 'your market');
+  const marketContext = escapeHtml(marketContextLine(customer));
   const logoUrl = escapeHtml(normalizeWebsite(sales.logoUrl));
   const message = renderMessageParagraphs(body);
   const priceBlock = renderPriceBlock(pricedProducts, priceListDate);
@@ -210,7 +248,7 @@ export function buildFirstTouchEmailHtml({ body, sales, customer = {}, contact =
           <tr>
             <td style="padding:30px 34px 10px;font-size:15px;line-height:1.6">
               <p style="margin:0 0 18px;font-size:17px;font-weight:700;color:#113d35">${greeting}</p>
-              <p style="margin:0 0 18px;color:#586267">A practical starting point for ${companyName} in ${country}.</p>
+              <p style="margin:0 0 18px;color:#586267">${marketContext}</p>
               ${message}
               ${priceBlock}
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:24px 0 20px;background:#f0f7f2">

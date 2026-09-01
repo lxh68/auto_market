@@ -660,7 +660,13 @@ function renderQueue() {
     const blocked = ['failed', 'cancelled', 'needs_attention'].includes(item.status);
     status.className = `state-pill ${blocked ? 'blocked' : 'eligible'}`;
     status.textContent = statusLabels[item.status] || item.status;
-    row.append(company, subject, status); return row;
+    const preview = document.createElement('a');
+    preview.className = 'queue-preview-link';
+    preview.href = `/sent-email-preview.html?job=${encodeURIComponent(item.id)}`;
+    preview.target = '_blank';
+    preview.rel = 'noopener';
+    preview.textContent = '查看邮件';
+    row.append(company, subject, status, preview); return row;
   }));
   renderDashboard();
 }

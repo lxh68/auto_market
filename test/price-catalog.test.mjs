@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parsePriceCatalog, selectPricedModels } from '../src/lib/price-catalog.mjs';
+import { convertPriceForEmail, parsePriceCatalog, selectPricedModels } from '../src/lib/price-catalog.mjs';
 
 test('price catalog applies the legacy cost markup before marketing markup', () => {
   const catalog = parsePriceCatalog([
@@ -38,4 +38,12 @@ test('priced model selection returns no internal cost fields and caps the email 
   assert.equal(products.length, 8);
   assert.ok(products.every((product) => product.availability === 'In Stock'));
   assert.ok(products.every((product) => !('sourcePrice' in product) && !('costPrice' in product)));
+  assert.ok(products.every((product) => product.currency === 'USD'));
+});
+
+test('email prices convert CNY marketing prices to USD', () => {
+  assert.deepEqual(
+    convertPriceForEmail({ price: 110.25, currency: 'CNY', emailCurrency: 'USD', cnyPerUsd: 7.2 }),
+    { price: 15.31, currency: 'USD' },
+  );
 });

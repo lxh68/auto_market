@@ -41,6 +41,12 @@ test('automatic draft quality requires a valid recipient, applied write-back, an
   assert.ok(blocked.issues.some((issue) => issue.includes('占位符')));
   assert.ok(blocked.issues.some((issue) => issue.includes('回填孚盟')));
   assert.ok(blocked.issues.some((issue) => issue.includes('nickname is required')));
+  const cjkBlocked = draftQuality({
+    ...base,
+    draft: { ...base.draft, emailBody: `${base.draft.emailBody} 这里仍有中文。` },
+  });
+  assert.equal(cjkBlocked.approved, false);
+  assert.ok(cjkBlocked.issues.some((issue) => issue.includes('中文字符')));
 });
 
 test('automatic draft quality can queue a valid Apollo contact before provider verification', () => {

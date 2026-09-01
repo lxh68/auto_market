@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   buildEmailHtml,
   buildFirstTouchEmailHtml,
+  buildFirstTouchEmailText,
   buildEmailSignatureHtml,
   getPublicSignature,
 } from '../src/lib/email-composer.mjs';
@@ -73,4 +74,31 @@ test('first-touch HTML uses the approved layout around AI copy', () => {
   assert.match(html, /Request a better quotation/);
   assert.doesNotMatch(html, /Dear Buyer,.*Dear Buyer,/s);
   assert.match(html, /mailto:Sales@kulon\.com\?subject=MEAN%20WELL%20distributor%20quotation/);
+});
+
+test('first-touch HTML prefers the English country name', () => {
+  const html = buildFirstTouchEmailHtml({
+    body: 'Industrial power supply support.',
+    sales,
+    customer: { companyName: 'Example Power', country: '土耳其', countryEnglish: 'Turkey' },
+    contact: { name: 'Buyer' },
+  });
+  assert.match(html, /Example Power in Turkey/);
+  assert.doesNotMatch(html, /土耳其/);
+});
+
+test('first-touch output removes CJK-only market labels and contact greetings', () => {
+  const input = {
+    body: 'Dear 黄至诚,\n\nIndustrial power supply support for your applications.',
+    sales,
+    customer: { companyName: 'Example Power', country: '法国' },
+    contact: { name: '黄至诚' },
+    pricedProducts: [{ model: 'LRS-350-24', price: 15.31, currency: 'USD', availability: 'In Stock' }],
+  };
+  const html = buildFirstTouchEmailHtml(input);
+  const text = buildFirstTouchEmailText(input);
+  assert.doesNotMatch(html, /[\u3400-\u9fff\uf900-\ufaff]/);
+  assert.doesNotMatch(text, /[\u3400-\u9fff\uf900-\ufaff]/);
+  assert.match(html, /USD 15\.31/);
+  assert.match(text, /USD 15\.31/);
 });

@@ -111,6 +111,8 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
       legacyCostMarkup: Number(env.PRICE_LEGACY_COST_MARKUP || 0.05),
       marketingMarkup: Number(env.PRICE_MARKETING_MARKUP || 0.05),
       defaultCurrency: env.PRICE_CURRENCY || 'CNY',
+      emailCurrency: env.PRICE_EMAIL_CURRENCY || 'USD',
+      cnyPerUsd: Number(env.PRICE_CNY_PER_USD || 7.2),
       maxEmailModels: Math.min(Math.max(Number(env.PRICE_MAX_EMAIL_MODELS || 8), 6), 8),
     },
   };

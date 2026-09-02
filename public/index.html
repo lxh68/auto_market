@@ -127,8 +127,8 @@
                 <div class="delivery-tools"><select id="delivery-period-filter" aria-label="筛选发送时间"><option value="today">今天已发送</option><option value="yesterday">昨天已发送</option><option value="last24h">最近24小时</option><option value="last7d">最近7天</option><option value="all">全部已发送</option></select><select id="delivery-status-filter" aria-label="筛选邮件状态"><option value="all">全部状态</option><option value="accepted">Brevo 已接收</option><option value="sent">已发送</option><option value="delivered">已送达</option><option value="opened">已打开</option><option value="clicked">已点击</option><option value="deferred">延迟投递</option><option value="soft_bounce">软退信</option><option value="invalid_email">无效邮箱</option><option value="hard_bounce">硬退信</option><option value="blocked">被拦截</option><option value="spam">垃圾邮件投诉</option><option value="unsubscribed">已退订</option><option value="error">发送错误</option></select></div>
               </div>
               <div class="delivery-period-summary"><div><span>当前范围</span><strong id="delivery-period-label">今天已发送</strong></div><div><span>发送邮箱</span><strong id="delivery-period-emails">0</strong></div><div><span>发送公司</span><strong id="delivery-period-companies">0</strong></div><div><span>发送时间</span><strong id="delivery-period-window">-</strong></div></div>
-              <div class="delivery-list-header"><span>公司 / 联系人 / 邮箱</span><span>当前状态</span><span>实际发送时间</span><span>事件</span></div>
-              <div id="delivery-message-list" class="delivery-message-list"></div>
+              <div class="delivery-slot-heading"><div><p class="eyebrow">发送时段</p><strong>每 15 分钟一组</strong></div><span>按实际发送时间 · 北京时间</span></div>
+              <div id="delivery-slot-list" class="delivery-slot-list"></div>
               <div id="delivery-empty" class="empty-inline hidden"><strong>当前筛选条件下没有邮件</strong><p>邮件发送成功后会先显示“已发送”，收到 Brevo 事件后继续更新状态。</p></div>
             </section>
           </section>

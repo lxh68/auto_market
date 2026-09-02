@@ -89,7 +89,7 @@ const ids = [
   'page-breadcrumb','global-search','nav-customer-count','metric-customers','metric-customer-note','metric-researched-total','metric-marketed-total','metric-candidates','metric-marketed','metric-review','metric-sent','metric-pending','metric-excluded','process-customers','process-ai','process-review','process-results','priority-list','system-status-list','start-pilot','pending-list','pending-summary','excluded-list','excluded-summary',
   'reload-customers','customer-search','customer-scope-filter','customer-owner-filter','customer-country-filter','customer-industry-filter','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
   'review-model','review-empty','review-workspace','review-customer-name','review-customer-facts','contact-select','generate-draft','research-option','research-website','draft-loading','draft-result','qualification-badge','qualification-title','qualification-reason','profile-facts','customer-profile','recommended-products','draft-warnings','model-name','email-subject','email-body','preview-subject','preview-message','signature-team-name','signature-email','signature-website','sync-status','sync-feishu',
-  'queue-pending','queue-approved','queue-sent','queue-list','refresh-queue','nav-delivery-count','delivery-today','delivery-total','delivery-delivered','delivery-opened','delivery-clicked','delivery-failed','delivery-webhook-state','delivery-period-filter','delivery-period-label','delivery-period-emails','delivery-period-companies','delivery-period-window','delivery-status-filter','delivery-message-list','delivery-empty','refresh-delivery','screening-batch-select','screening-researched','screening-qualified','screening-excluded','screening-pending','screening-contacts-found','screening-contacts-created','screening-queued-companies','screening-queued-emails','integration-list','check-integrations','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','companies-researched-total','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
+  'queue-pending','queue-approved','queue-sent','queue-list','refresh-queue','nav-delivery-count','delivery-today','delivery-total','delivery-delivered','delivery-opened','delivery-clicked','delivery-failed','delivery-webhook-state','delivery-period-filter','delivery-period-label','delivery-period-emails','delivery-period-companies','delivery-period-window','delivery-status-filter','delivery-slot-list','delivery-empty','refresh-delivery','screening-batch-select','screening-researched','screening-qualified','screening-excluded','screening-pending','screening-contacts-found','screening-contacts-created','screening-queued-companies','screening-queued-emails','integration-list','check-integrations','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','companies-researched-total','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
   'customer-drawer','drawer-code','drawer-name','drawer-website','drawer-facts','drawer-contacts','drawer-generate',
   'email-detail-drawer','email-detail-subject','email-detail-status','email-detail-company','email-detail-recipient','email-detail-time','email-detail-message-id','email-detail-frame','email-detail-empty','toast',
 ];
@@ -714,11 +714,104 @@ function renderQueue() {
   renderDashboard();
 }
 
-function formatEventTime(value) {
+const DISPLAY_TIME_ZONE = 'Asia/Shanghai';
+
+function formatEventTime(value, { timeZone = DISPLAY_TIME_ZONE } = {}) {
   if (!value) return '-';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
+  return new Intl.DateTimeFormat('zh-CN', { timeZone, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
+}
+
+function formatSlotClock(value) {
+  return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: DISPLAY_TIME_ZONE, hour: '2-digit', minute: '2-digit', hour12: false,
+  }).format(new Date(value));
+}
+
+function formatDeliverySlot(slotStart) {
+  const start = new Date(slotStart);
+  const end = new Date(start.getTime() + 15 * 60 * 1000);
+  const date = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: DISPLAY_TIME_ZONE, month: '2-digit', day: '2-digit',
+  }).format(start);
+  return `${date} ${formatSlotClock(start)} - ${formatSlotClock(end)}`;
+}
+
+function deliverySlotKey(value) {
+  const timestamp = new Date(value).getTime();
+  return Number.isNaN(timestamp) ? '' : Math.floor(timestamp / (15 * 60 * 1000)) * (15 * 60 * 1000);
+}
+
+function makeDeliveryRecord(item) {
+  const details = document.createElement('details'); details.className = 'delivery-record';
+  const heading = document.createElement('summary');
+  const identity = document.createElement('span'); identity.className = 'delivery-identity';
+  const company = document.createElement('strong'); company.textContent = text(item.companyName, item.customerId ? `客户 ${item.customerId}` : '未知公司');
+  const contact = document.createElement('small'); contact.textContent = `${text(item.contactName, '未命名联系人')} · ${text(item.email, '未知邮箱')}`;
+  const subject = document.createElement('small'); subject.className = 'delivery-subject'; subject.textContent = `主题：${text(item.subject, '未填写')}`;
+  identity.append(company, contact, subject);
+  const status = document.createElement('span'); status.className = `delivery-status ${item.tone || 'info'}`; status.textContent = item.statusLabel || item.status;
+  const sendTime = item.sentAt || item.firstEventAt || item.lastEventAt || '';
+  const time = document.createElement('span'); time.className = 'delivery-time-cell';
+  const actualTime = document.createElement('strong'); actualTime.textContent = `实际 ${formatEventTime(sendTime)}`;
+  const plannedTime = document.createElement('small');
+  plannedTime.textContent = item.scheduledAt
+    ? `计划 ${formatEventTime(item.scheduledAt, { timeZone: item.timeZone || 'UTC' })} · ${text(item.timeZone, 'UTC')}`
+    : '计划时间未记录';
+  time.append(actualTime, plannedTime);
+  const count = document.createElement('span'); count.className = 'event-count'; count.textContent = `${item.events?.length || 0} 条`;
+  heading.append(identity, status, time, count);
+  const timeline = document.createElement('div'); timeline.className = 'delivery-timeline';
+  const actions = document.createElement('div'); actions.className = 'delivery-record-actions';
+  const preview = document.createElement('button'); preview.className = 'button button-secondary delivery-preview-button'; preview.type = 'button';
+  preview.textContent = '查看完整邮件';
+  preview.addEventListener('click', () => openEmailDetail(item));
+  const availability = document.createElement('span'); availability.className = 'delivery-preview-availability';
+  availability.textContent = item.emailPreviewAvailable ? '显示实际发送版本' : '早期记录可能没有正文';
+  actions.append(preview, availability); timeline.append(actions);
+  for (const event of item.events || []) {
+    const row = document.createElement('div'); row.className = 'delivery-event';
+    const dot = document.createElement('i'); dot.className = event.tone || 'info';
+    const eventBody = document.createElement('span');
+    const label = document.createElement('strong'); label.textContent = event.label || event.event;
+    const detail = document.createElement('small'); detail.textContent = event.reason || (event.link ? `点击：${event.link}` : 'Brevo 事件');
+    eventBody.append(label, detail);
+    const eventTime = document.createElement('time'); eventTime.dateTime = event.occurredAt || ''; eventTime.textContent = formatEventTime(event.occurredAt);
+    row.append(dot, eventBody, eventTime); timeline.append(row);
+  }
+  if (item.stopped) {
+    const notice = document.createElement('p'); notice.className = 'delivery-stop-notice'; notice.textContent = '已触发停止条件，不应继续向该邮箱发送。'; timeline.prepend(notice);
+  }
+  details.append(heading, timeline); return details;
+}
+
+function renderDeliverySlots(items) {
+  const groups = new Map();
+  for (const item of items) {
+    const key = deliverySlotKey(item.sentAt || item.firstEventAt || item.lastEventAt);
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+  const slots = [...groups.entries()].sort((a, b) => b[0] - a[0]);
+  elements['delivery-slot-list'].replaceChildren(...slots.map(([slotStart, slotItems], index) => {
+    const slot = document.createElement('details'); slot.className = 'delivery-slot'; slot.open = index === 0;
+    const heading = document.createElement('summary');
+    const label = document.createElement('span'); label.className = 'delivery-slot-label';
+    const title = document.createElement('strong'); title.textContent = formatDeliverySlot(slotStart);
+    const companies = new Set(slotItems.map((item) => item.customerId || item.companyName || item.email));
+    const meta = document.createElement('small'); meta.textContent = `${slotItems.length} 封 · ${companies.size} 家公司`;
+    label.append(title, meta);
+    const actualTimes = slotItems.map((item) => new Date(item.sentAt || item.firstEventAt || item.lastEventAt).getTime()).filter((value) => !Number.isNaN(value));
+    const actual = document.createElement('time');
+    actual.textContent = actualTimes.length ? `${formatEventTime(Math.min(...actualTimes))} - ${formatEventTime(Math.max(...actualTimes))}` : '-';
+    const arrow = document.createElement('span'); arrow.className = 'delivery-slot-arrow'; arrow.setAttribute('aria-hidden', 'true'); arrow.textContent = '⌄';
+    heading.append(label, actual, arrow);
+    const list = document.createElement('div'); list.className = 'delivery-slot-items';
+    list.append(...slotItems.map(makeDeliveryRecord));
+    slot.append(heading, list); return slot;
+  }));
 }
 
 function renderScreeningBatch() {
@@ -781,42 +874,7 @@ function renderDelivery() {
   const filter = elements['delivery-status-filter'].value;
   const items = (state.delivery.items || []).filter((item) => filter === 'all' || item.status === filter);
   setHidden(elements['delivery-empty'], items.length > 0);
-  elements['delivery-message-list'].replaceChildren(...items.map((item) => {
-    const details = document.createElement('details'); details.className = 'delivery-record';
-    const heading = document.createElement('summary');
-    const identity = document.createElement('span'); identity.className = 'delivery-identity';
-    const company = document.createElement('strong'); company.textContent = text(item.companyName, item.customerId ? `客户 ${item.customerId}` : '未知公司');
-    const contact = document.createElement('small'); contact.textContent = `${text(item.contactName, '未命名联系人')} · ${text(item.email, '未知邮箱')}`;
-    const subject = document.createElement('small'); subject.className = 'delivery-subject'; subject.textContent = `主题：${text(item.subject, '未填写')}`;
-    identity.append(company, contact, subject);
-    const status = document.createElement('span'); status.className = `delivery-status ${item.tone || 'info'}`; status.textContent = item.statusLabel || item.status;
-    const sendTime = item.sentAt || item.firstEventAt || item.lastEventAt || '';
-    const time = document.createElement('time'); time.dateTime = sendTime; time.textContent = formatEventTime(sendTime);
-    const count = document.createElement('span'); count.className = 'event-count'; count.textContent = `${item.events?.length || 0} 条`;
-    heading.append(identity, status, time, count);
-    const timeline = document.createElement('div'); timeline.className = 'delivery-timeline';
-    const actions = document.createElement('div'); actions.className = 'delivery-record-actions';
-    const preview = document.createElement('button'); preview.className = 'button button-secondary delivery-preview-button'; preview.type = 'button';
-    preview.textContent = '查看完整邮件';
-    preview.addEventListener('click', () => openEmailDetail(item));
-    const availability = document.createElement('span'); availability.className = 'delivery-preview-availability';
-    availability.textContent = item.emailPreviewAvailable ? '显示实际发送版本' : '早期记录可能没有正文';
-    actions.append(preview, availability); timeline.append(actions);
-    for (const event of item.events || []) {
-      const row = document.createElement('div'); row.className = 'delivery-event';
-      const dot = document.createElement('i'); dot.className = event.tone || 'info';
-      const eventBody = document.createElement('span');
-      const label = document.createElement('strong'); label.textContent = event.label || event.event;
-      const detail = document.createElement('small'); detail.textContent = event.reason || (event.link ? `点击：${event.link}` : 'Brevo 事件');
-      eventBody.append(label, detail);
-      const eventTime = document.createElement('time'); eventTime.dateTime = event.occurredAt || ''; eventTime.textContent = formatEventTime(event.occurredAt);
-      row.append(dot, eventBody, eventTime); timeline.append(row);
-    }
-    if (item.stopped) {
-      const notice = document.createElement('p'); notice.className = 'delivery-stop-notice'; notice.textContent = '已触发停止条件，不应继续向该邮箱发送。'; timeline.prepend(notice);
-    }
-    details.append(heading, timeline); return details;
-  }));
+  renderDeliverySlots(items);
   renderDashboard();
 }
 

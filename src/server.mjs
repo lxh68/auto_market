@@ -260,6 +260,9 @@ async function handleApi(request, response, url) {
         jobId: job?.id || '',
         companyName: job?.companyName || '',
         contactName: job?.contactName || '',
+        country: job?.country || '',
+        timeZone: job?.timeZone || '',
+        scheduledAt: job?.scheduledAt || '',
         sentAt: job?.sentAt || item.firstEventAt || '',
         emailPreviewAvailable: Boolean(job?.htmlContent),
       };

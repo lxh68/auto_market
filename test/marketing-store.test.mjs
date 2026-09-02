@@ -156,6 +156,7 @@ test('daily marketing stats count researched and marketed companies separately',
   store.enqueue(input({ customerId: 'marketed-2', email: 'two@example.com', status: 'needs_attention' }));
   const stats = store.getDailyMarketingStats();
   assert.equal(stats.companiesPreparedToday, 3);
+  assert.equal(stats.companiesResearchedTotal, 1);
   assert.equal(stats.companiesMarketedToday, 1);
 });
 

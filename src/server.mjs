@@ -243,6 +243,7 @@ async function handleApi(request, response, url) {
     return sendJson(response, 200, {
       ...result,
       items,
+      screening: marketingStore.getScreeningDashboard({ limit: 20 }),
       webhookConfigured: Boolean(config.brevo.webhookToken),
       publicUrlConfigured: Boolean(config.brevo.webhookPublicUrl),
     });

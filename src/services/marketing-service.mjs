@@ -15,6 +15,51 @@ function clean(value) {
   return value === undefined || value === null ? '' : String(value).trim();
 }
 
+function summarizeScreeningBatch(results = []) {
+  const summary = {
+    qualified: 0,
+    excluded: 0,
+    pending: 0,
+    enriched: 0,
+    companyMismatch: 0,
+    contactNotFound: 0,
+    failed: 0,
+    queuedCompanies: 0,
+    queuedEmails: 0,
+    contactsFound: 0,
+    contactsCreated: 0,
+  };
+  for (const result of results) {
+    const enrichmentStatus = clean(result?.enrichment?.status || (
+      result?.reason === 'prepare_failed' ? 'failed' : ''
+    ));
+    if (enrichmentStatus === 'enriched') summary.enriched += 1;
+    if (enrichmentStatus === 'company_mismatch') summary.companyMismatch += 1;
+    if (enrichmentStatus === 'contact_not_found') summary.contactNotFound += 1;
+    if (enrichmentStatus === 'failed') summary.failed += 1;
+
+    if (result?.decision?.qualified === true) summary.qualified += 1;
+    else if (result?.decision?.qualified === false || result?.reason === 'not_precise') summary.excluded += 1;
+    else summary.pending += 1;
+
+    const contactCandidates = result?.enrichment?.contactCandidates;
+    const contacts = result?.enrichment?.contacts;
+    summary.contactsFound += Array.isArray(contactCandidates)
+      ? contactCandidates.length
+      : Array.isArray(contacts)
+        ? contacts.length
+        : result?.enrichment?.contact?.email ? 1 : 0;
+    summary.contactsCreated += (result?.enrichment?.changes || []).filter((change) => (
+      change?.entity === 'contact' && change?.field === 'create'
+    )).length;
+    if (result?.queued) summary.queuedCompanies += 1;
+    summary.queuedEmails += Array.isArray(result?.jobs)
+      ? result.jobs.filter((job) => job?.created !== false).length
+      : Number(result?.queuedCount || 0);
+  }
+  return summary;
+}
+
 function validEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean(value).toLowerCase());
 }
@@ -204,6 +249,7 @@ export class MarketingService {
     researchLimit = this.config.marketing.dailyResearchLimit || 1000,
     allowWhenPaused = false,
   } = {}) {
+    const batchStartedAt = new Date().toISOString();
     const targetCompanies = Math.min(Math.max(Number(companyLimit) || 300, 1), 300);
     const requestedResearch = Math.min(Math.max(Number(researchLimit) || 1000, 1), 1000);
     const dailySendLimit = this.config.marketing.dailySendLimit;
@@ -278,7 +324,7 @@ export class MarketingService {
       }
     }
     const finalStats = this.marketing.getDailyMarketingStats?.() || { companiesMarketedToday: 0 };
-    return {
+    const response = {
       targetCompanies,
       researchLimit: maxResearch,
       dailySendLimit,
@@ -297,6 +343,15 @@ export class MarketingService {
       sourceTotal,
       results,
     };
+    const screeningBatch = this.marketing.recordScreeningBatch?.({
+      source: allowWhenPaused ? 'validation' : 'automatic',
+      startedAt: batchStartedAt,
+      completedAt: new Date().toISOString(),
+      researched,
+      scanned,
+      ...summarizeScreeningBatch(results),
+    }) || null;
+    return { ...response, screeningBatch };
   }
 
   async prepareCustomer({ customerId, researchWebsite = true, allowWhenPaused = false } = {}) {

@@ -36,6 +36,10 @@ const demoDelivery = {
   webhookConfigured: true,
   publicUrlConfigured: true,
   summary: { total: 3, sentToday: 3, eventTotal: 8, delivered: 2, opened: 1, clicked: 0, failed: 1, stopped: 1, byStatus: { delivered: 1, opened: 1, hard_bounce: 1 } },
+  screening: {
+    today: { id: 'today', researched: 10, qualified: 4, excluded: 2, pending: 4, contactsFound: 13, contactsCreated: 3, queuedCompanies: 4, queuedEmails: 9 },
+    batches: [{ id: 'demo-batch', source: 'automatic', completedAt: '2026-08-15T05:35:00.000Z', researched: 10, qualified: 4, excluded: 2, pending: 4, contactsFound: 13, contactsCreated: 3, queuedCompanies: 4, queuedEmails: 9 }],
+  },
   items: [
     { messageKey: 'demo-message-1', messageId: '<demo-1@brevo>', email: 'raj@example.invalid', subject: 'Power supply options for your industrial projects', status: 'opened', statusLabel: '已打开', tone: 'success', stopped: false, lastEventAt: '2026-08-15T05:42:00.000Z', events: [
       { id: 'demo-event-3', label: '已打开', tone: 'success', occurredAt: '2026-08-15T05:42:00.000Z' },
@@ -85,7 +89,7 @@ const ids = [
   'page-breadcrumb','global-search','nav-customer-count','metric-customers','metric-customer-note','metric-candidates','metric-marketed','metric-review','metric-sent','metric-pending','metric-excluded','process-customers','process-ai','process-review','process-results','priority-list','system-status-list','start-pilot','pending-list','pending-summary','excluded-list','excluded-summary',
   'reload-customers','customer-search','customer-scope-filter','customer-owner-filter','customer-country-filter','customer-industry-filter','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
   'review-model','review-empty','review-workspace','review-customer-name','review-customer-facts','contact-select','generate-draft','research-option','research-website','draft-loading','draft-result','qualification-badge','qualification-title','qualification-reason','profile-facts','customer-profile','recommended-products','draft-warnings','model-name','email-subject','email-body','preview-subject','preview-message','signature-team-name','signature-email','signature-website','sync-status','sync-feishu',
-  'queue-pending','queue-approved','queue-sent','queue-list','refresh-queue','nav-delivery-count','delivery-today','delivery-total','delivery-delivered','delivery-opened','delivery-clicked','delivery-failed','delivery-webhook-state','delivery-status-filter','delivery-message-list','delivery-empty','refresh-delivery','integration-list','check-integrations','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
+  'queue-pending','queue-approved','queue-sent','queue-list','refresh-queue','nav-delivery-count','delivery-today','delivery-total','delivery-delivered','delivery-opened','delivery-clicked','delivery-failed','delivery-webhook-state','delivery-status-filter','delivery-message-list','delivery-empty','refresh-delivery','screening-batch-select','screening-researched','screening-qualified','screening-excluded','screening-pending','screening-contacts-found','screening-contacts-created','screening-queued-companies','screening-queued-emails','integration-list','check-integrations','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
   'customer-drawer','drawer-code','drawer-name','drawer-website','drawer-facts','drawer-contacts','drawer-generate',
   'email-detail-drawer','email-detail-subject','email-detail-status','email-detail-company','email-detail-recipient','email-detail-time','email-detail-message-id','email-detail-frame','email-detail-empty','toast',
 ];
@@ -712,6 +716,34 @@ function formatEventTime(value) {
   return new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
 }
 
+function renderScreeningBatch() {
+  const screening = state.delivery.screening || { today: {}, batches: [] };
+  const batches = screening.batches || [];
+  const select = elements['screening-batch-select'];
+  const previous = select.value || 'today';
+  const options = [new Option('今日累计', 'today')];
+  for (const batch of batches) {
+    const label = batch.source === 'today_backfill' ? '今日启用前汇总' : '筛选批次';
+    options.push(new Option(`${formatEventTime(batch.completedAt)} · ${label}`, batch.id));
+  }
+  select.replaceChildren(...options);
+  select.value = options.some((option) => option.value === previous) ? previous : 'today';
+  const selected = select.value === 'today'
+    ? screening.today || {}
+    : batches.find((batch) => batch.id === select.value) || screening.today || {};
+  const values = {
+    'screening-researched': selected.researched,
+    'screening-qualified': selected.qualified,
+    'screening-excluded': selected.excluded,
+    'screening-pending': selected.pending,
+    'screening-contacts-found': selected.contactsFound,
+    'screening-contacts-created': selected.contactsCreated,
+    'screening-queued-companies': selected.queuedCompanies,
+    'screening-queued-emails': selected.queuedEmails,
+  };
+  for (const [id, value] of Object.entries(values)) elements[id].textContent = String(Number(value || 0));
+}
+
 function renderDelivery() {
   const summary = state.delivery.summary || {};
   elements['delivery-today'].textContent = String(state.marketingSettings?.emailsSentToday ?? summary.sentToday ?? 0);
@@ -721,6 +753,7 @@ function renderDelivery() {
   elements['delivery-clicked'].textContent = String(summary.clicked || 0);
   elements['delivery-failed'].textContent = String(summary.failed || 0);
   elements['nav-delivery-count'].textContent = String(summary.total || 0);
+  renderScreeningBatch();
   const configured = state.delivery.webhookConfigured && state.delivery.publicUrlConfigured;
   const receiving = configured && Number(summary.eventTotal || 0) > 0;
   elements['delivery-webhook-state'].className = `connection-chip ${receiving ? 'ready' : 'waiting'}`;
@@ -854,6 +887,7 @@ elements['generate-draft'].addEventListener('click', generateDraft); elements['e
 elements['refresh-queue'].addEventListener('click', async () => { await loadQueue(); await loadDelivery(); });
 elements['refresh-delivery'].addEventListener('click', loadDelivery);
 elements['delivery-status-filter'].addEventListener('change', loadDelivery);
+elements['screening-batch-select'].addEventListener('change', renderScreeningBatch);
 elements['check-integrations'].addEventListener('click', async () => { try { await checkHealth(); await loadRelaySettings(); await loadMarketingSettings(); await loadDelivery(); toast('连接状态已更新', 'success'); } catch (error) { toast(error.message, 'error'); } });
 window.addEventListener('hashchange', () => goTo(location.hash.replace('#', ''), { updateHash: false }));
 document.addEventListener('keydown', (event) => {

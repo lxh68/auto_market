@@ -89,6 +89,28 @@ function mapScreeningRecord(row) {
   };
 }
 
+function mapScreeningBatch(row) {
+  return {
+    id: row.id,
+    source: row.source,
+    startedAt: row.started_at,
+    completedAt: row.completed_at,
+    researched: Number(row.researched),
+    scanned: Number(row.scanned),
+    qualified: Number(row.qualified),
+    excluded: Number(row.excluded),
+    pending: Number(row.pending),
+    enriched: Number(row.enriched),
+    companyMismatch: Number(row.company_mismatch),
+    contactNotFound: Number(row.contact_not_found),
+    failed: Number(row.failed),
+    queuedCompanies: Number(row.queued_companies),
+    queuedEmails: Number(row.queued_emails),
+    contactsFound: Number(row.contacts_found),
+    contactsCreated: Number(row.contacts_created),
+  };
+}
+
 export class MarketingStore {
   constructor({ databasePath }) {
     fs.mkdirSync(path.dirname(databasePath), { recursive: true });
@@ -136,6 +158,18 @@ export class MarketingStore {
         created_at TEXT NOT NULL, resolved_at TEXT NOT NULL DEFAULT '', resolution TEXT NOT NULL DEFAULT ''
       );
       CREATE INDEX IF NOT EXISTS marketing_exclusions_created_idx ON marketing_exclusions(created_at);
+      CREATE TABLE IF NOT EXISTS screening_batches (
+        id TEXT PRIMARY KEY, source TEXT NOT NULL DEFAULT 'automatic',
+        started_at TEXT NOT NULL, completed_at TEXT NOT NULL,
+        researched INTEGER NOT NULL DEFAULT 0, scanned INTEGER NOT NULL DEFAULT 0,
+        qualified INTEGER NOT NULL DEFAULT 0, excluded INTEGER NOT NULL DEFAULT 0,
+        pending INTEGER NOT NULL DEFAULT 0, enriched INTEGER NOT NULL DEFAULT 0,
+        company_mismatch INTEGER NOT NULL DEFAULT 0, contact_not_found INTEGER NOT NULL DEFAULT 0,
+        failed INTEGER NOT NULL DEFAULT 0, queued_companies INTEGER NOT NULL DEFAULT 0,
+        queued_emails INTEGER NOT NULL DEFAULT 0, contacts_found INTEGER NOT NULL DEFAULT 0,
+        contacts_created INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS screening_batches_completed_idx ON screening_batches(completed_at);
     `);
     try {
       this.db.exec("ALTER TABLE marketing_jobs ADD COLUMN feishu_record_id TEXT NOT NULL DEFAULT ''");
@@ -155,6 +189,118 @@ export class MarketingStore {
         if (!String(error.message).toLowerCase().includes('duplicate column')) throw error;
       }
     }
+    this.backfillTodayScreeningBatch();
+  }
+
+  backfillTodayScreeningBatch(now = new Date()) {
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    const startAt = start.toISOString();
+    const existing = this.db.prepare(
+      'SELECT 1 FROM screening_batches WHERE completed_at >= ? LIMIT 1',
+    ).get(startAt);
+    if (existing) return null;
+
+    const runs = this.db.prepare(
+      'SELECT * FROM enrichment_runs WHERE created_at >= ? ORDER BY created_at ASC',
+    ).all(startAt);
+    if (!runs.length) return null;
+
+    const latestByCustomer = new Map();
+    for (const run of runs) latestByCustomer.set(run.customer_id, run);
+    const latestRuns = [...latestByCustomer.values()];
+    const queuedRows = this.db.prepare(`
+      SELECT customer_id, COUNT(*) AS emails FROM marketing_jobs
+      WHERE created_at >= ? AND status IN ('queued', 'retry', 'processing', 'sent')
+      GROUP BY customer_id
+    `).all(startAt);
+    const queuedCustomers = new Set(queuedRows.map((row) => row.customer_id));
+    const precisePending = new Set(this.db.prepare(`
+      SELECT DISTINCT customer_id FROM marketing_exclusions
+      WHERE created_at >= ? AND reason LIKE '未排除：客户业务精准%'
+    `).all(startAt).map((row) => row.customer_id));
+    const excludedCustomers = new Set(this.db.prepare(`
+      SELECT DISTINCT customer_id FROM marketing_exclusions
+      WHERE created_at >= ? AND reason_code = ?
+    `).all(startAt, EXPLICIT_EXCLUSION_CODE).map((row) => row.customer_id));
+    const qualifiedCustomers = new Set([...queuedCustomers, ...precisePending]);
+    let contactsFound = 0;
+    let contactsCreated = 0;
+    for (const run of latestRuns) {
+      const details = parseJson(run.details_json, {});
+      const changes = parseJson(run.changes_json, []);
+      contactsFound += Number(details.contactCount || 0);
+      contactsCreated += changes.filter((change) => (
+        change?.entity === 'contact' && change?.field === 'create'
+      )).length;
+    }
+    const pending = latestRuns.filter((run) => (
+      !qualifiedCustomers.has(run.customer_id) && !excludedCustomers.has(run.customer_id)
+    )).length;
+    return this.recordScreeningBatch({
+      source: 'today_backfill',
+      startedAt: runs[0].created_at,
+      completedAt: runs.at(-1).created_at,
+      researched: latestRuns.length,
+      scanned: latestRuns.length,
+      qualified: [...qualifiedCustomers].filter((id) => latestByCustomer.has(id)).length,
+      excluded: [...excludedCustomers].filter((id) => latestByCustomer.has(id)).length,
+      pending,
+      enriched: latestRuns.filter((run) => run.status === 'enriched').length,
+      companyMismatch: latestRuns.filter((run) => run.status === 'company_mismatch').length,
+      contactNotFound: latestRuns.filter((run) => run.status === 'contact_not_found').length,
+      failed: latestRuns.filter((run) => run.status === 'failed').length,
+      queuedCompanies: queuedCustomers.size,
+      queuedEmails: queuedRows.reduce((sum, row) => sum + Number(row.emails || 0), 0),
+      contactsFound,
+      contactsCreated,
+    });
+  }
+
+  recordScreeningBatch(input = {}) {
+    if (Number(input.researched || 0) < 1) return null;
+    const id = crypto.randomUUID();
+    const completedAt = clean(input.completedAt) || new Date().toISOString();
+    const startedAt = clean(input.startedAt) || completedAt;
+    this.db.prepare(`
+      INSERT INTO screening_batches (
+        id, source, started_at, completed_at, researched, scanned, qualified, excluded,
+        pending, enriched, company_mismatch, contact_not_found, failed, queued_companies,
+        queued_emails, contacts_found, contacts_created
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, clean(input.source) || 'automatic', startedAt, completedAt,
+      Number(input.researched) || 0, Number(input.scanned) || 0,
+      Number(input.qualified) || 0, Number(input.excluded) || 0,
+      Number(input.pending) || 0, Number(input.enriched) || 0,
+      Number(input.companyMismatch) || 0, Number(input.contactNotFound) || 0,
+      Number(input.failed) || 0, Number(input.queuedCompanies) || 0,
+      Number(input.queuedEmails) || 0, Number(input.contactsFound) || 0,
+      Number(input.contactsCreated) || 0,
+    );
+    return mapScreeningBatch(this.db.prepare('SELECT * FROM screening_batches WHERE id = ?').get(id));
+  }
+
+  getScreeningDashboard({ limit = 20, now = new Date() } = {}) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
+    const batches = this.db.prepare(
+      'SELECT * FROM screening_batches ORDER BY completed_at DESC LIMIT ?',
+    ).all(safeLimit).map(mapScreeningBatch);
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    const todayRows = this.db.prepare(
+      'SELECT * FROM screening_batches WHERE completed_at >= ? ORDER BY completed_at ASC',
+    ).all(start.toISOString()).map(mapScreeningBatch);
+    const fields = [
+      'researched', 'scanned', 'qualified', 'excluded', 'pending', 'enriched',
+      'companyMismatch', 'contactNotFound', 'failed', 'queuedCompanies',
+      'queuedEmails', 'contactsFound', 'contactsCreated',
+    ];
+    const today = Object.fromEntries(fields.map((field) => [
+      field,
+      todayRows.reduce((sum, batch) => sum + Number(batch[field] || 0), 0),
+    ]));
+    return { today: { id: 'today', source: 'today', ...today }, batches };
   }
 
   suppress(recipient, reason, source = 'system') {

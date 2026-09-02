@@ -222,11 +222,13 @@ test('candidate selection scans beyond the first 1000 records and skips recent e
 test('daily marketing can queue beyond the send quota and stops at the company target', async () => {
   let allocated = 0;
   let marketed = 0;
+  let recordedBatch;
   const prepared = [];
   const service = new MarketingService({
     fumeng: {}, enrichment: {}, drafts: {}, brevo: {},
     marketing: {
       getDailyMarketingStats: () => ({ emailsAllocatedToday: allocated, emailsSentToday: 0, companiesMarketedToday: marketed }),
+      recordScreeningBatch: (batch) => { recordedBatch = batch; return { id: 'batch-1', ...batch }; },
     },
     config: { marketing: { enabled: true, dailyCompanyLimit: 2, dailyResearchLimit: 10, dailySendLimit: 1 } },
   });
@@ -240,7 +242,17 @@ test('daily marketing can queue beyond the send quota and stops at the company t
     allocated += 2;
     marketed += 1;
     prepared.push(customerId);
-    return { queued: true, customerId };
+    return {
+      queued: true,
+      customerId,
+      decision: { qualified: true },
+      enrichment: {
+        status: 'enriched',
+        contactCandidates: [{ contact: { email: `${customerId}@example.com` } }],
+        changes: [{ entity: 'contact', field: 'create', value: `${customerId}@example.com` }],
+      },
+      jobs: [{ created: true }, { created: true }],
+    };
   };
 
   const result = await service.runDailyMarketing();
@@ -251,6 +263,12 @@ test('daily marketing can queue beyond the send quota and stops at the company t
   assert.equal(result.researched, 2);
   assert.deepEqual(prepared, ['customer-0', 'customer-1']);
   assert.equal(allocated, 4);
+  assert.equal(recordedBatch.researched, 2);
+  assert.equal(recordedBatch.qualified, 2);
+  assert.equal(recordedBatch.queuedEmails, 4);
+  assert.equal(recordedBatch.contactsFound, 2);
+  assert.equal(recordedBatch.contactsCreated, 2);
+  assert.equal(result.screeningBatch.id, 'batch-1');
 });
 
 test('daily marketing respects the remaining cumulative Apollo research limit', async () => {

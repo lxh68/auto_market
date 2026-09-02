@@ -108,7 +108,23 @@
             </div>
             <div class="queue-summary delivery-summary"><div><span>今日已发送</span><strong id="delivery-today">0</strong></div><div><span>累计已追踪</span><strong id="delivery-total">0</strong></div><div><span>已送达</span><strong id="delivery-delivered">0</strong></div><div><span>已打开</span><strong id="delivery-opened">0</strong></div><div><span>已点击</span><strong id="delivery-clicked">0</strong></div><div><span>异常 / 停止</span><strong id="delivery-failed">0</strong></div></div>
             <section class="delivery-panel">
-              <div class="section-heading compact"><div><p class="eyebrow">状态明细</p><h2>邮件与收件人</h2></div><div class="delivery-tools"><select id="delivery-status-filter" aria-label="筛选邮件状态"><option value="all">全部状态</option><option value="accepted">Brevo 已接收</option><option value="sent">已发送</option><option value="delivered">已送达</option><option value="opened">已打开</option><option value="clicked">已点击</option><option value="deferred">延迟投递</option><option value="soft_bounce">软退信</option><option value="invalid_email">无效邮箱</option><option value="hard_bounce">硬退信</option><option value="blocked">被拦截</option><option value="spam">垃圾邮件投诉</option><option value="unsubscribed">已退订</option><option value="error">发送错误</option></select></div></div>
+              <div class="section-heading compact delivery-section-heading">
+                <div><p class="eyebrow">状态明细</p><h2>邮件与收件人</h2></div>
+                <div class="screening-batch-summary">
+                  <div class="screening-batch-title"><label for="screening-batch-select">筛选统计</label><select id="screening-batch-select" aria-label="选择筛选批次"><option value="today">今日累计</option></select></div>
+                  <div class="screening-batch-metrics">
+                    <span><strong id="screening-researched">0</strong><small>背调公司</small></span>
+                    <span><strong id="screening-qualified">0</strong><small>精准客户</small></span>
+                    <span><strong id="screening-excluded">0</strong><small>明确排除</small></span>
+                    <span><strong id="screening-pending">0</strong><small>待补全</small></span>
+                    <span><strong id="screening-contacts-found">0</strong><small>找到联系人</small></span>
+                    <span><strong id="screening-contacts-created">0</strong><small>新增孚盟</small></span>
+                    <span><strong id="screening-queued-companies">0</strong><small>进入营销</small></span>
+                    <span><strong id="screening-queued-emails">0</strong><small>排队邮件</small></span>
+                  </div>
+                </div>
+                <div class="delivery-tools"><select id="delivery-status-filter" aria-label="筛选邮件状态"><option value="all">全部状态</option><option value="accepted">Brevo 已接收</option><option value="sent">已发送</option><option value="delivered">已送达</option><option value="opened">已打开</option><option value="clicked">已点击</option><option value="deferred">延迟投递</option><option value="soft_bounce">软退信</option><option value="invalid_email">无效邮箱</option><option value="hard_bounce">硬退信</option><option value="blocked">被拦截</option><option value="spam">垃圾邮件投诉</option><option value="unsubscribed">已退订</option><option value="error">发送错误</option></select></div>
+              </div>
               <div class="delivery-list-header"><span>邮件 / 收件人</span><span>当前状态</span><span>最后更新</span><span>事件</span></div>
               <div id="delivery-message-list" class="delivery-message-list"></div>
               <div id="delivery-empty" class="empty-inline hidden"><strong>当前筛选条件下没有邮件</strong><p>邮件发送成功后会先显示“已发送”，收到 Brevo 事件后继续更新状态。</p></div>

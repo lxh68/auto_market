@@ -104,8 +104,9 @@ test('provider-wide deferral restores the reserved attempt', (t) => {
 
 test('queue reservation skips due jobs outside their recipient send window', (t) => {
   const store = makeStore(t);
-  store.enqueue(input({ email: 'inside@example.com', timeZone: 'America/New_York' }));
-  store.enqueue(input({ customerId: 'customer-2', email: 'outside@example.com', timeZone: 'Asia/Kolkata' }));
+  const scheduledAt = '2026-09-01T12:00:00.000Z';
+  store.enqueue(input({ email: 'inside@example.com', timeZone: 'America/New_York', scheduledAt }));
+  store.enqueue(input({ customerId: 'customer-2', email: 'outside@example.com', timeZone: 'Asia/Kolkata', scheduledAt }));
   const jobs = store.reserveDue({
     limit: 10,
     dailyLimit: 10,
@@ -156,6 +157,51 @@ test('daily marketing stats count researched and marketed companies separately',
   const stats = store.getDailyMarketingStats();
   assert.equal(stats.companiesPreparedToday, 3);
   assert.equal(stats.companiesMarketedToday, 1);
+});
+
+test('screening dashboard keeps each run and aggregates today', (t) => {
+  const store = makeStore(t);
+  const first = store.recordScreeningBatch({
+    source: 'automatic',
+    researched: 10,
+    scanned: 20,
+    qualified: 4,
+    excluded: 2,
+    pending: 4,
+    enriched: 7,
+    companyMismatch: 2,
+    contactNotFound: 1,
+    queuedCompanies: 4,
+    queuedEmails: 12,
+    contactsFound: 15,
+    contactsCreated: 3,
+  });
+  const second = store.recordScreeningBatch({
+    source: 'automatic',
+    researched: 5,
+    scanned: 9,
+    qualified: 2,
+    excluded: 1,
+    pending: 2,
+    enriched: 3,
+    companyMismatch: 1,
+    contactNotFound: 1,
+    queuedCompanies: 2,
+    queuedEmails: 6,
+    contactsFound: 8,
+    contactsCreated: 1,
+  });
+
+  const dashboard = store.getScreeningDashboard();
+  assert.equal(dashboard.batches.length, 2);
+  assert.equal(dashboard.batches[0].id, second.id);
+  assert.equal(dashboard.batches[1].id, first.id);
+  assert.deepEqual(dashboard.today, {
+    id: 'today', source: 'today', researched: 15, scanned: 29, qualified: 6,
+    excluded: 3, pending: 6, enriched: 10, companyMismatch: 3,
+    contactNotFound: 2, failed: 0, queuedCompanies: 6, queuedEmails: 18,
+    contactsFound: 23, contactsCreated: 4,
+  });
 });
 
 test('company email guard allows at most five first-touch recipients', (t) => {

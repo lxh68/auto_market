@@ -197,6 +197,40 @@ test('send dispatcher rechecks Fumeng state, sends once, then records follow-up'
   assert.deepEqual(calls[3], ['event', 'job-1', 'fumeng_followup_created']);
 });
 
+test('send dispatcher keeps sending queued emails while Apollo research is paused', async () => {
+  let sent = 0;
+  const job = {
+    id: 'job-queued', customerId: 'customer-1', contactId: 'contact-1', email: 'buyer@example.com',
+    contactName: 'Buyer', subject: 'Power supplies', htmlContent: '<p>Hello</p>', textContent: 'Hello',
+  };
+  const service = new MarketingService({
+    fumeng: {
+      getCustomer: async () => ({ id: 'customer-1', companyName: 'Example', customerStateId: '2' }),
+      listContacts: async () => [{ id: 'contact-1', name: 'Buyer', email: 'buyer@example.com' }],
+    },
+    enrichment: {}, drafts: {},
+    marketing: {
+      reserveDue: () => [job],
+      isSuppressed: () => false,
+      markSent: () => { sent += 1; },
+      markFailed: () => {},
+      markCancelled: () => {},
+      addEvent: () => {},
+    },
+    brevo: { send: async () => ({ messageId: '<message-queued>' }) },
+    config: {
+      brevo: { sendingEnabled: true },
+      fumeng: { writebackEnabled: false },
+      marketing: { enabled: true, researchEnabled: false, dailySendLimit: 300 },
+    },
+  });
+
+  const result = await service.sendDue({ limit: 1 });
+
+  assert.equal(result.sent, 1);
+  assert.equal(sent, 1);
+});
+
 test('send dispatcher does not reserve jobs while sending is disabled', async () => {
   let reserved = false;
   const service = new MarketingService({
@@ -339,6 +373,50 @@ test('daily marketing respects the remaining cumulative Apollo research limit', 
   assert.equal(result.researchLimit, 1);
   assert.equal(result.researched, 1);
   assert.deepEqual(prepared, ['customer-0']);
+});
+
+test('daily marketing stops immediately and persists the pause when Apollo credits are exhausted', async () => {
+  const prepared = [];
+  const pauses = [];
+  const service = new MarketingService({
+    fumeng: {}, enrichment: {}, drafts: {}, brevo: {},
+    marketing: {
+      getDailyMarketingStats: () => ({ apolloResearchToday: prepared.length, companiesMarketedToday: 0 }),
+      recordScreeningBatch: (batch) => batch,
+    },
+    config: {
+      marketing: {
+        enabled: true,
+        researchEnabled: true,
+        researchPauseReason: '',
+        dailyCompanyLimit: 10,
+        dailyResearchLimit: 100,
+        dailySendLimit: 300,
+      },
+    },
+    onResearchPaused: async (value) => { pauses.push(value); },
+  });
+  service.listCandidates = async () => ({
+    scanned: 3,
+    sourceTotal: 3,
+    items: [{ id: 'customer-1' }, { id: 'customer-2' }, { id: 'customer-3' }],
+  });
+  service.prepareCustomer = async ({ customerId }) => {
+    prepared.push(customerId);
+    throw new AppError('Apollo credits exhausted', {
+      status: 429,
+      code: 'APOLLO_CREDITS_EXHAUSTED',
+    });
+  };
+
+  const result = await service.runDailyMarketing();
+
+  assert.deepEqual(prepared, ['customer-1']);
+  assert.equal(result.researchPaused, true);
+  assert.equal(result.researchPauseReason, 'apollo_credits_exhausted');
+  assert.equal(service.config.marketing.researchEnabled, false);
+  assert.equal(pauses.length, 1);
+  assert.equal(pauses[0].reason, 'apollo_credits_exhausted');
 });
 
 test('candidate preparation creates a Feishu review record before queueing', async () => {

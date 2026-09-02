@@ -414,7 +414,7 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
 
 /* Integrations and guide */
 .integration-list { overflow: hidden; }
-.daily-company-control { display: grid; grid-template-columns: minmax(0,1fr) auto auto auto; align-items: center; gap: 22px; margin: 15px 0; padding: 18px 20px; background: #edf5ef; border: 1px solid #cfe2d4; border-radius: 6px; }
+.daily-company-control { display: grid; grid-template-columns: minmax(220px,1fr) repeat(5,minmax(120px,auto)); align-items: center; gap: 14px; margin: 15px 0; padding: 18px 20px; background: #edf5ef; border: 1px solid #cfe2d4; border-radius: 6px; }
 .daily-company-control h2 { margin: 3px 0 5px; font-size: 16px; }
 .daily-company-control p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .company-target-control { display: grid; gap: 6px; min-width: 180px; }
@@ -499,6 +499,7 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
   .template-card > img, .template-cover { height: 190px; min-height: 190px; }
   .queue-summary { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .delivery-section-heading { grid-template-columns: minmax(0,1fr) auto; }
+  .daily-company-control { grid-template-columns: minmax(220px,1fr) repeat(3,minmax(120px,auto)); }
   .screening-batch-summary { grid-column: 1 / -1; grid-row: 2; padding: 12px 0 0; }
 }
 

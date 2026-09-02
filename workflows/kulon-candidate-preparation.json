@@ -42,7 +42,7 @@
           "conditions": [
             {
               "id": "42fd27c6-42d6-4f56-b4e7-0e066641213c",
-              "leftValue": "={{ Boolean($json.capabilities.apollo && $json.capabilities.openai && $json.capabilities.fumengWriteback && $json.capabilities.feishu && $json.capabilities.automation) }}",
+              "leftValue": "={{ Boolean($json.marketing.researchEnabled && $json.capabilities.apollo && $json.capabilities.openai && $json.capabilities.fumengWriteback && $json.capabilities.feishu && $json.capabilities.automation) }}",
               "rightValue": true,
               "operator": { "type": "boolean", "operation": "true", "singleValue": true }
             }

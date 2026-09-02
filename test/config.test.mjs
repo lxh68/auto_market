@@ -51,3 +51,20 @@ test('signature configuration uses the approved team identity and supports overr
   assert.equal(config.sales.email, 'export@kulon.com');
   assert.equal(config.sales.companyName, 'Kulon Electronics');
 });
+
+test('paused Apollo research remains configured but is unavailable to research workflows', () => {
+  const config = createConfig({
+    envFile: '/file/that/does/not/exist',
+    processEnv: {
+      APOLLO_API_KEY: 'apollo-key',
+      APOLLO_RESEARCH_ENABLED: 'false',
+      APOLLO_RESEARCH_PAUSE_REASON: 'apollo_credits_exhausted',
+    },
+  });
+  const capabilities = getCapabilityStatus(config);
+
+  assert.equal(capabilities.apolloConfigured, true);
+  assert.equal(capabilities.apollo, false);
+  assert.equal(config.marketing.researchEnabled, false);
+  assert.equal(config.marketing.researchPauseReason, 'apollo_credits_exhausted');
+});

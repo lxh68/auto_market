@@ -43,3 +43,27 @@ test('Apollo domain normalization selects the company website from mixed CRM lin
     'tamakicontrol.com',
   );
 });
+
+test('Apollo client exposes exhausted credits as a permanent research pause signal', async () => {
+  const client = new ApolloClient(
+    { baseUrl: 'https://api.apollo.test', apiKey: 'secret' },
+    { fetchImpl: async () => response({ error: 'Insufficient Apollo credits for this request' }, 422) },
+  );
+
+  await assert.rejects(
+    client.enrichOrganization('example.com'),
+    (error) => error.code === 'APOLLO_CREDITS_EXHAUSTED' && error.status === 429,
+  );
+});
+
+test('Apollo client does not mistake temporary rate limiting for exhausted credits', async () => {
+  const client = new ApolloClient(
+    { baseUrl: 'https://api.apollo.test', apiKey: 'secret' },
+    { fetchImpl: async () => response({ error: 'Too many requests, retry later' }, 429) },
+  );
+
+  await assert.rejects(
+    client.enrichOrganization('example.com'),
+    (error) => error.code === 'UPSTREAM_HTTP_ERROR',
+  );
+});

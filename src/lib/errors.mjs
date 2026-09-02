@@ -36,12 +36,15 @@ export async function readJsonResponse(response, service) {
   }
 
   if (!response.ok) {
+    const providerMessage = typeof body?.error === 'string'
+      ? body.error
+      : body?.error?.message || body?.msg || body?.message || '';
     throw new AppError(`${service} 请求失败（HTTP ${response.status}）`, {
       status: 502,
       code: 'UPSTREAM_HTTP_ERROR',
       details: {
         httpStatus: response.status,
-        message: body?.error?.message || body?.msg || body?.message || '',
+        message: providerMessage,
       },
     });
   }

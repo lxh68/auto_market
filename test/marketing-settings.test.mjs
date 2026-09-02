@@ -88,3 +88,37 @@ test('email sending toggle can be changed independently from the marketing toggl
 
   fs.rmSync(directory, { recursive: true, force: true });
 });
+
+test('Apollo research can pause independently while total marketing and email sending stay enabled', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kulon-research-toggle-'));
+  const envPath = path.join(directory, '.env');
+  const config = {
+    marketing: {
+      enabled: true,
+      researchEnabled: true,
+      researchPauseReason: '',
+      dailyCompanyLimit: 100,
+      dailyResearchLimit: 1000,
+      dailySendLimit: 300,
+    },
+    brevo: { sendingEnabled: true },
+  };
+
+  const settings = await updateMarketingSettings(config, {
+    researchEnabled: false,
+    researchPauseReason: 'apollo_credits_exhausted',
+  }, { envPath });
+
+  assert.equal(settings.enabled, true);
+  assert.equal(settings.researchEnabled, false);
+  assert.equal(settings.researchPauseReason, 'apollo_credits_exhausted');
+  assert.equal(settings.sendingEnabled, true);
+  assert.equal(settings.researchReady, false);
+  assert.equal(settings.sendingReady, true);
+  const source = fs.readFileSync(envPath, 'utf8');
+  assert.match(source, /APOLLO_RESEARCH_ENABLED=false/);
+  assert.match(source, /APOLLO_RESEARCH_PAUSE_REASON=apollo_credits_exhausted/);
+  assert.doesNotMatch(source, /EMAIL_SENDING_ENABLED=false/);
+
+  fs.rmSync(directory, { recursive: true, force: true });
+});

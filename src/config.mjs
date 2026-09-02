@@ -90,6 +90,8 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
       enabled: parseBoolean(env.MARKETING_AUTOMATION_ENABLED, false),
       dailyCompanyLimit: Math.min(Math.max(Number(env.DAILY_COMPANY_LIMIT || 300), 1), 300),
       dailyResearchLimit: Math.min(Math.max(Number(env.DAILY_RESEARCH_LIMIT || 1000), 10), 1000),
+      researchEnabled: parseBoolean(env.APOLLO_RESEARCH_ENABLED, true),
+      researchPauseReason: env.APOLLO_RESEARCH_PAUSE_REASON || '',
       dailySendLimit: Math.min(Math.max(Number(env.DAILY_SEND_LIMIT || 300), 1), 300),
       companyCooldownDays: Math.min(Math.max(Number(env.COMPANY_COOLDOWN_DAYS || 7), 1), 90),
       sendWindowStartHour: Math.min(Math.max(Number(env.SEND_WINDOW_START_HOUR || 9), 0), 23),
@@ -124,7 +126,8 @@ export function getCapabilityStatus(config, priceCatalog = null) {
     fumengWriteback: Boolean(
       config.fumeng.appId && config.fumeng.appSecret && config.fumeng.writebackEnabled,
     ),
-    apollo: Boolean(config.apollo.apiKey),
+    apolloConfigured: Boolean(config.apollo.apiKey),
+    apollo: Boolean(config.apollo.apiKey && config.marketing.researchEnabled !== false),
     openai: Boolean(config.openai.baseUrl && config.openai.apiKey && config.openai.model),
     feishu: Boolean(
       config.feishu.appId &&

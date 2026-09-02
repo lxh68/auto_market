@@ -4,6 +4,15 @@ function clean(value) {
   return value === undefined || value === null ? '' : String(value).trim();
 }
 
+export function isApolloCreditsError(error) {
+  const status = Number(error?.details?.httpStatus || 0);
+  const message = [error?.message, error?.details?.message].map(clean).join(' ');
+  return status === 402 || (
+    [422, 429].includes(status) &&
+    /(credit|quota|usage limit|plan limit|insufficient|not enough|exhausted|billing)/i.test(message)
+  );
+}
+
 export function normalizeDomain(value) {
   const source = clean(value).toLowerCase();
   if (!source) return '';
@@ -84,7 +93,16 @@ export class ApolloClient {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(45_000),
     });
-    return readJsonResponse(response, 'Apollo');
+    try {
+      return await readJsonResponse(response, 'Apollo');
+    } catch (error) {
+      if (!isApolloCreditsError(error)) throw error;
+      throw new AppError('Apollo 额度已耗尽，已自动暂停新增背调', {
+        status: 429,
+        code: 'APOLLO_CREDITS_EXHAUSTED',
+        details: error.details,
+      });
+    }
   }
 
   async enrichOrganization(domain) {

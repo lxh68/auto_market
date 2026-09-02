@@ -33,7 +33,7 @@ KULON 外贸营销控制台。项目将孚盟客户、Apollo 补全、AI 邮件�
 - 两条 n8n 定时工作流：候选漏斗每 10 分钟小批量运行，发送调度每 15 分钟运行。
 - 候选扫描覆盖整个孚盟营销公海池，补全失败的客户也会进入 7 天冷却，避免每天重复消耗 Apollo Credits。
 
-**默认不会误发。** `FUMENG_WRITEBACK_ENABLED` 和 `EMAIL_SENDING_ENABLED` 默认为 `false`；源工作流模板默认未激活，当前本机 n8n 已启用新版定时工作流。正式运行时，网页可设置每日营销公司目标；系统会持续背调候选客户，直到达到公司目标、没有更多候选，或达到内部背调上限。超过每日发送额度的邮件会保留在队列中。
+**默认不会误发。** `FUMENG_WRITEBACK_ENABLED` 和 `EMAIL_SENDING_ENABLED` 默认为 `false`；源工作流模板默认未激活，当前本机 n8n 已启用新版定时工作流。正式运行时，网页可设置每日营销公司目标；系统会持续背调候选客户，直到达到公司目标、没有更多候选，或达到内部背调上限。超过每日发送额度的邮件会保留在队列中。Apollo 明确返回额度耗尽时，系统只会自动关闭新增背调，营销总开关和 Brevo 发信仍可保持开启，现有队列继续按每日发送上限处理。
 
 Brevo 状态回传已经接入控制台。配置公网 Webhook 后，发送队列会记录并展示已发送、已送达、已打开、已点击、延迟投递、软/硬退信、无效邮箱、拦截、退订和投诉等事件。事件保存在本机 `.data/delivery.sqlite`，不会提交到 Git。
 
@@ -93,6 +93,7 @@ npm run preflight -- --allow-missing-apollo
 ```dotenv
 APOLLO_API_KEY=
 FUMENG_WRITEBACK_ENABLED=false
+APOLLO_RESEARCH_ENABLED=true
 EMAIL_SENDING_ENABLED=false
 DAILY_SEND_LIMIT=10
 DAILY_COMPANY_LIMIT=10
@@ -110,7 +111,8 @@ npm test
 三个每日数量配置含义不同：
 
 - `DAILY_COMPANY_LIMIT`：每日营销公司目标/上限，网页可以修改；实际公司数可能因候选质量或缺少已验证联系人而更低。
-- `DAILY_RESEARCH_LIMIT`：系统每天最多实际调用 Apollo 背调的次数。公司数量不是发送数量，邮件队列超过当天发送额度后仍可继续寻找精准客户。
+- `APOLLO_RESEARCH_ENABLED`：是否允许新增 Apollo 背调。额度耗尽时系统自动改为 `false`；补充额度后可在网页重新开启。
+- `DAILY_RESEARCH_LIMIT`：系统每天最多实际调用 Apollo 背调的内部安全次数，不代表 Apollo 账户剩余额度。公司数量不是发送数量，邮件队列超过当天发送额度后仍可继续寻找精准客户。
 - `DAILY_SEND_LIMIT`：Brevo 每天实际发送的邮箱上限，当前基础营销上限为 300 封；它不限制背调或排队数量。
 - `EMAIL_ASSET_PUBLIC_BASE_URL`：邮件图片的公网前缀，当前为 `https://meanwell.business`。产品卡片只接受完整型号对应的具体产品图，或有明确产品型号前缀的具体基础型号图，不使用纯系列横幅或分类代表图。
 - `EMAIL_PRODUCT_IMAGE_DIRECTORY`：本地具体型号图片目录，默认是 `public/assets/product-images`。
@@ -120,6 +122,8 @@ npm test
 - Hostinger 现有型号图片位于 `public_html/MarketResource/AllSeriesPicturesOfMEANWELL/`，按产品类型、系列和型号分层存放。邮件 Logo、Banner 和签名背景位于 `public_html/email_images/` 与 `public_html/sign_images/`。
 - 上传包还包含 `signature-bgc.png`，用于邮件签名背景；上传后首封邮件的图片从 Hostinger 加载。
 - 同一家公司首轮最多排入 5 个不同联系人；非精准、证据不足或联系人质检未通过的客户都会进入网页“今日排除客户”明细，但保留不同的筛选结果，不会把“证据不足”误标为“非精准”。
+
+三个运行开关相互独立：营销总开关控制整套后台调度，Apollo 背调开关只控制新增背调，Brevo 发信开关只控制真实发送。需要清空既有队列而不再消耗 Apollo 额度时，应保持营销总开关和 Brevo 发信开启，并暂停 Apollo 背调。
 
 背调证据不足、Apollo 公司待核对、无关键联系人、邮箱未验证、邮件质检失败和飞书写入失败都属于“未进入营销”，必须保留具体原因。飞书缺少审计字段时，系统会自动创建两个普通文本字段。已有审计文件可用以下命令回填，该命令不会调用 Apollo 或发信：
 

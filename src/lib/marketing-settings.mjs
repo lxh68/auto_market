@@ -35,6 +35,8 @@ export function getMarketingSettings(config, stats = {}) {
   const feishuResearchRecordedToday = Number(stats.feishuResearchRecordedToday || 0);
   return {
     enabled: config.marketing.enabled !== false,
+    researchEnabled: config.marketing.researchEnabled !== false,
+    researchPauseReason: config.marketing.researchPauseReason || '',
     dailyCompanyLimit: config.marketing.dailyCompanyLimit,
     dailyResearchLimit: config.marketing.dailyResearchLimit,
     companiesMarketedToday: marketed,
@@ -52,6 +54,7 @@ export function getMarketingSettings(config, stats = {}) {
     remainingEmailsToday: Math.max(config.marketing.dailySendLimit - Number(stats.emailsSentToday || 0), 0),
     excludedToday: Number(stats.excludedCompaniesToday || 0),
     sendingEnabled: Boolean(config.brevo.sendingEnabled),
+    researchReady: Boolean(config.marketing.enabled !== false && config.marketing.researchEnabled !== false),
     sendingReady: Boolean(config.marketing.enabled !== false && config.brevo.sendingEnabled),
   };
 }
@@ -62,6 +65,7 @@ export async function updateMarketingSettings(config, input, { envPath = '.env' 
     body.dailyCompanyLimit === undefined ? config.marketing.dailyCompanyLimit : body.dailyCompanyLimit,
   );
   const hasMarketingToggle = body.enabled !== undefined;
+  const hasResearchToggle = body.researchEnabled !== undefined;
   const hasSendingToggle = body.sendingEnabled !== undefined;
   const enabled = !hasMarketingToggle
     ? config.marketing.enabled !== false
@@ -71,8 +75,16 @@ export async function updateMarketingSettings(config, input, { envPath = '.env' 
     : hasMarketingToggle
       ? enabled
       : Boolean(config.brevo.sendingEnabled);
+  const researchEnabled = hasResearchToggle
+    ? validateMarketingEnabled(body.researchEnabled)
+    : config.marketing.researchEnabled !== false;
+  const researchPauseReason = researchEnabled
+    ? ''
+    : String(body.researchPauseReason || config.marketing.researchPauseReason || 'manual').trim();
   config.marketing.dailyCompanyLimit = dailyCompanyLimit;
   config.marketing.enabled = enabled;
+  config.marketing.researchEnabled = researchEnabled;
+  config.marketing.researchPauseReason = researchPauseReason;
   config.brevo.sendingEnabled = sendingEnabled;
 
   const absoluteEnvPath = path.resolve(envPath);
@@ -85,6 +97,10 @@ export async function updateMarketingSettings(config, input, { envPath = '.env' 
     ['MARKETING_AUTOMATION_ENABLED', enabled],
   ];
   if (hasMarketingToggle || hasSendingToggle) values.push(['EMAIL_SENDING_ENABLED', sendingEnabled]);
+  if (hasResearchToggle) {
+    values.push(['APOLLO_RESEARCH_ENABLED', researchEnabled]);
+    values.push(['APOLLO_RESEARCH_PAUSE_REASON', researchPauseReason]);
+  }
   let output = source;
   for (const [key, value] of values) {
     const line = envLine(key, value);

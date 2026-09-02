@@ -68,6 +68,11 @@ function isVerified(person) {
   return ['verified', 'valid'].includes(clean(person?.emailStatus).toLowerCase());
 }
 
+function ignoreOptionalApolloLookup(error) {
+  if (error?.code === 'APOLLO_CREDITS_EXHAUSTED') throw error;
+  return null;
+}
+
 function findExistingContact(contacts, person) {
   const personEmail = clean(person.email).toLowerCase();
   if (personEmail) {
@@ -89,7 +94,7 @@ export class EnrichmentService {
   async findOrganization(customer) {
     const domain = normalizeDomain(customer.website);
     if (domain) {
-      const organization = await this.apollo.enrichOrganization(domain).catch(() => null);
+      const organization = await this.apollo.enrichOrganization(domain).catch(ignoreOptionalApolloLookup);
       const confidence = scoreOrganization(customer, organization);
       if (organization && confidence >= this.config.apollo.minimumCompanyScore) {
         return { organization, confidence };
@@ -129,7 +134,7 @@ export class EnrichmentService {
       const matched = await this.apollo.matchPerson({
         email: existing.email,
         domain: organization?.domain || customer.website,
-      }).catch(() => null);
+      }).catch(ignoreOptionalApolloLookup);
       if (matched?.email) {
         addResult(matched, existing, 'apollo_match');
       } else {
@@ -155,7 +160,7 @@ export class EnrichmentService {
         firstName: candidate.firstName,
         lastName: candidate.lastName,
         domain: organization?.domain,
-      }).catch(() => null);
+      }).catch(ignoreOptionalApolloLookup);
       if (matched?.email && isVerified(matched)) {
         addResult(matched, findExistingContact(contacts, matched), 'apollo_search');
       }

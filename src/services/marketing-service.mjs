@@ -245,7 +245,10 @@ function draftQuality({ enrichment, draft, autoApproveScore }) {
 }
 
 export class MarketingService {
-  constructor({ fumeng, enrichment, drafts, marketing, brevo, delivery = null, feishu = null, config, priceCatalog = null }) {
+  constructor({
+    fumeng, enrichment, drafts, marketing, brevo, delivery = null, feishu = null,
+    config, priceCatalog = null, onResearchPaused = null,
+  }) {
     this.fumeng = fumeng;
     this.enrichment = enrichment;
     this.drafts = drafts;
@@ -255,6 +258,7 @@ export class MarketingService {
     this.feishu = feishu;
     this.config = config;
     this.priceCatalog = priceCatalog;
+    this.onResearchPaused = onResearchPaused;
   }
 
   async recoverIncompleteFeishuResearchAudits({ limit = 100 } = {}) {
@@ -368,6 +372,24 @@ export class MarketingService {
         results: [],
       };
     }
+    if (this.config.marketing.researchEnabled === false) {
+      const stats = initialStats;
+      return {
+        paused: true,
+        reason: this.config.marketing.researchPauseReason || 'apollo_research_paused',
+        message: 'Apollo 背调已暂停；已有邮件队列仍可继续发送。',
+        targetCompanies,
+        researchLimit: 0,
+        dailySendLimit,
+        companiesMarketedToday: Number(stats.companiesMarketedToday || 0),
+        emailsAllocatedToday: Number(stats.emailsAllocatedToday || 0),
+        remainingEmailsToday: Math.max(dailySendLimit - Number(stats.emailsSentToday || 0), 0),
+        researched: 0,
+        scanned: 0,
+        sourceTotal: 0,
+        results: [],
+      };
+    }
     if (this.priceCatalog && !listProductImageModels(this.config.emailAssets).length) {
       const stats = initialStats;
       return {
@@ -390,7 +412,9 @@ export class MarketingService {
     let researched = 0;
     let scanned = 0;
     let sourceTotal = 0;
-    while (researched < maxResearch) {
+    let researchPauseReason = '';
+    let researchPausePersistenceError = '';
+    researchLoop: while (researched < maxResearch) {
       const stats = this.marketing.getDailyMarketingStats?.() || { companiesMarketedToday: 0 };
       if (Number(stats.companiesMarketedToday || 0) >= targetCompanies) break;
       const batchSize = Math.min(50, maxResearch - researched);
@@ -411,6 +435,17 @@ export class MarketingService {
           }));
         } catch (error) {
           results.push({ queued: false, reason: 'prepare_failed', customerId: customer.id, error: error.message });
+          if (error?.code === 'APOLLO_CREDITS_EXHAUSTED') {
+            researchPauseReason = 'apollo_credits_exhausted';
+            this.config.marketing.researchEnabled = false;
+            this.config.marketing.researchPauseReason = researchPauseReason;
+            try {
+              await this.onResearchPaused?.({ reason: researchPauseReason, error });
+            } catch (pauseError) {
+              researchPausePersistenceError = pauseError.message;
+            }
+            break researchLoop;
+          }
         }
       }
     }
@@ -433,6 +468,9 @@ export class MarketingService {
       scanned,
       sourceTotal,
       results,
+      researchPaused: Boolean(researchPauseReason),
+      researchPauseReason,
+      researchPausePersistenceError,
     };
     const screeningBatch = this.marketing.recordScreeningBatch?.({
       source: allowWhenPaused ? 'validation' : 'automatic',
@@ -451,6 +489,12 @@ export class MarketingService {
     }
     if (this.config.marketing.enabled === false && !allowWhenPaused) {
       return { queued: false, reason: 'marketing_disabled' };
+    }
+    if (this.config.marketing.researchEnabled === false) {
+      return {
+        queued: false,
+        reason: this.config.marketing.researchPauseReason || 'apollo_research_paused',
+      };
     }
     if (!this.feishu?.createResearchRecord || !this.feishu?.updateResearchRecord) {
       throw new AppError('飞书背调审计未配置，禁止调用 Apollo', {

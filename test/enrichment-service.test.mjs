@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { AppError } from '../src/lib/errors.mjs';
 import { EnrichmentService, scoreOrganization, scorePerson } from '../src/services/enrichment-service.mjs';
 
 const customer = {
@@ -31,6 +32,32 @@ test('enrichment splits multiple CRM emails and does not treat unmatched CRM add
 
   assert.deepEqual(result.contacts.map((item) => item.email), ['sales@apex.example', 'info@apex.example']);
   assert.ok(result.contactCandidates.every((item) => item.emailVerified === false));
+});
+
+test('enrichment never swallows an Apollo exhausted-credits signal from an optional lookup', async () => {
+  const runs = [];
+  let organizationSearchCalled = false;
+  const service = new EnrichmentService({
+    apollo: {
+      enrichOrganization: async () => {
+        throw new AppError('Apollo credits exhausted', {
+          status: 429,
+          code: 'APOLLO_CREDITS_EXHAUSTED',
+        });
+      },
+      searchOrganizations: async () => { organizationSearchCalled = true; return []; },
+    },
+    fumeng: {},
+    marketing: { recordEnrichment: (run) => { runs.push(run); return { id: 'run-failed' }; } },
+    config: { apollo: { minimumCompanyScore: 75, maxPeoplePerCompany: 5 }, fumeng: { writebackEnabled: false } },
+  });
+
+  await assert.rejects(
+    service.enrich(customer, []),
+    (error) => error.code === 'APOLLO_CREDITS_EXHAUSTED' && error.enrichmentRunId === 'run-failed',
+  );
+  assert.equal(organizationSearchCalled, false);
+  assert.equal(runs[0].status, 'failed');
 });
 
 test('enrichment selects verified contact and plans safe Fumeng write-back', async () => {

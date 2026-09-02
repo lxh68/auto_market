@@ -45,6 +45,10 @@ if (cancelledLegacyMarketingJobs) {
 const enrichment = new EnrichmentService({ apollo, fumeng, marketing: marketingStore, config });
 const marketing = new MarketingService({
   fumeng, enrichment, drafts, marketing: marketingStore, brevo, delivery, feishu, config, priceCatalog,
+  onResearchPaused: ({ reason }) => updateMarketingSettings(config, {
+    researchEnabled: false,
+    researchPauseReason: reason,
+  }),
 });
 let dailyMarketingRun = null;
 const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
@@ -217,15 +221,25 @@ async function handleApi(request, response, url) {
     const body = await readBody(request);
     const settings = await updateMarketingSettings(config, body);
     const requestedMarketingEnabled = body.enabled === true || ['1', 'true', 'yes', 'on'].includes(String(body.enabled || '').toLowerCase());
+    const requestedResearchEnabled = body.researchEnabled === true || ['1', 'true', 'yes', 'on'].includes(String(body.researchEnabled || '').toLowerCase());
     const requestedSendingEnabled = body.sendingEnabled === true || ['1', 'true', 'yes', 'on'].includes(String(body.sendingEnabled || '').toLowerCase());
-    if (settings.enabled && settings.sendingEnabled && (requestedMarketingEnabled || requestedSendingEnabled)) {
-      void runMarketingBatchSafely()
-        .then(() => marketing.sendDue({ limit: config.marketing.dailySendLimit }))
-        .catch((error) => console.error('Marketing start failed:', error));
+    const startingResearch = Boolean(
+      settings.enabled && settings.researchEnabled && (requestedMarketingEnabled || requestedResearchEnabled),
+    );
+    const startingSending = Boolean(
+      settings.enabled && settings.sendingEnabled && (requestedMarketingEnabled || requestedSendingEnabled),
+    );
+    const startingTasks = [];
+    if (startingResearch) startingTasks.push(runMarketingBatchSafely());
+    if (startingSending) startingTasks.push(marketing.sendDue({ limit: config.marketing.dailySendLimit }));
+    if (startingTasks.length) {
+      void Promise.all(startingTasks).catch((error) => console.error('Marketing start failed:', error));
     }
     return sendJson(response, 200, {
       ...settings,
-      starting: Boolean(settings.enabled && settings.sendingEnabled && (requestedMarketingEnabled || requestedSendingEnabled)),
+      starting: startingResearch || startingSending,
+      startingResearch,
+      startingSending,
     });
   }
 
@@ -531,7 +545,7 @@ server.listen(config.server.port, config.server.host, () => {
         if (summary.recovered || summary.failed) {
           console.log(`Feishu research audit recovery: ${summary.recovered} recovered, ${summary.failed} failed.`);
         }
-        if (config.marketing.enabled) return runMarketingBatchSafely();
+        if (config.marketing.enabled && config.marketing.researchEnabled !== false) return runMarketingBatchSafely();
         return null;
       })
       .catch((error) => console.error('Startup recovery or marketing batch failed:', error));

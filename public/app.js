@@ -89,7 +89,7 @@ const ids = [
   'page-breadcrumb','global-search','nav-customer-count','metric-customers','metric-customer-note','metric-researched-total','metric-marketed-total','metric-candidates','metric-marketed','metric-review','metric-sent','metric-pending','metric-excluded','process-customers','process-ai','process-review','process-results','priority-list','system-status-list','start-pilot','pending-list','pending-summary','excluded-list','excluded-summary',
   'reload-customers','customer-search','customer-scope-filter','customer-owner-filter','customer-country-filter','customer-industry-filter','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
   'review-model','review-empty','review-workspace','review-customer-name','review-customer-facts','contact-select','generate-draft','research-option','research-website','draft-loading','draft-result','qualification-badge','qualification-title','qualification-reason','profile-facts','customer-profile','recommended-products','draft-warnings','model-name','email-subject','email-body','preview-subject','preview-message','signature-team-name','signature-email','signature-website','sync-status','sync-feishu',
-  'queue-pending','queue-approved','queue-sent','queue-list','refresh-queue','nav-delivery-count','delivery-today','delivery-total','delivery-delivered','delivery-opened','delivery-clicked','delivery-failed','delivery-webhook-state','delivery-period-filter','delivery-period-label','delivery-period-emails','delivery-period-companies','delivery-period-window','delivery-status-filter','delivery-slot-list','delivery-empty','refresh-delivery','screening-batch-select','screening-researched','screening-qualified','screening-excluded','screening-pending','screening-contacts-found','screening-contacts-created','screening-queued-companies','screening-queued-emails','integration-list','check-integrations','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','companies-researched-total','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
+  'queue-pending','queue-approved','queue-sent','queue-list','refresh-queue','nav-delivery-count','delivery-today','delivery-total','delivery-delivered','delivery-opened','delivery-clicked','delivery-failed','delivery-webhook-state','delivery-period-filter','delivery-period-label','delivery-period-emails','delivery-period-companies','delivery-period-window','delivery-status-filter','delivery-slot-list','delivery-empty','refresh-delivery','screening-batch-select','screening-researched','screening-qualified','screening-excluded','screening-pending','screening-contacts-found','screening-contacts-created','screening-queued-companies','screening-queued-emails','integration-list','check-integrations','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','apollo-research-toggle','apollo-research-toggle-label','apollo-research-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','companies-researched-total','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
   'customer-drawer','drawer-code','drawer-name','drawer-website','drawer-facts','drawer-contacts','drawer-generate',
   'email-detail-drawer','email-detail-subject','email-detail-status','email-detail-company','email-detail-recipient','email-detail-time','email-detail-message-id','email-detail-frame','email-detail-empty','toast',
 ];
@@ -230,15 +230,17 @@ function renderSystemStatus() {
   if (!state.health) return;
   const capabilities = state.health.capabilities || {};
   elements['system-status-list'].replaceChildren(...capabilityInfo.slice(0, 4).map((item) => {
+    const apolloPaused = item.key === 'apollo' && capabilities.apolloConfigured && state.health.marketing?.researchEnabled === false;
     const row = document.createElement('div'); row.className = 'status-item';
     const dot = document.createElement('span'); dot.className = `status-dot ${capabilities[item.key] ? 'ready' : 'missing'}`;
     const name = document.createElement('span'); name.textContent = item.name;
-    const status = document.createElement('small'); status.textContent = capabilities[item.key] ? '已连接' : '待配置';
+    const status = document.createElement('small'); status.textContent = capabilities[item.key] ? '已连接' : apolloPaused ? '已暂停' : '待配置';
     row.append(dot, name, status); return row;
   }));
   elements['review-model'].textContent = state.demoMode ? 'synthetic-preview' : state.health.model || '模型待配置';
   elements['integration-list'].replaceChildren(...capabilityInfo.map((item) => {
     const brevoBlocked = item.key === 'sending' && state.health.brevo?.ok === false;
+    const apolloPaused = item.key === 'apollo' && capabilities.apolloConfigured && state.health.marketing?.researchEnabled === false;
     const ready = item.key === 'sending'
       ? Boolean(capabilities[item.key] && capabilities.productImages && !brevoBlocked)
       : Boolean(capabilities[item.key]);
@@ -252,6 +254,10 @@ function renderSystemStatus() {
       ? item.key === 'productImages'
         ? `已发现 ${state.health.productImages?.availableCount || 0} 个具体型号图片。`
         : '配置完整，服务可调用。'
+      : apolloPaused
+        ? state.health.marketing?.researchPauseReason === 'apollo_credits_exhausted'
+          ? 'Apollo 额度已耗尽，新增背调已自动暂停；邮件发送不受影响。'
+          : 'Apollo 背调已暂停；邮件发送不受影响。'
       : brevoBlocked
         ? text(state.health.brevo.message, 'Brevo 账户授权检查失败。')
         : item.key === 'productImages'
@@ -261,7 +267,7 @@ function renderSystemStatus() {
           : item.key === 'sending'
             ? '正式发送开关仍关闭。'
             : '请在本机 .env 中完成配置。';
-    const status = document.createElement('span'); status.className = `connection-state ${ready ? 'ready' : 'missing'}`; status.textContent = ready ? '● 已连接' : brevoBlocked ? '○ 授权受阻' : '○ 未连接';
+    const status = document.createElement('span'); status.className = `connection-state ${ready ? 'ready' : 'missing'}`; status.textContent = ready ? '● 已连接' : apolloPaused ? '○ 已暂停' : brevoBlocked ? '○ 授权受阻' : '○ 未连接';
     row.append(symbol, identity, description, status); return row;
   }));
   setHidden(elements['research-option'], !capabilities.webSearch);
@@ -309,8 +315,20 @@ function renderMarketingSettings(settings) {
   elements['marketing-toggle'].setAttribute('aria-label', enabled ? '暂停自动营销' : '开启自动营销');
   elements['marketing-toggle-label'].textContent = enabled ? '暂停营销' : '开启营销';
   elements['marketing-toggle-status'].textContent = enabled
-    ? '当前已开启，后台会继续运行'
+    ? settings.researchEnabled === false && settings.sendingEnabled === true
+      ? '运行中：背调暂停，只发送现有队列'
+      : '当前已开启，后台会继续运行'
     : '当前已暂停，不会新增背调或发送';
+  const researchEnabled = settings.researchEnabled !== false;
+  const creditsExhausted = settings.researchPauseReason === 'apollo_credits_exhausted';
+  elements['apollo-research-toggle'].classList.toggle('is-active', researchEnabled);
+  elements['apollo-research-toggle'].classList.toggle('is-paused', !researchEnabled);
+  elements['apollo-research-toggle'].setAttribute('aria-pressed', String(researchEnabled));
+  elements['apollo-research-toggle'].setAttribute('aria-label', researchEnabled ? '暂停 Apollo 背调' : '开启 Apollo 背调');
+  elements['apollo-research-toggle-label'].textContent = researchEnabled ? '暂停背调' : '开启背调';
+  elements['apollo-research-toggle-status'].textContent = researchEnabled
+    ? enabled ? '已开启，会继续调用 Apollo' : '已开启，但营销总开关关闭'
+    : creditsExhausted ? '额度已耗尽，已自动暂停；发信继续' : '已暂停，不会消耗 Apollo 额度';
   const sendingEnabled = settings.sendingEnabled === true;
   const brevoBlocked = state.health?.brevo?.ok === false;
   elements['email-sending-toggle'].classList.toggle('is-active', sendingEnabled);
@@ -406,6 +424,32 @@ async function toggleEmailSending() {
     toast(error.message, 'error');
   } finally {
     elements['email-sending-toggle'].disabled = false;
+  }
+}
+
+async function toggleApolloResearch() {
+  const current = state.marketingSettings?.researchEnabled !== false;
+  const next = !current;
+  elements['apollo-research-toggle'].disabled = true;
+  elements['apollo-research-toggle-status'].textContent = next ? '正在恢复 Apollo 背调...' : '正在暂停 Apollo 背调...';
+  try {
+    const settings = await api('/api/settings/marketing', {
+      method: 'PUT', headers: settingsHeaders(),
+      body: JSON.stringify({
+        dailyCompanyLimit: Number(elements['daily-company-limit'].value),
+        enabled: state.marketingSettings?.enabled === true,
+        researchEnabled: next,
+        sendingEnabled: state.marketingSettings?.sendingEnabled === true,
+      }),
+    });
+    renderMarketingSettings(settings);
+    await checkHealth();
+    toast(next ? 'Apollo 背调已恢复' : 'Apollo 背调已暂停，发送队列继续保留', 'success');
+  } catch (error) {
+    elements['apollo-research-toggle-status'].textContent = error.message;
+    toast(error.message, 'error');
+  } finally {
+    elements['apollo-research-toggle'].disabled = false;
   }
 }
 
@@ -903,6 +947,8 @@ async function checkHealth() {
       ? '后台调度待配置'
       : !state.health.marketing?.enabled
         ? '自动营销已暂停 · 不会继续背调或发送'
+        : state.health.marketing?.researchEnabled === false && state.health.marketing?.sendingEnabled
+          ? '仅发送队列运行中 · Apollo 背调已暂停'
         : state.health.capabilities.sending
           ? state.health.brevo?.ok === false
             ? '发信队列已保留 · Brevo 授权受阻'
@@ -958,7 +1004,7 @@ document.querySelectorAll('[data-sort]').forEach((button) => button.addEventList
 elements['global-search'].addEventListener('input', (event) => { elements['customer-search'].value = event.target.value; if (event.target.value.trim()) { goTo('customers'); renderCustomers(); } });
 elements['start-pilot'].addEventListener('click', () => goTo('delivery'));
 elements['drawer-generate'].addEventListener('click', openReviewForCustomer);
-elements['generate-draft'].addEventListener('click', generateDraft); elements['email-subject'].addEventListener('input', updateEmailPreview); elements['email-body'].addEventListener('input', updateEmailPreview); elements['sync-feishu'].addEventListener('click', syncFeishu); elements['relay-settings-form'].addEventListener('submit', saveRelaySettings); elements['daily-company-form'].addEventListener('submit', saveMarketingSettings); elements['marketing-toggle'].addEventListener('click', toggleMarketing); elements['email-sending-toggle'].addEventListener('click', toggleEmailSending);
+elements['generate-draft'].addEventListener('click', generateDraft); elements['email-subject'].addEventListener('input', updateEmailPreview); elements['email-body'].addEventListener('input', updateEmailPreview); elements['sync-feishu'].addEventListener('click', syncFeishu); elements['relay-settings-form'].addEventListener('submit', saveRelaySettings); elements['daily-company-form'].addEventListener('submit', saveMarketingSettings); elements['marketing-toggle'].addEventListener('click', toggleMarketing); elements['apollo-research-toggle'].addEventListener('click', toggleApolloResearch); elements['email-sending-toggle'].addEventListener('click', toggleEmailSending);
 elements['refresh-queue'].addEventListener('click', async () => { await loadQueue(); await loadDelivery(); });
 elements['refresh-delivery'].addEventListener('click', loadDelivery);
 elements['delivery-period-filter'].addEventListener('change', loadDelivery);

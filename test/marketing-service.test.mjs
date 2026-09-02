@@ -120,6 +120,47 @@ test('website decision only rejects when evidence supports a confident model rej
   assert.equal(rejected.qualified, false);
 });
 
+test('startup recovery completes interrupted Feishu audit without creating a duplicate record', async () => {
+  const attached = [];
+  const updates = [];
+  const service = new MarketingService({
+    fumeng: {
+      getCustomer: async () => ({
+        id: 'customer-1', companyName: 'Recovered Power', country: 'Sweden', website: 'recovered.example',
+      }),
+      listContacts: async () => [{
+        id: 'contact-1', name: 'Buyer', email: 'buyer@recovered.example', jobRole: 'Purchasing Manager',
+      }],
+    },
+    enrichment: {},
+    drafts: {},
+    marketing: {
+      listIncompleteEnrichmentAudits: () => [{
+        id: 'run-1', customerId: 'customer-1', companyName: 'Recovered Power', status: 'enriched',
+        confidence: 98, apolloOrgId: 'org-1', apolloPersonId: 'person-1', changes: [],
+        details: { organization: { id: 'org-1', name: 'Recovered Power' }, emailVerified: true },
+        feishuRecordId: 'rec-existing', feishuSyncStatus: 'created',
+      }],
+      attachEnrichmentFeishuRecord: (id, value) => attached.push({ id, ...value }),
+    },
+    feishu: {
+      updateResearchRecord: async (recordId, value) => updates.push({ recordId, ...value }),
+    },
+    brevo: {},
+    config: {},
+  });
+
+  const result = await service.recoverIncompleteFeishuResearchAudits();
+  assert.deepEqual(result, { found: 1, recovered: 1, failed: 0, failures: [] });
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].recordId, 'rec-existing');
+  assert.equal(updates[0].enrichment.contactCandidates[0].person.id, 'person-1');
+  assert.match(updates[0].exclusionReason, /未排除.*自动补写/);
+  assert.deepEqual(attached, [{
+    id: 'run-1', recordId: 'rec-existing', status: 'synced',
+  }]);
+});
+
 test('send dispatcher rechecks Fumeng state, sends once, then records follow-up', async () => {
   const calls = [];
   const job = {

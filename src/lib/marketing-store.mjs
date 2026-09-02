@@ -739,6 +739,32 @@ export class MarketingStore {
     }));
   }
 
+  listIncompleteEnrichmentAudits({ limit = 100 } = {}) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
+    return this.db.prepare(`
+      SELECT * FROM enrichment_runs
+      WHERE feishu_record_id <> '' AND feishu_sync_status <> 'synced'
+      ORDER BY created_at ASC LIMIT ?
+    `).all(safeLimit).map((row) => ({
+      id: row.id,
+      customerId: row.customer_id,
+      companyName: row.company_name,
+      status: row.status,
+      confidence: Number(row.confidence),
+      contactEmail: row.contact_email,
+      contactName: row.contact_name,
+      apolloOrgId: row.apollo_org_id,
+      apolloPersonId: row.apollo_person_id,
+      changes: parseJson(row.changes_json, []),
+      details: parseJson(row.details_json, {}),
+      error: row.error,
+      createdAt: row.created_at,
+      feishuRecordId: row.feishu_record_id || '',
+      feishuSyncStatus: row.feishu_sync_status || '',
+      feishuSyncError: row.feishu_sync_error || '',
+    }));
+  }
+
   getDashboard({ limit = 100, status = '' } = {}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
     const rows = status

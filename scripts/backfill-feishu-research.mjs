@@ -80,8 +80,11 @@ for (const run of runs) {
   }
 
   try {
-    const created = await feishu.createResearchRecord({ customer, contacts });
-    const recordId = created?.record_id || created?.recordId || created?.id || '';
+    let recordId = run.feishuRecordId;
+    if (!recordId) {
+      const created = await feishu.createResearchRecord({ customer, contacts });
+      recordId = created?.record_id || created?.recordId || created?.id || '';
+    }
     if (!recordId) throw new Error('飞书未返回记录 ID');
     await feishu.updateResearchRecord(recordId, {
       customer,

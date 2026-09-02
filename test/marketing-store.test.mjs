@@ -265,3 +265,23 @@ test('enrichment runs retain Feishu audit synchronization state', (t) => {
   assert.equal(saved.feishuRecordId, 'rec-audit');
   assert.equal(saved.feishuSyncStatus, 'synced');
 });
+
+test('incomplete Feishu audit query only returns reusable unsynced records', (t) => {
+  const store = makeStore(t);
+  const incomplete = store.recordEnrichment({
+    customerId: 'customer-incomplete', companyName: 'Incomplete Power', status: 'enriched',
+  });
+  const synced = store.recordEnrichment({
+    customerId: 'customer-synced', companyName: 'Synced Power', status: 'enriched',
+  });
+  store.recordEnrichment({
+    customerId: 'customer-legacy', companyName: 'Legacy Power', status: 'enriched',
+  });
+  store.attachEnrichmentFeishuRecord(incomplete.id, { recordId: 'rec-incomplete', status: 'created' });
+  store.attachEnrichmentFeishuRecord(synced.id, { recordId: 'rec-synced', status: 'synced' });
+
+  const runs = store.listIncompleteEnrichmentAudits();
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].customerId, 'customer-incomplete');
+  assert.equal(runs[0].feishuRecordId, 'rec-incomplete');
+});

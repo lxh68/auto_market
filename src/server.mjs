@@ -496,9 +496,15 @@ server.listen(config.server.port, config.server.host, () => {
   console.log(`Apollo: ${config.apollo.apiKey ? 'configured' : 'waiting for API key'}`);
   console.log(`Fumeng write-back: ${config.fumeng.writebackEnabled ? 'enabled' : 'disabled'}`);
   console.log(`Email sending: ${config.brevo.sendingEnabled ? 'enabled' : 'disabled'}`);
-  if (config.marketing.enabled) {
-    setTimeout(() => {
-      void runMarketingBatchSafely().catch((error) => console.error('Startup marketing batch failed:', error));
-    }, 1000).unref();
-  }
+  setTimeout(() => {
+    void marketing.recoverIncompleteFeishuResearchAudits()
+      .then((summary) => {
+        if (summary.recovered || summary.failed) {
+          console.log(`Feishu research audit recovery: ${summary.recovered} recovered, ${summary.failed} failed.`);
+        }
+        if (config.marketing.enabled) return runMarketingBatchSafely();
+        return null;
+      })
+      .catch((error) => console.error('Startup recovery or marketing batch failed:', error));
+  }, 1000).unref();
 });

@@ -294,7 +294,7 @@ function renderMarketingSettings(settings) {
   elements['feishu-research-audit'].textContent = `${feishuRecorded} / ${apolloResearch}`;
   elements['feishu-research-audit-card'].classList.toggle('has-error', missingResearchRecords > 0);
   elements['feishu-research-audit-card'].title = missingResearchRecords > 0
-    ? `${missingResearchRecords} 条 Apollo 背调尚未写入飞书`
+    ? `${missingResearchRecords} 条 Apollo 背调尚未完成飞书留痕，可能正在处理或等待中断恢复`
     : '今天所有 Apollo 背调均已写入飞书';
   elements['research-remaining-today'].textContent = String(settings.remainingResearchToday || 0);
   elements['emails-remaining-today'].textContent = String(settings.remainingEmailsToday || 0);

@@ -126,6 +126,46 @@ export function screeningOutcome({ enrichment, decision }) {
   return { result: '联系人与邮件质检中', code: '', reason: '' };
 }
 
+function reconstructInterruptedEnrichment(run, contacts = []) {
+  const sources = run.details?.sources || [];
+  const fallbackContact = run.contactEmail ? [{
+    id: '', name: run.contactName || 'Apollo Contact', email: run.contactEmail,
+    jobRole: '', linkedin: '',
+  }] : [];
+  const seenEmails = new Set();
+  const availableContacts = [...contacts, ...fallbackContact].filter((item) => {
+    const address = clean(item.email).toLowerCase();
+    if (!address || seenEmails.has(address)) return false;
+    seenEmails.add(address);
+    return true;
+  }).slice(0, COMPANY_EMAIL_LIMIT);
+  const contactCandidates = availableContacts.map((contact, index) => ({
+    source: sources[index] || 'fumeng_after_apollo',
+    emailVerified: index === 0 ? Boolean(run.details?.emailVerified) : false,
+    contact,
+    person: {
+      id: index === 0 ? run.apolloPersonId : '',
+      name: contact.name,
+      title: contact.jobRole,
+      email: contact.email,
+      emailStatus: index === 0 && run.details?.emailVerified ? 'verified' : 'historical_unknown',
+      linkedinUrl: contact.linkedin,
+    },
+    changes: [],
+    writebackApplied: true,
+  }));
+  return {
+    status: run.status,
+    confidence: run.confidence,
+    organization: run.details?.organization || { id: run.apolloOrgId },
+    contactCandidates,
+    contact: contactCandidates[0]?.contact || null,
+    changes: run.changes,
+    error: run.error,
+    apolloOrgId: run.apolloOrgId,
+  };
+}
+
 function recordId(record) {
   return record?.record_id || record?.recordId || record?.id || '';
 }
@@ -215,6 +255,57 @@ export class MarketingService {
     this.feishu = feishu;
     this.config = config;
     this.priceCatalog = priceCatalog;
+  }
+
+  async recoverIncompleteFeishuResearchAudits({ limit = 100 } = {}) {
+    if (!this.feishu?.updateResearchRecord || !this.marketing.listIncompleteEnrichmentAudits) {
+      return { found: 0, recovered: 0, failed: 0, failures: [] };
+    }
+    const runs = this.marketing.listIncompleteEnrichmentAudits({ limit });
+    const summary = { found: runs.length, recovered: 0, failed: 0, failures: [] };
+    for (const run of runs) {
+      let customer = {
+        id: run.customerId,
+        companyName: run.companyName,
+        country: '',
+        website: run.details?.organization?.website || run.details?.organization?.domain || '',
+      };
+      let contacts = [];
+      try {
+        const [customerResult, contactsResult] = await Promise.allSettled([
+          this.fumeng.getCustomer(run.customerId),
+          this.fumeng.listContacts(run.customerId),
+        ]);
+        if (customerResult.status === 'fulfilled') customer = customerResult.value;
+        if (contactsResult.status === 'fulfilled') contacts = contactsResult.value;
+        const enrichment = reconstructInterruptedEnrichment(run, contacts);
+        await this.feishu.updateResearchRecord(run.feishuRecordId, {
+          customer,
+          contacts,
+          enrichment,
+          screeningResult: '待补全·流程恢复',
+          exclusionReason: '未排除：Apollo 背调已完成，但服务在 AI 筛选前中断；背调信息已自动补写，等待后续重新分析。',
+        });
+        this.marketing.attachEnrichmentFeishuRecord(run.id, {
+          recordId: run.feishuRecordId,
+          status: 'synced',
+        });
+        summary.recovered += 1;
+      } catch (error) {
+        this.marketing.attachEnrichmentFeishuRecord(run.id, {
+          recordId: run.feishuRecordId,
+          status: 'failed',
+          error: error.message,
+        });
+        summary.failed += 1;
+        summary.failures.push({
+          customerId: run.customerId,
+          companyName: run.companyName,
+          error: error.message,
+        });
+      }
+    }
+    return summary;
   }
 
   async listCandidates({ limit = 10 } = {}) {

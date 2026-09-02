@@ -41,10 +41,14 @@ test('marketing settings expose Apollo to Feishu audit completeness', () => {
   const settings = getMarketingSettings(config, {
     apolloResearchToday: 44,
     feishuResearchRecordedToday: 43,
+    companiesResearchedTotal: 856,
+    companiesMarketedTotal: 103,
   });
   assert.equal(settings.apolloResearchToday, 44);
   assert.equal(settings.feishuResearchRecordedToday, 43);
   assert.equal(settings.feishuResearchMissingToday, 1);
+  assert.equal(settings.companiesResearchedTotal, 856);
+  assert.equal(settings.companiesMarketedTotal, 103);
   assert.equal(settings.remainingResearchToday, 56);
 });
 

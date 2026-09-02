@@ -152,12 +152,16 @@ test('company Feishu relink updates every job and enrichment audit reference', (
 test('daily marketing stats count researched and marketed companies separately', (t) => {
   const store = makeStore(t);
   store.recordEnrichment({ customerId: 'researched-only', companyName: 'Research Only', status: 'company_mismatch' });
+  store.recordEnrichment({ customerId: 'failed-only', companyName: 'Failed Only', status: 'failed' });
   store.enqueue(input({ customerId: 'marketed-1', email: 'one@example.com', status: 'queued' }));
   store.enqueue(input({ customerId: 'marketed-2', email: 'two@example.com', status: 'needs_attention' }));
+  const sent = store.enqueue(input({ customerId: 'marketed-sent', email: 'sent@example.com' }));
+  store.markSent(sent.job.id, 'message-sent');
   const stats = store.getDailyMarketingStats();
-  assert.equal(stats.companiesPreparedToday, 3);
+  assert.equal(stats.companiesPreparedToday, 5);
   assert.equal(stats.companiesResearchedTotal, 1);
-  assert.equal(stats.companiesMarketedToday, 1);
+  assert.equal(stats.companiesMarketedTotal, 1);
+  assert.equal(stats.companiesMarketedToday, 2);
 });
 
 test('screening dashboard keeps each run and aggregates today', (t) => {

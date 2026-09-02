@@ -375,7 +375,10 @@ export class MarketingStore {
       )
     `).get(start.toISOString(), start.toISOString());
     const researchedTotal = this.db.prepare(
-      'SELECT COUNT(DISTINCT customer_id) AS count FROM enrichment_runs',
+      "SELECT COUNT(DISTINCT customer_id) AS count FROM enrichment_runs WHERE status <> 'failed'",
+    ).get();
+    const marketedTotal = this.db.prepare(
+      "SELECT COUNT(DISTINCT customer_id) AS count FROM marketing_jobs WHERE status = 'sent'",
     ).get();
     const apolloAudit = this.db.prepare(`
       SELECT COUNT(*) AS total,
@@ -413,6 +416,7 @@ export class MarketingStore {
     return {
       companiesPreparedToday: Number(researched.count || 0),
       companiesResearchedTotal: Number(researchedTotal.count || 0),
+      companiesMarketedTotal: Number(marketedTotal.count || 0),
       apolloResearchToday: Number(apolloAudit.total || 0),
       feishuResearchRecordedToday: Number(apolloAudit.synced || 0),
       companiesMarketedToday: Number(marketed.count || 0),

@@ -40,6 +40,7 @@ export function getMarketingSettings(config, stats = {}) {
     companiesMarketedToday: marketed,
     companiesPreparedToday: prepared,
     companiesResearchedTotal: Number(stats.companiesResearchedTotal || 0),
+    companiesMarketedTotal: Number(stats.companiesMarketedTotal || 0),
     apolloResearchToday,
     feishuResearchRecordedToday,
     feishuResearchMissingToday: Math.max(apolloResearchToday - feishuResearchRecordedToday, 0),

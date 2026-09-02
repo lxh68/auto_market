@@ -86,7 +86,7 @@ function makeDemoDraft(customer, contact) {
 }
 
 const ids = [
-  'page-breadcrumb','global-search','nav-customer-count','metric-customers','metric-customer-note','metric-candidates','metric-marketed','metric-review','metric-sent','metric-pending','metric-excluded','process-customers','process-ai','process-review','process-results','priority-list','system-status-list','start-pilot','pending-list','pending-summary','excluded-list','excluded-summary',
+  'page-breadcrumb','global-search','nav-customer-count','metric-customers','metric-customer-note','metric-researched-total','metric-marketed-total','metric-candidates','metric-marketed','metric-review','metric-sent','metric-pending','metric-excluded','process-customers','process-ai','process-review','process-results','priority-list','system-status-list','start-pilot','pending-list','pending-summary','excluded-list','excluded-summary',
   'reload-customers','customer-search','customer-scope-filter','customer-owner-filter','customer-country-filter','customer-industry-filter','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
   'review-model','review-empty','review-workspace','review-customer-name','review-customer-facts','contact-select','generate-draft','research-option','research-website','draft-loading','draft-result','qualification-badge','qualification-title','qualification-reason','profile-facts','customer-profile','recommended-products','draft-warnings','model-name','email-subject','email-body','preview-subject','preview-message','signature-team-name','signature-email','signature-website','sync-status','sync-feishu',
   'queue-pending','queue-approved','queue-sent','queue-list','refresh-queue','nav-delivery-count','delivery-today','delivery-total','delivery-delivered','delivery-opened','delivery-clicked','delivery-failed','delivery-webhook-state','delivery-status-filter','delivery-message-list','delivery-empty','refresh-delivery','screening-batch-select','screening-researched','screening-qualified','screening-excluded','screening-pending','screening-contacts-found','screening-contacts-created','screening-queued-companies','screening-queued-emails','integration-list','check-integrations','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','companies-researched-total','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
@@ -161,6 +161,8 @@ function renderDashboard() {
   const eligible = state.customers.filter(customerIsEligible);
   elements['metric-customers'].textContent = state.total ? state.total.toLocaleString() : state.customers.length.toLocaleString();
   elements['metric-customer-note'].textContent = state.demoMode ? '示例数据，不读取孚盟' : `当前已加载 ${state.customers.length} 条`;
+  elements['metric-researched-total'].textContent = Number(state.marketingSettings?.companiesResearchedTotal || 0).toLocaleString();
+  elements['metric-marketed-total'].textContent = Number(state.marketingSettings?.companiesMarketedTotal || 0).toLocaleString();
   elements['metric-candidates'].textContent = eligible.length.toLocaleString();
   elements['metric-marketed'].textContent = String(state.marketingSettings?.companiesMarketedToday || 0);
   const queued = state.queue.summary?.queued || 0;
@@ -288,6 +290,8 @@ function renderMarketingSettings(settings) {
   elements['emails-queued-today'].textContent = String(settings.emailsAllocatedToday || 0);
   elements['companies-researched-today'].textContent = String(settings.companiesPreparedToday || 0);
   elements['companies-researched-total'].textContent = String(settings.companiesResearchedTotal || 0);
+  elements['metric-researched-total'].textContent = Number(settings.companiesResearchedTotal || 0).toLocaleString();
+  elements['metric-marketed-total'].textContent = Number(settings.companiesMarketedTotal || 0).toLocaleString();
   const apolloResearch = Number(settings.apolloResearchToday || 0);
   const feishuRecorded = Number(settings.feishuResearchRecordedToday || 0);
   const missingResearchRecords = Number(settings.feishuResearchMissingToday || 0);

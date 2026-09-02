@@ -104,7 +104,7 @@ select:focus, input:focus, textarea:focus { border-color: var(--green); box-shad
 select { min-height: 38px; padding: 7px 30px 7px 10px; }
 
 /* Dashboard */
-.metric-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); background: var(--line); border: 1px solid var(--line); border-radius: 6px; gap: 1px; overflow: hidden; }
+.metric-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); background: var(--line); border: 1px solid var(--line); border-radius: 6px; gap: 1px; overflow: hidden; }
 .metric-card { min-height: 126px; padding: 18px; background: var(--surface); }
 .metric-label { display: flex; align-items: center; justify-content: space-between; color: var(--ink-soft); font-size: 11px; font-weight: 600; }
 .metric-icon { width: 25px; height: 25px; display: grid; place-items: center; border-radius: 4px; font-size: 12px; font-style: normal; font-weight: 800; }
@@ -116,6 +116,11 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
 .metric-card > strong { display: block; margin: 13px 0 7px; font-size: 28px; line-height: 1; font-variant-numeric: tabular-nums; }
 .metric-card > strong em { color: var(--muted); font-size: 13px; font-style: normal; font-weight: 500; }
 .metric-card > small { display: block; color: var(--muted); font-size: 10px; line-height: 1.4; }
+.metric-progress-values { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 11px 0 7px; }
+.metric-progress-values > span { min-width: 0; }
+.metric-progress-values strong, .metric-progress-values small { display: block; }
+.metric-progress-values strong { color: var(--ink); font-size: 20px; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.metric-progress-values small { margin-top: 4px; color: var(--muted); font-size: 9px; }
 .process-section, .work-section, .activity-section, .review-context, .analysis-panel, .email-editor, .queue-board, .integration-list { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow-sm); }
 .process-section { margin-top: 14px; padding: 19px; }
 .section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; margin-bottom: 16px; }

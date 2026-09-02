@@ -321,6 +321,11 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
 .screening-batch-metrics small { margin-top: 3px; overflow: hidden; color: var(--muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .delivery-tools { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .delivery-tools select { min-width: 130px; font-size: 10px; }
+.delivery-period-summary { display: grid; grid-template-columns: 1.3fr repeat(2,minmax(110px,.55fr)) minmax(220px,1fr); margin-bottom: 12px; overflow: hidden; background: var(--line); border: 1px solid var(--line); border-radius: 5px; gap: 1px; }
+.delivery-period-summary > div { min-width: 0; padding: 11px 13px; background: var(--surface-soft); }
+.delivery-period-summary span, .delivery-period-summary strong { display: block; }
+.delivery-period-summary span { color: var(--muted); font-size: 9px; }
+.delivery-period-summary strong { margin-top: 5px; overflow: hidden; color: var(--ink); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .connection-chip { min-height: 26px; display: inline-flex; align-items: center; padding: 3px 8px; border: 1px solid var(--line); border-radius: 3px; font-size: 9px; font-weight: 700; white-space: nowrap; }
 .connection-chip.ready { color: var(--green-dark); background: var(--green-soft); border-color: #d1e5da; }
 .connection-chip.waiting { color: var(--amber); background: var(--amber-soft); border-color: #ecddc3; }
@@ -335,6 +340,7 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
 .delivery-identity strong, .delivery-identity small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .delivery-identity strong { font-size: 11px; }
 .delivery-identity small { margin-top: 3px; color: var(--muted); font-size: 9px; }
+.delivery-identity .delivery-subject { margin-top: 4px; color: var(--ink-soft); font-size: 8px; }
 .delivery-status { width: fit-content; min-height: 23px; display: inline-flex; align-items: center; padding: 3px 7px; border: 1px solid transparent; border-radius: 3px; font-size: 9px; font-weight: 750; white-space: nowrap; }
 .delivery-status.success { color: var(--green-dark); background: var(--green-soft); border-color: #d1e5da; }
 .delivery-status.info { color: var(--blue); background: var(--blue-soft); border-color: #d3e3ed; }
@@ -536,6 +542,8 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
   .delivery-section-heading .delivery-tools, .screening-batch-summary { grid-column: 1; grid-row: auto; }
   .screening-batch-metrics { grid-template-columns: repeat(4,minmax(0,1fr)); row-gap: 10px; }
   .delivery-tools { justify-content: flex-start; overflow-x: auto; }
+  .delivery-period-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .delivery-period-summary > div:first-child, .delivery-period-summary > div:last-child { grid-column: 1 / -1; }
   .delivery-list-header { display: none; }
   .delivery-record { border-top: 1px solid var(--line); margin-top: 8px; border-radius: 4px; }
   .delivery-record > summary { grid-template-columns: minmax(0,1fr) auto; gap: 8px; }

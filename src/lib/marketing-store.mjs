@@ -429,6 +429,30 @@ export class MarketingStore {
     };
   }
 
+  getSentSummary({ from = '', to = '' } = {}) {
+    const filters = ["status = 'sent'", "sent_at <> ''"];
+    const values = [];
+    if (clean(from)) {
+      filters.push('sent_at >= ?');
+      values.push(clean(from));
+    }
+    if (clean(to)) {
+      filters.push('sent_at < ?');
+      values.push(clean(to));
+    }
+    const row = this.db.prepare(`
+      SELECT COUNT(*) AS emails, COUNT(DISTINCT customer_id) AS companies,
+        MIN(sent_at) AS first_sent_at, MAX(sent_at) AS last_sent_at
+      FROM marketing_jobs WHERE ${filters.join(' AND ')}
+    `).get(...values);
+    return {
+      emails: Number(row.emails || 0),
+      companies: Number(row.companies || 0),
+      firstSentAt: row.first_sent_at || '',
+      lastSentAt: row.last_sent_at || '',
+    };
+  }
+
   recordExclusion({
     customerId,
     companyName,

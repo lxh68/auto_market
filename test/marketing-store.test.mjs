@@ -56,6 +56,25 @@ test('sent jobs can be resolved from a Brevo message id for email previews', (t)
   assert.equal(store.findJobByMessageId('<missing@brevo>'), null);
 });
 
+test('sent summary counts unique companies within a requested time window', (t) => {
+  const store = makeStore(t);
+  const first = store.enqueue(input({ customerId: 'company-1', companyName: 'One', email: 'one@example.com' }));
+  const second = store.enqueue(input({ customerId: 'company-1', companyName: 'One', email: 'two@example.com', contactId: 'contact-2' }));
+  const outside = store.enqueue(input({ customerId: 'company-2', companyName: 'Two', email: 'outside@example.com' }));
+  store.markSent(first.job.id, 'message-1', '2026-09-02T02:00:00.000Z');
+  store.markSent(second.job.id, 'message-2', '2026-09-02T03:00:00.000Z');
+  store.markSent(outside.job.id, 'message-3', '2026-09-01T03:00:00.000Z');
+
+  assert.deepEqual(store.getSentSummary({
+    from: '2026-09-02T00:00:00.000Z', to: '2026-09-03T00:00:00.000Z',
+  }), {
+    emails: 2,
+    companies: 1,
+    firstSentAt: '2026-09-02T02:00:00.000Z',
+    lastSentAt: '2026-09-02T03:00:00.000Z',
+  });
+});
+
 test('legacy jobs without exact model images are cancelled before delivery', (t) => {
   const store = makeStore(t);
   const legacy = store.enqueue(input({ email: 'legacy@example.com' }));

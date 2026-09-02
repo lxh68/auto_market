@@ -146,6 +146,25 @@ function runMarketingBatchSafely() {
   });
 }
 
+function deliveryPeriod(period = 'today', now = new Date()) {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  if (period === 'yesterday') {
+    const end = new Date(start);
+    start.setDate(start.getDate() - 1);
+    return { key: period, label: '昨天已发送', from: start.toISOString(), to: end.toISOString() };
+  }
+  if (period === 'last24h') {
+    return { key: period, label: '最近24小时', from: new Date(now.getTime() - 86_400_000).toISOString(), to: now.toISOString() };
+  }
+  if (period === 'last7d') {
+    start.setDate(start.getDate() - 7);
+    return { key: period, label: '最近7天', from: start.toISOString(), to: now.toISOString() };
+  }
+  if (period === 'all') return { key: period, label: '全部已发送', from: '', to: '' };
+  return { key: 'today', label: '今天已发送', from: start.toISOString(), to: now.toISOString() };
+}
+
 async function handleApi(request, response, url) {
   if (request.method === 'GET' && url.pathname === '/api/health') {
     const dailyStats = marketingStore.getDailyMarketingStats();
@@ -226,10 +245,14 @@ async function handleApi(request, response, url) {
   }
 
   if (request.method === 'GET' && url.pathname === '/api/delivery') {
+    const period = deliveryPeriod(url.searchParams.get('period') || 'today');
     const result = delivery.getDashboard({
       limit: url.searchParams.get('limit'),
       status: url.searchParams.get('status'),
+      from: period.from,
+      to: period.to,
     });
+    const sentSummary = marketingStore.getSentSummary({ from: period.from, to: period.to });
     const items = result.items.map((item) => {
       const job = marketingStore.findJobByMessageId(item.messageId);
       return {
@@ -237,12 +260,15 @@ async function handleApi(request, response, url) {
         jobId: job?.id || '',
         companyName: job?.companyName || '',
         contactName: job?.contactName || '',
+        sentAt: job?.sentAt || item.firstEventAt || '',
         emailPreviewAvailable: Boolean(job?.htmlContent),
       };
     });
     return sendJson(response, 200, {
       ...result,
       items,
+      period,
+      sentSummary,
       screening: marketingStore.getScreeningDashboard({ limit: 20 }),
       webhookConfigured: Boolean(config.brevo.webhookToken),
       publicUrlConfigured: Boolean(config.brevo.webhookPublicUrl),

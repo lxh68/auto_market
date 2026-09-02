@@ -224,12 +224,23 @@ export class DeliveryStore {
     );
   }
 
-  getDashboard({ limit = 100, status = '' } = {}) {
+  getDashboard({ limit = 100, status = '', from = '', to = '' } = {}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
     const validStatus = DELIVERY_STATUS[status] ? status : '';
+    const periodFilters = [];
+    const periodValues = [];
+    if (String(from || '').trim()) {
+      periodFilters.push('first_event_at >= ?');
+      periodValues.push(String(from).trim());
+    }
+    if (String(to || '').trim()) {
+      periodFilters.push('first_event_at < ?');
+      periodValues.push(String(to).trim());
+    }
+    const periodWhere = periodFilters.length ? ` AND ${periodFilters.join(' AND ')}` : '';
     const messages = validStatus
-      ? this.db.prepare('SELECT * FROM delivery_messages WHERE status = ? ORDER BY last_event_at DESC LIMIT ?').all(validStatus, safeLimit)
-      : this.db.prepare('SELECT * FROM delivery_messages ORDER BY last_event_at DESC LIMIT ?').all(safeLimit);
+      ? this.db.prepare(`SELECT * FROM delivery_messages WHERE status = ?${periodWhere} ORDER BY first_event_at DESC, last_event_at DESC LIMIT ?`).all(validStatus, ...periodValues, safeLimit)
+      : this.db.prepare(`SELECT * FROM delivery_messages WHERE 1 = 1${periodWhere} ORDER BY first_event_at DESC, last_event_at DESC LIMIT ?`).all(...periodValues, safeLimit);
     const messageKeys = messages.map((message) => message.message_key);
     const eventsByMessage = new Map(messageKeys.map((key) => [key, []]));
     if (messageKeys.length) {

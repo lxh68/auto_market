@@ -48,12 +48,7 @@ main { width: min(920px, calc(100% - 32px)); margin: 26px auto 56px; }
 .email-table { width: 640px; max-width: 100%; margin: 0 auto; border-collapse: collapse; background: #fff; }
 
 .brand-row { padding: 16px 34px; border-bottom: 1px solid #dce6e2; }
-.brand-row table { border-collapse: collapse; }
 .brand-row img { display: block; width: 190px; max-width: 100%; height: auto; }
-.touch-label { color: #60736b; text-align: right; vertical-align: middle; }
-.touch-label span, .touch-label strong { display: block; }
-.touch-label span { margin-bottom: 3px; color: #bd8b18; font-size: 9px; font-weight: 800; }
-.touch-label strong { font-size: 11px; }
 
 .email-intro { padding: 28px 38px 29px; color: #fff; background: #103f32; border-bottom: 4px solid #d6ad45; }
 .email-intro .kicker { margin: 0 0 9px; color: #f1d485; font-size: 9px; line-height: 14px; font-weight: 800; }
@@ -95,7 +90,6 @@ main { width: min(920px, calc(100% - 32px)); margin: 26px auto 56px; }
   .email-table { width: 100%; }
   .brand-row { padding: 14px 18px; }
   .brand-row img { width: 160px; }
-  .touch-label strong { display: none; }
   .email-intro { padding: 24px 20px; }
   .email-intro h2 { font-size: 25px; line-height: 30px; }
   .email-body { padding: 25px 14px 29px; }

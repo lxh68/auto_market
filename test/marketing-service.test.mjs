@@ -324,7 +324,7 @@ test('second-touch queue reuses stored research and limits each company to two o
   assert.ok(enqueued.every((job) => job.draft.pricing.products.length === 4));
   assert.ok(enqueued.every((job) => job.draft.pricing.products.every((product) => product.currency === 'USD')));
   assert.ok(enqueued.every((job) => job.apollo.organizationId === 'apollo-company'));
-  assert.match(enqueued[0].htmlContent, /FOLLOW-UP 02/);
+  assert.doesNotMatch(enqueued[0].htmlContent, /FOLLOW-UP|SECOND TOUCH|Focused model selection/i);
 });
 
 test('send dispatcher does not reserve jobs while sending is disabled', async () => {

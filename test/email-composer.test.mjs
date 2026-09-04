@@ -126,7 +126,7 @@ test('second-touch output uses four products, USD references, and no tracking la
   const text = buildSecondTouchEmailText(input);
 
   assert.equal(subject, 'A short MEAN WELL shortlist for Apex Controls');
-  assert.match(html, /FOLLOW-UP 02/);
+  assert.doesNotMatch(html, /FOLLOW-UP|SECOND TOUCH|Focused model selection/i);
   assert.match(html, /A shorter list/);
   assert.match(html, /MODEL-4/);
   assert.doesNotMatch(html, /MODEL-5/);

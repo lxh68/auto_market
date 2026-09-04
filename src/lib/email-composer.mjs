@@ -369,15 +369,7 @@ export function buildSecondTouchEmailHtml({
         <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="640" style="width:640px;max-width:100%;border-collapse:collapse;background:#fff">
           <tr>
             <td style="padding:16px 34px;border-bottom:1px solid #dce6e2">
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse">
-                <tr>
-                  <td style="vertical-align:middle">${logoUrl ? `<img src="${logoUrl}" width="190" alt="MEAN WELL KULON" style="display:block;width:190px;max-width:100%;height:auto;border:0">` : '<strong style="color:#153e34;font-size:24px;line-height:30px">MEAN WELL KULON</strong>'}</td>
-                  <td align="right" style="vertical-align:middle">
-                    <span style="display:block;margin-bottom:3px;color:#bd8b18;font-size:9px;line-height:13px;font-weight:800">FOLLOW-UP 02</span>
-                    <strong style="display:block;color:#60736b;font-size:11px;line-height:15px">Focused model selection</strong>
-                  </td>
-                </tr>
-              </table>
+              ${logoUrl ? `<img src="${logoUrl}" width="190" alt="MEAN WELL KULON" style="display:block;width:190px;max-width:100%;height:auto;border:0">` : '<strong style="color:#153e34;font-size:24px;line-height:30px">MEAN WELL KULON</strong>'}
             </td>
           </tr>
           <tr>

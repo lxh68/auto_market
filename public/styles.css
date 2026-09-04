@@ -399,9 +399,12 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
 .email-detail-empty p { max-width: 360px; margin: 7px 0 0; font-size: 10px; }
 .template-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; }
 .template-card { min-height: 205px; display: grid; grid-template-columns: minmax(220px,.95fr) minmax(200px,1fr); overflow: hidden; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
+.template-card-link { color: inherit; text-decoration: none; transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
+.template-card-link:hover { border-color: #7bab90; box-shadow: 0 8px 22px rgb(24 66 49 / 10%); transform: translateY(-1px); }
 .template-card.recommended { border-color: #a7c9b8; box-shadow: inset 0 3px var(--green); }
 .template-card > img, .template-cover { width: 100%; height: 100%; min-height: 205px; object-fit: cover; }
 .template-cover.plain { position: relative; display: flex; align-items: flex-end; padding: 22px; color: #fff; background: #174a38; }
+.template-cover.second-touch-cover { position: relative; display: flex; align-items: flex-end; padding: 22px; color: #fff; background: #103f32; border-bottom: 4px solid #d6ad45; }
 .template-cover > span { position: absolute; top: 16px; right: 17px; color: rgba(255,255,255,.26); font-size: 42px; font-weight: 800; }
 .template-cover small, .template-cover strong { display: block; }
 .template-cover small { color: #c7dd7f; font-size: 8px; }
@@ -409,8 +412,10 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
 .template-info { padding: 22px; align-self: center; }
 .template-tag { display: inline-flex; padding: 3px 7px; color: var(--green-dark); background: var(--green-soft); border: 1px solid #d1e5da; border-radius: 3px; font-size: 9px; font-weight: 750; }
 .template-tag.neutral { color: var(--amber); background: var(--amber-soft); border-color: #ecddc3; }
+.template-tag.preview { color: #785712; background: #fff5d8; border-color: #ead49a; }
 .template-info h2 { margin: 12px 0 6px; font-size: 15px; }
 .template-info p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.55; }
+.template-info > b { display: inline-block; margin-top: 13px; color: var(--green-dark); font-size: 10px; }
 
 /* Integrations and guide */
 .integration-list { overflow: hidden; }

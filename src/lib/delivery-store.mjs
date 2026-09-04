@@ -275,5 +275,43 @@ export class DeliveryStore {
     };
   }
 
+  listOpenedRecipients({ limit = 5000 } = {}) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 5000, 1), 10_000);
+    const negativeEvents = ['unsubscribed', 'spam', 'hard_bounce', 'invalid_email', 'blocked'];
+    const negativePlaceholders = negativeEvents.map(() => '?').join(',');
+    return this.db.prepare(`
+      SELECT
+        source.message_key,
+        MAX(source.message_id) AS message_id,
+        MAX(source.email) AS email,
+        MAX(source.customer_id) AS customer_id,
+        SUM(CASE WHEN source.event_type = 'opened' THEN 1 ELSE 0 END) AS open_count,
+        MIN(CASE WHEN source.event_type = 'opened' THEN source.occurred_at ELSE NULL END) AS first_open_at,
+        MAX(CASE WHEN source.event_type = 'opened' THEN source.occurred_at ELSE NULL END) AS last_open_at,
+        MIN(CASE WHEN source.event_type = 'sent' THEN source.occurred_at ELSE NULL END) AS first_sent_at,
+        SUM(CASE WHEN source.event_type IN ('delivered', 'opened', 'clicked') THEN 1 ELSE 0 END) AS delivery_evidence
+      FROM delivery_events source
+      WHERE source.email <> ''
+        AND NOT EXISTS (
+          SELECT 1 FROM delivery_events negative
+          WHERE negative.email = source.email
+            AND negative.event_type IN (${negativePlaceholders})
+        )
+      GROUP BY source.message_key
+      HAVING open_count >= 1 AND delivery_evidence >= 1 AND first_sent_at IS NOT NULL
+      ORDER BY open_count DESC, last_open_at DESC
+      LIMIT ?
+    `).all(...negativeEvents, safeLimit).map((row) => ({
+      messageKey: row.message_key,
+      messageId: row.message_id,
+      email: row.email,
+      customerId: row.customer_id,
+      openCount: Number(row.open_count || 0),
+      firstOpenAt: row.first_open_at || '',
+      lastOpenAt: row.last_open_at || '',
+      firstSentAt: row.first_sent_at || '',
+    }));
+  }
+
   close() { this.db.close(); }
 }

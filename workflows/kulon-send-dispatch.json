@@ -66,7 +66,7 @@
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ { limit: 300 } }}",
-        "options": { "timeout": 180000 }
+        "options": { "timeout": 900000 }
       },
       "id": "6fe15f7b-4905-453a-baca-72b94dd2d51a",
       "name": "发送到期邮件",

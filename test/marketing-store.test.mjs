@@ -56,6 +56,22 @@ test('sent jobs can be resolved from a Brevo message id for email previews', (t)
   assert.equal(store.findJobByMessageId('<missing@brevo>'), null);
 });
 
+test('second-touch jobs are deduplicated separately and take dispatch priority', (t) => {
+  const store = makeStore(t);
+  store.enqueue(input({ campaign: 'initial_outreach_v1' }));
+  const followup = store.enqueue(input({ campaign: 'second_touch_v1' }));
+
+  assert.equal(followup.created, true);
+  assert.equal(store.findCampaignJob({
+    campaign: 'second_touch_v1', customerId: 'customer-1', recipient: 'asha@example.com',
+  }).id, followup.job.id);
+  assert.deepEqual(store.getCampaignSummary('second_touch_v1'), {
+    total: 1, queued: 1, sent: 0, failed: 0, byStatus: { queued: 1 },
+  });
+  const [reserved] = store.reserveDue({ limit: 1, dailyLimit: 10 });
+  assert.equal(reserved.campaign, 'second_touch_v1');
+});
+
 test('sent summary counts unique companies within a requested time window', (t) => {
   const store = makeStore(t);
   const first = store.enqueue(input({ customerId: 'company-1', companyName: 'One', email: 'one@example.com' }));

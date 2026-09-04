@@ -273,3 +273,146 @@ export function buildFirstTouchEmailHtml({ body, sales, customer = {}, contact =
   </body>
 </html>`.trim();
 }
+
+function secondTouchContext({ customer = {}, draft = {} } = {}) {
+  const company = outboundLabel(customer.companyName, 'your company');
+  const industry = outboundLabel(draft.industry || customer.industry);
+  return industry
+    ? `I wanted to share a shorter selection based on ${company}'s work in ${industry}.`
+    : `I wanted to share a shorter selection of practical MEAN WELL options for ${company}.`;
+}
+
+function renderSecondTouchProducts(pricedProducts = []) {
+  const cards = pricedProducts.slice(0, 4).map((product) => `
+                    <td width="50%" style="width:50%;padding:6px;vertical-align:top">
+                      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border:1px solid #dbe4e1;border-collapse:collapse;background:#f8faf9">
+                        <tr>
+                          <td height="118" style="height:118px;padding:8px;text-align:center;background:#fff;border-bottom:1px solid #e2e8e6">
+                            ${product.imageUrl
+                              ? `<img src="${escapeHtml(product.imageUrl)}" width="210" height="100" alt="MEAN WELL ${escapeHtml(product.model)}" style="display:inline-block;width:210px;max-width:100%;height:100px;object-fit:contain;border:0">`
+                              : '<span style="color:#7c898e;font-size:10px;line-height:14px">Exact model image pending</span>'}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td style="padding:10px 12px 12px">
+                            <span style="display:block;color:#75847e;font-size:8px;line-height:13px;font-weight:700">MEAN WELL</span>
+                            <strong style="display:block;margin-top:2px;color:#153e34;font-size:14px;line-height:19px">${escapeHtml(product.model)}</strong>
+                            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;margin-top:8px;border-collapse:collapse">
+                              <tr>
+                                <td style="color:#1e4754;font-size:10px;line-height:15px;font-weight:700">${formatReferencePrice(product.price, product.currency)} / PC</td>
+                                <td align="right" style="color:#16814b;font-size:9px;line-height:15px;font-weight:700;white-space:nowrap">${escapeHtml(product.availability || 'In Stock')}</td>
+                              </tr>
+                            </table>
+                          </td>
+                        </tr>
+                      </table>
+                    </td>`);
+  const rows = [];
+  for (let index = 0; index < cards.length; index += 2) {
+    rows.push(`<tr>${cards.slice(index, index + 2).join('')}${cards[index + 1] ? '' : '<td width="50%" style="width:50%;padding:6px">&nbsp;</td>'}</tr>`);
+  }
+  return rows.join('');
+}
+
+export function buildSecondTouchSubject({ customer = {} } = {}) {
+  const company = outboundLabel(customer.companyName);
+  return company
+    ? `A short MEAN WELL shortlist for ${company}`
+    : 'A short MEAN WELL shortlist for your projects';
+}
+
+export function buildSecondTouchEmailText({
+  sales, customer = {}, contact = {}, draft = {}, pricedProducts = [], priceListDate = '',
+}) {
+  const prices = pricedProducts.slice(0, 4).map((product) => (
+    `${product.model}: ${formatReferencePrice(product.price, product.currency)} / PC (${product.availability || 'In Stock'})`
+  ));
+  return [
+    templateGreeting({ customer, contact }),
+    '',
+    secondTouchContext({ customer, draft }),
+    '',
+    'The models below cover practical power supply requirements for industrial equipment and control applications. All are currently marked In Stock; prices are initial USD references for planning.',
+    '',
+    ...prices,
+    prices.length && priceListDate ? `Price list updated ${priceListDate}.` : '',
+    '',
+    'If you are sourcing one of these models, or need a different voltage or power rating, reply with the model numbers, quantity and destination. We will check availability and send a more favorable quotation.',
+    '',
+    'Best regards,',
+    sales.teamName,
+    `Email: ${sales.email}`,
+    `Website: ${sales.website}`,
+  ].filter((line, index, lines) => line || (index > 0 && lines[index - 1])).join('\n').trim();
+}
+
+/** Production follow-up for recipients who engaged with the first email. */
+export function buildSecondTouchEmailHtml({
+  sales, customer = {}, contact = {}, draft = {}, pricedProducts = [], priceListDate = '',
+}) {
+  const products = pricedProducts.slice(0, 4);
+  const logoUrl = escapeHtml(normalizeWebsite(sales.logoUrl));
+  const greeting = escapeHtml(templateGreeting({ customer, contact }));
+  const context = escapeHtml(secondTouchContext({ customer, draft }));
+  const industry = escapeHtml(outboundLabel(draft.industry || customer.industry, 'your business'));
+  const currency = escapeHtml(products[0]?.currency || 'USD');
+  const priceNote = priceListDate ? ` Price list updated ${escapeHtml(priceListDate)}.` : '';
+  const website = escapeHtml(normalizeWebsite(sales.website));
+  const websiteText = escapeHtml(websiteLabel(sales.website));
+  const email = escapeHtml(sales.email);
+
+  return `<!doctype html>
+<html lang="en">
+  <body style="margin:0;padding:0;background:#edf1ef;color:#2e3c40;font-family:Arial,Helvetica,sans-serif">
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;background:#edf1ef">
+      <tr><td align="center" style="padding:24px 10px 34px">
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="640" style="width:640px;max-width:100%;border-collapse:collapse;background:#fff">
+          <tr>
+            <td style="padding:16px 34px;border-bottom:1px solid #dce6e2">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse">
+                <tr>
+                  <td style="vertical-align:middle">${logoUrl ? `<img src="${logoUrl}" width="190" alt="MEAN WELL KULON" style="display:block;width:190px;max-width:100%;height:auto;border:0">` : '<strong style="color:#153e34;font-size:24px;line-height:30px">MEAN WELL KULON</strong>'}</td>
+                  <td align="right" style="vertical-align:middle">
+                    <span style="display:block;margin-bottom:3px;color:#bd8b18;font-size:9px;line-height:13px;font-weight:800">FOLLOW-UP 02</span>
+                    <strong style="display:block;color:#60736b;font-size:11px;line-height:15px">Focused model selection</strong>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px 38px 29px;color:#fff;background:#103f32;border-bottom:4px solid #d6ad45">
+              <p style="margin:0 0 9px;color:#f1d485;font-size:9px;line-height:14px;font-weight:800">${industry.toUpperCase()} &middot; SELECTED FOR YOUR BUSINESS</p>
+              <p style="margin:0;color:#fff;font-size:29px;line-height:34px;font-weight:700">A shorter list.<br><span style="color:#9fd1ae">More relevant options.</span></p>
+              <p style="margin:11px 0 0;color:#d4e4de;font-size:12px;line-height:18px">Four practical MEAN WELL models for industrial equipment and control applications.</p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:29px 38px 34px;color:#2e3c40;font-size:14px;line-height:22px">
+              <p style="margin:0 0 15px;color:#153e34;font-size:16px;font-weight:700">${greeting}</p>
+              <p style="margin:0 0 15px">${context}</p>
+              <p style="margin:0 0 15px">The models below cover practical power supply requirements for industrial equipment and control applications. All are currently marked <strong>In Stock</strong>; prices are initial USD references for planning.</p>
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;margin:19px 0 8px;border-collapse:collapse">
+                ${renderSecondTouchProducts(products)}
+              </table>
+              <p style="margin:7px 6px 18px;color:#738079;font-size:10px;line-height:15px">Reference prices are shown in ${currency} per piece.${priceNote} Final pricing depends on model, quantity, destination and commercial terms.</p>
+              <p style="margin:0 0 15px">If you are sourcing one of these models, or need a different voltage or power rating, reply with the model numbers, quantity and destination. We will check availability and send a more favorable quotation.</p>
+              <p style="margin:22px 0 24px"><a href="mailto:${email}?subject=MEAN%20WELL%20model%20quotation" style="display:inline-block;padding:11px 17px;color:#fff;background:#18824b;font-size:12px;font-weight:700;text-decoration:none">Reply with models &amp; quantity</a></p>
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;margin-top:24px;border-collapse:collapse;border-top:1px solid #dce5e2">
+                <tr>
+                  <td style="padding-top:18px;color:#718078;font-size:10px;line-height:16px;vertical-align:bottom">
+                    <span style="display:block">Best regards,</span>
+                    <strong style="display:block;color:#153e34;font-size:11px">${escapeHtml(sales.teamName)}</strong>
+                    <a href="mailto:${email}" style="display:block;color:#26758b;text-decoration:none">${email}</a>
+                  </td>
+                  <td align="right" style="padding-top:18px;color:#718078;font-size:10px;line-height:16px;vertical-align:bottom"><a href="${website}" style="color:#26758b;text-decoration:none">${websiteText}</a></td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </td></tr>
+    </table>
+  </body>
+</html>`.trim();
+}

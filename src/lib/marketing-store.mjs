@@ -565,6 +565,30 @@ export class MarketingStore {
     return row ? mapJob(row) : null;
   }
 
+  findCampaignJob({ campaign, customerId, recipient }) {
+    const normalizedEmail = email(recipient);
+    const row = this.db.prepare(`
+      SELECT * FROM marketing_jobs
+      WHERE campaign = ? AND customer_id = ? AND email = ?
+      ORDER BY created_at DESC LIMIT 1
+    `).get(clean(campaign), clean(customerId), normalizedEmail);
+    return row ? mapJob(row) : null;
+  }
+
+  getCampaignSummary(campaign) {
+    const byStatus = Object.fromEntries(this.db.prepare(`
+      SELECT status, COUNT(*) AS count FROM marketing_jobs
+      WHERE campaign = ? GROUP BY status
+    `).all(clean(campaign)).map((row) => [row.status, Number(row.count)]));
+    return {
+      total: Object.values(byStatus).reduce((sum, count) => sum + count, 0),
+      queued: (byStatus.queued || 0) + (byStatus.retry || 0) + (byStatus.processing || 0),
+      sent: byStatus.sent || 0,
+      failed: (byStatus.failed || 0) + (byStatus.cancelled || 0) + (byStatus.needs_attention || 0),
+      byStatus,
+    };
+  }
+
   attachFeishuRecord(id, { recordId, subject, htmlContent, textContent, scheduledAt, status = 'queued' } = {}) {
     const now = new Date().toISOString();
     this.db.prepare(`
@@ -577,6 +601,18 @@ export class MarketingStore {
     );
     this.addEvent(id, 'feishu_record_attached', clean(recordId));
     return this.getJob(id);
+  }
+
+  updateQueuedContent(id, { subject, htmlContent, textContent, draft } = {}) {
+    const now = new Date().toISOString();
+    const result = this.db.prepare(`
+      UPDATE marketing_jobs SET subject = ?, html_content = ?, text_content = ?, draft_json = ?, updated_at = ?
+      WHERE id = ? AND status IN ('queued', 'retry')
+    `).run(
+      clean(subject), clean(htmlContent), clean(textContent), JSON.stringify(draft || {}), now, clean(id),
+    );
+    if (Number(result.changes) > 0) this.addEvent(id, 'content_refreshed', 'Queued email rebuilt from current pricing');
+    return Number(result.changes) > 0 ? this.getJob(id) : null;
   }
 
   relinkCompanyFeishuRecord(customerId, recordId) {
@@ -613,7 +649,11 @@ export class MarketingStore {
         SELECT j.* FROM marketing_jobs j
         LEFT JOIN marketing_suppressions s ON s.email = j.email
         WHERE j.status IN ('queued', 'retry') AND j.scheduled_at <= ? AND s.email IS NULL
-        ORDER BY j.scheduled_at ASC, j.created_at ASC LIMIT 10000
+        ORDER BY
+          CASE WHEN j.campaign = 'second_touch_v1' THEN 0 ELSE 1 END ASC,
+          j.scheduled_at ASC,
+          j.created_at ASC
+        LIMIT 10000
       `).all(now.toISOString());
       const rows = candidates.filter((row) => isEligible(mapJob(row))).slice(0, available);
       const update = this.db.prepare(

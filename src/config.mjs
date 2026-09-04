@@ -97,6 +97,11 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
       sendWindowStartHour: Math.min(Math.max(Number(env.SEND_WINDOW_START_HOUR || 9), 0), 23),
       sendWindowEndHour: Math.min(Math.max(Number(env.SEND_WINDOW_END_HOUR || 16), 1), 24),
       autoApproveScore: Math.min(Math.max(Number(env.AUTO_APPROVE_SCORE || 85), 0), 100),
+      secondTouchEnabled: parseBoolean(env.SECOND_TOUCH_ENABLED, false),
+      secondTouchPilotLimit: Math.min(Math.max(Number(env.SECOND_TOUCH_PILOT_LIMIT || 50), 1), 300),
+      secondTouchMaxContactsPerCompany: Math.min(Math.max(Number(env.SECOND_TOUCH_MAX_CONTACTS_PER_COMPANY || 2), 1), 2),
+      secondTouchMultiOpenDelayDays: Math.min(Math.max(Number(env.SECOND_TOUCH_MULTI_OPEN_DELAY_DAYS || 2), 1), 10),
+      secondTouchSingleOpenDelayDays: Math.min(Math.max(Number(env.SECOND_TOUCH_SINGLE_OPEN_DELAY_DAYS || 5), 1), 14),
     },
     sales: {
       teamName: env.SALES_TEAM_NAME || 'MEAN WELL KULON TEAM',

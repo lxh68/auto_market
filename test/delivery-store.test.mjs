@@ -96,3 +96,26 @@ test('delivery store records sent marketing jobs idempotently before provider ev
   assert.equal(dashboard.items[0].status, 'sent');
   assert.equal(dashboard.items[0].recordId, 'rec-1');
 });
+
+test('opened recipient candidates count engagement and exclude stopped email addresses', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kulon-delivery-opened-'));
+  const store = new DeliveryStore({ databasePath: path.join(directory, 'delivery.sqlite') });
+  t.after(() => { store.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+
+  store.ingest([
+    { event: 'sent', email: 'buyer@example.com', 'message-id': 'healthy', timestamp: '2026-08-25T08:00:00.000Z' },
+    { event: 'delivered', email: 'buyer@example.com', 'message-id': 'healthy', timestamp: '2026-08-25T08:01:00.000Z' },
+    { event: 'opened', email: 'buyer@example.com', 'message-id': 'healthy', timestamp: '2026-08-25T09:00:00.000Z' },
+    { event: 'opened', email: 'buyer@example.com', 'message-id': 'healthy', timestamp: '2026-08-26T09:00:00.000Z' },
+    { event: 'sent', email: 'blocked@example.com', 'message-id': 'blocked-first', timestamp: '2026-08-25T08:00:00.000Z' },
+    { event: 'opened', email: 'blocked@example.com', 'message-id': 'blocked-first', timestamp: '2026-08-25T09:00:00.000Z' },
+    { event: 'hardBounce', email: 'blocked@example.com', 'message-id': 'blocked-later', timestamp: '2026-08-27T09:00:00.000Z' },
+  ]);
+
+  const candidates = store.listOpenedRecipients();
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].messageId, 'healthy');
+  assert.equal(candidates[0].email, 'buyer@example.com');
+  assert.equal(candidates[0].openCount, 2);
+  assert.equal(candidates[0].lastOpenAt, '2026-08-26T09:00:00.000Z');
+});

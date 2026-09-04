@@ -3,6 +3,7 @@ import test from 'node:test';
 import { AppError } from '../src/lib/errors.mjs';
 import {
   MarketingService,
+  secondTouchEligibleAt,
   draftQuality,
   screeningOutcome,
   websiteDecision,
@@ -229,6 +230,101 @@ test('send dispatcher keeps sending queued emails while Apollo research is pause
 
   assert.equal(result.sent, 1);
   assert.equal(sent, 1);
+});
+
+test('second-touch eligibility uses two or five business days', () => {
+  assert.equal(
+    secondTouchEligibleAt('2026-08-28T08:00:00.000Z', 2).toISOString(),
+    '2026-09-01T08:00:00.000Z',
+  );
+  assert.equal(
+    secondTouchEligibleAt('2026-08-28T08:00:00.000Z', 1).toISOString(),
+    '2026-09-04T08:00:00.000Z',
+  );
+});
+
+test('second-touch queue reuses stored research and limits each company to two openers', () => {
+  const products = Array.from({ length: 6 }, (_, index) => ({
+    model: `MODEL-${index + 1}`,
+    price: 70 + index,
+    currency: 'CNY',
+    availability: 'In Stock',
+    imageUrl: `https://assets.example.test/model-${index + 1}.png`,
+    imageAvailable: true,
+    imageSource: 'exact_model_asset',
+  }));
+  const firstJobs = new Map(['one', 'two', 'three'].map((messageId, index) => [messageId, {
+    id: `first-${messageId}`,
+    campaign: 'initial_outreach_v1',
+    customerId: 'company-1',
+    contactId: `contact-${index + 1}`,
+    companyName: 'Apex Controls',
+    contactName: `Buyer ${index + 1}`,
+    email: `buyer${index + 1}@example.com`,
+    country: 'India',
+    timeZone: 'UTC',
+    status: 'sent',
+    score: 95,
+    sentAt: '2026-09-01T08:00:00.000Z',
+    apollo: { organizationId: 'apollo-company' },
+    writeback: { applied: true },
+    feishuRecordId: 'rec-company-1',
+    draft: { industry: 'Industrial automation', country: 'India', pricing: { priceListDate: '2026-08-29', products } },
+  }]));
+  const enqueued = [];
+  const service = new MarketingService({
+    fumeng: {}, enrichment: {}, drafts: {}, brevo: {},
+    delivery: {
+      listOpenedRecipients: () => ['one', 'two', 'three'].map((messageId, index) => ({
+        messageId, email: `buyer${index + 1}@example.com`, openCount: 4 - index,
+        lastOpenAt: `2026-09-0${index + 1}T10:00:00.000Z`,
+      })),
+    },
+    marketing: {
+      findJobByMessageId: (messageId) => firstJobs.get(messageId),
+      findCampaignJob: () => null,
+      getCampaignSummary: () => ({ total: 0, queued: 0, sent: 0, failed: 0, byStatus: {} }),
+      isSuppressed: () => false,
+      enqueue: (job) => { enqueued.push(job); return { created: true, job }; },
+    },
+    priceCatalog: {
+      generatedDate: '2026-08-29',
+      entries: products.map((product, index) => ({
+        model: product.model,
+        quoteDate: '2026-08-29',
+        marketingPrice: product.price,
+        currency: 'CNY',
+        emailPrice: 10 + index,
+        emailCurrency: 'USD',
+      })),
+    },
+    config: {
+      sales: {
+        teamName: 'MEAN WELL KULON TEAM',
+        email: 'marketing@kulon.com',
+        website: 'https://meanwell-led.com/',
+        logoUrl: 'https://assets.example.test/logo.png',
+      },
+      marketing: {
+        secondTouchEnabled: true,
+        secondTouchPilotLimit: 50,
+        secondTouchMaxContactsPerCompany: 2,
+        secondTouchMultiOpenDelayDays: 2,
+        secondTouchSingleOpenDelayDays: 5,
+        sendWindowStartHour: 9,
+        sendWindowEndHour: 16,
+      },
+    },
+  });
+
+  const result = service.queueSecondTouch({ now: new Date('2026-09-04T10:00:00.000Z') });
+  assert.equal(result.created, 2);
+  assert.equal(enqueued.length, 2);
+  assert.ok(enqueued.every((job) => job.campaign === 'second_touch_v1'));
+  assert.ok(enqueued.every((job) => job.draft.pricing.products.length === 4));
+  assert.ok(enqueued.every((job) => job.draft.pricing.products.every((product) => product.currency === 'USD')));
+  assert.ok(enqueued.every((job) => job.apollo.organizationId === 'apollo-company'));
+  assert.match(enqueued[0].htmlContent, /FOLLOW-UP 02/);
 });
 
 test('send dispatcher does not reserve jobs while sending is disabled', async () => {

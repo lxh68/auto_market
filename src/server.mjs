@@ -272,6 +272,7 @@ async function handleApi(request, response, url) {
       return {
         ...item,
         jobId: job?.id || '',
+        campaign: job?.campaign || '',
         companyName: job?.companyName || '',
         contactName: job?.contactName || '',
         country: job?.country || '',
@@ -287,6 +288,7 @@ async function handleApi(request, response, url) {
       period,
       sentSummary,
       screening: marketingStore.getScreeningDashboard({ limit: 20 }),
+      secondTouch: marketing.getSecondTouchDashboard(),
       webhookConfigured: Boolean(config.brevo.webhookToken),
       publicUrlConfigured: Boolean(config.brevo.webhookPublicUrl),
     });
@@ -425,6 +427,12 @@ async function handleApi(request, response, url) {
       customerId: body.customerId,
       researchWebsite: Boolean(body.researchWebsite),
     });
+    return sendJson(response, 200, result);
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/automation/queue-second-touch') {
+    const body = await readBody(request);
+    const result = marketing.queueSecondTouch({ limit: body.limit });
     return sendJson(response, 200, result);
   }
 

@@ -1,4 +1,10 @@
-import { buildFirstTouchEmailHtml, buildFirstTouchEmailText } from '../lib/email-composer.mjs';
+import {
+  buildFirstTouchEmailHtml,
+  buildFirstTouchEmailText,
+  buildSecondTouchEmailHtml,
+  buildSecondTouchEmailText,
+  buildSecondTouchSubject,
+} from '../lib/email-composer.mjs';
 import { isMarketableCustomerState } from '../lib/customer-eligibility.mjs';
 import { AppError } from '../lib/errors.mjs';
 import {
@@ -67,6 +73,25 @@ function validEmail(value) {
 const COMPANY_EMAIL_LIMIT = 5;
 const MIN_EMAIL_MODELS = 6;
 const ACCEPTED_PRODUCT_IMAGE_SOURCES = new Set(['exact_model_asset', 'base_model_asset']);
+const SECOND_TOUCH_CAMPAIGN = 'second_touch_v1';
+
+export function addBusinessDays(value, days) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  let remaining = Math.max(Math.floor(Number(days) || 0), 0);
+  while (remaining > 0) {
+    date.setUTCDate(date.getUTCDate() + 1);
+    if (![0, 6].includes(date.getUTCDay())) remaining -= 1;
+  }
+  return date;
+}
+
+export function secondTouchEligibleAt(sentAt, openCount, config = {}) {
+  const delayDays = Number(openCount) >= 2
+    ? Number(config.secondTouchMultiOpenDelayDays || 2)
+    : Number(config.secondTouchSingleOpenDelayDays || 5);
+  return addBusinessDays(sentAt, delayDays);
+}
 
 function recordExclusion(marketing, customer, candidate, reasonCode, reason, details = {}) {
   marketing.recordExclusion?.({
@@ -1002,12 +1027,217 @@ export class MarketingService {
     });
   }
 
+  getSecondTouchCandidates({ now = new Date() } = {}) {
+    if (!this.delivery?.listOpenedRecipients || !this.marketing?.findJobByMessageId) return [];
+    const current = new Date(now);
+    const candidates = [];
+    for (const engagement of this.delivery.listOpenedRecipients({ limit: 10_000 })) {
+      const firstJob = this.marketing.findJobByMessageId(engagement.messageId);
+      if (!firstJob || firstJob.campaign !== 'initial_outreach_v1' || firstJob.status !== 'sent') continue;
+      if (this.marketing.isSuppressed?.(firstJob.email)) continue;
+      const eligibleAt = secondTouchEligibleAt(firstJob.sentAt, engagement.openCount, this.config.marketing);
+      if (!eligibleAt || eligibleAt > current) continue;
+      const existing = this.marketing.findCampaignJob?.({
+        campaign: SECOND_TOUCH_CAMPAIGN,
+        customerId: firstJob.customerId,
+        recipient: firstJob.email,
+      }) || null;
+      candidates.push({ engagement, firstJob, eligibleAt: eligibleAt.toISOString(), existing });
+    }
+    candidates.sort((left, right) => (
+      right.engagement.openCount - left.engagement.openCount ||
+      left.eligibleAt.localeCompare(right.eligibleAt) ||
+      right.engagement.lastOpenAt.localeCompare(left.engagement.lastOpenAt)
+    ));
+    const selected = [];
+    const companyCounts = new Map();
+    const maxPerCompany = Number(this.config.marketing.secondTouchMaxContactsPerCompany || 2);
+    for (const candidate of candidates) {
+      const companyKey = candidate.firstJob.customerId || candidate.firstJob.companyName;
+      const count = companyCounts.get(companyKey) || 0;
+      if (count >= maxPerCompany) continue;
+      companyCounts.set(companyKey, count + 1);
+      selected.push(candidate);
+    }
+    return selected;
+  }
+
+  getSecondTouchDashboard({ now = new Date() } = {}) {
+    const summary = this.marketing.getCampaignSummary?.(SECOND_TOUCH_CAMPAIGN) || {
+      total: 0, queued: 0, sent: 0, failed: 0, byStatus: {},
+    };
+    const candidates = this.getSecondTouchCandidates({ now });
+    const pilotLimit = Number(this.config.marketing.secondTouchPilotLimit || 50);
+    return {
+      enabled: this.config.marketing.secondTouchEnabled === true,
+      campaign: SECOND_TOUCH_CAMPAIGN,
+      pilotLimit,
+      eligible: candidates.length,
+      readyToQueue: candidates.filter((candidate) => !candidate.existing).length,
+      queued: summary.queued,
+      sent: summary.sent,
+      failed: summary.failed,
+      total: summary.total,
+      remainingPilot: Math.max(pilotLimit - summary.total, 0),
+    };
+  }
+
+  getSecondTouchProducts(firstJob) {
+    const storedProducts = (firstJob.draft?.pricing?.products || []).slice(0, 4);
+    let products = storedProducts;
+    if (this.priceCatalog?.entries?.length) {
+      const imageByModel = new Map(storedProducts.map((product) => [clean(product.model).toUpperCase(), product]));
+      products = selectPricedModels({
+        recommendedProducts: storedProducts.map((product) => ({
+          name: product.model,
+          reason: product.recommendation || '',
+        })),
+        catalog: this.priceCatalog,
+        limit: 4,
+      }).map((product) => {
+        const stored = imageByModel.get(clean(product.model).toUpperCase()) || {};
+        return {
+          ...product,
+          imageUrl: stored.imageUrl || '',
+          imageLabel: stored.imageLabel || '',
+          imagePath: stored.imagePath || '',
+          imageAvailable: Boolean(stored.imageAvailable),
+          imageSource: stored.imageSource || '',
+          missingReason: stored.missingReason || '',
+        };
+      });
+    }
+    return products.filter((product) => (
+      clean(product.currency).toUpperCase() === 'USD' &&
+      product.imageAvailable &&
+      ACCEPTED_PRODUCT_IMAGE_SOURCES.has(product.imageSource)
+    )).slice(0, 4);
+  }
+
+  queueSecondTouch({ now = new Date(), limit } = {}) {
+    const dashboard = this.getSecondTouchDashboard({ now });
+    if (!dashboard.enabled) return { ...dashboard, created: 0, skipped: 'second_touch_disabled', jobs: [] };
+    const safeLimit = Math.min(
+      Math.max(Number(limit) || dashboard.pilotLimit, 1),
+      dashboard.remainingPilot,
+    );
+    const jobs = [];
+    const skipped = [];
+    let refreshed = 0;
+    const candidates = this.getSecondTouchCandidates({ now });
+    for (const candidate of candidates) {
+      const { engagement, firstJob } = candidate;
+      const products = this.getSecondTouchProducts(firstJob);
+      if (products.length < 4) {
+        skipped.push({ firstJobId: firstJob.id, reason: 'four_product_images_required' });
+        continue;
+      }
+      const customer = {
+        companyName: firstJob.companyName,
+        country: firstJob.country,
+        countryEnglish: firstJob.draft?.country,
+        industry: firstJob.draft?.industry,
+      };
+      const contact = { name: firstJob.contactName, email: firstJob.email };
+      const jitterMinutes = [...String(firstJob.customerId + firstJob.email)]
+        .reduce((sum, character) => sum + character.charCodeAt(0), 0) % 45;
+      const scheduledAt = nextSendTime({
+        from: new Date(Math.max(new Date(now).getTime(), new Date(candidate.eligibleAt).getTime())),
+        timeZone: firstJob.timeZone,
+        startHour: this.config.marketing.sendWindowStartHour,
+        endHour: this.config.marketing.sendWindowEndHour,
+        jitterMinutes,
+      });
+      if (!scheduledAt) {
+        skipped.push({ firstJobId: firstJob.id, reason: 'timezone_missing' });
+        continue;
+      }
+      const subject = buildSecondTouchSubject({ customer });
+      const templateInput = {
+        sales: this.config.sales,
+        customer,
+        contact,
+        draft: firstJob.draft,
+        pricedProducts: products,
+        priceListDate: this.priceCatalog?.generatedDate || firstJob.draft?.pricing?.priceListDate || '',
+      };
+      const secondTouchDraft = {
+        ...firstJob.draft,
+        touchNumber: 2,
+        sourceJobId: firstJob.id,
+        sourceOpenCount: engagement.openCount,
+        pricing: {
+          ...(firstJob.draft?.pricing || {}),
+          priceListDate: this.priceCatalog?.generatedDate || firstJob.draft?.pricing?.priceListDate || '',
+          products,
+        },
+      };
+      if (candidate.existing) {
+        const htmlContent = buildSecondTouchEmailHtml(templateInput);
+        const textContent = buildSecondTouchEmailText(templateInput);
+        const contentChanged = candidate.existing.subject !== subject ||
+          candidate.existing.htmlContent !== htmlContent ||
+          candidate.existing.textContent !== textContent ||
+          JSON.stringify(candidate.existing.draft) !== JSON.stringify(secondTouchDraft);
+        const updated = contentChanged
+          ? this.marketing.updateQueuedContent?.(candidate.existing.id, {
+              subject, htmlContent, textContent, draft: secondTouchDraft,
+            })
+          : null;
+        if (updated) refreshed += 1;
+        continue;
+      }
+      if (jobs.length >= safeLimit) continue;
+      const result = this.marketing.enqueue({
+        campaign: SECOND_TOUCH_CAMPAIGN,
+        customerId: firstJob.customerId,
+        contactId: firstJob.contactId,
+        companyName: firstJob.companyName,
+        contactName: firstJob.contactName,
+        email: firstJob.email,
+        country: firstJob.country,
+        timeZone: firstJob.timeZone,
+        subject,
+        htmlContent: buildSecondTouchEmailHtml(templateInput),
+        textContent: buildSecondTouchEmailText(templateInput),
+        status: 'queued',
+        score: firstJob.score,
+        scheduledAt,
+        apollo: firstJob.apollo,
+        draft: secondTouchDraft,
+        writeback: firstJob.writeback,
+        feishuRecordId: firstJob.feishuRecordId,
+      });
+      if (result.created) jobs.push({
+        id: result.job.id,
+        campaign: result.job.campaign,
+        customerId: result.job.customerId,
+        scheduledAt: result.job.scheduledAt,
+      });
+    }
+    const updated = this.getSecondTouchDashboard({ now });
+    return {
+      ...updated,
+      created: jobs.length,
+      refreshed,
+      jobs,
+      skipped,
+      ...(!safeLimit && !refreshed ? { skippedReason: 'pilot_limit_reached' } : {}),
+    };
+  }
+
   async sendDue({ limit = 10, now = new Date() } = {}) {
     if (this.config.marketing.enabled === false) {
       return { reserved: 0, sent: 0, failed: 0, cancelled: 0, skipped: 'marketing_disabled', results: [] };
     }
     if (!this.config.brevo.sendingEnabled) {
       return { reserved: 0, sent: 0, failed: 0, cancelled: 0, skipped: 'sending_disabled', results: [] };
+    }
+    let secondTouch;
+    try {
+      secondTouch = this.queueSecondTouch({ now });
+    } catch (error) {
+      secondTouch = { created: 0, error: error.message };
     }
     try {
       await this.brevo.checkAccess?.();
@@ -1147,6 +1377,7 @@ export class MarketingService {
       failed: results.filter((item) => ['failed', 'retry'].includes(item.status)).length,
       cancelled: results.filter((item) => item.status === 'cancelled').length,
       recovered,
+      secondTouch,
       results,
     };
   }

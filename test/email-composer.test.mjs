@@ -4,6 +4,9 @@ import {
   buildEmailHtml,
   buildFirstTouchEmailHtml,
   buildFirstTouchEmailText,
+  buildSecondTouchEmailHtml,
+  buildSecondTouchEmailText,
+  buildSecondTouchSubject,
   buildEmailSignatureHtml,
   getPublicSignature,
 } from '../src/lib/email-composer.mjs';
@@ -101,4 +104,34 @@ test('first-touch output removes CJK-only market labels and contact greetings', 
   assert.doesNotMatch(text, /[\u3400-\u9fff\uf900-\ufaff]/);
   assert.match(html, /USD 15\.31/);
   assert.match(text, /USD 15\.31/);
+});
+
+test('second-touch output uses four products, USD references, and no tracking language', () => {
+  const input = {
+    sales,
+    customer: { companyName: 'Apex Controls', country: '印度', countryEnglish: 'India' },
+    contact: { name: 'Raj' },
+    draft: { industry: 'Industrial automation' },
+    pricedProducts: Array.from({ length: 6 }, (_, index) => ({
+      model: `MODEL-${index + 1}`,
+      price: 10 + index,
+      currency: 'USD',
+      availability: 'In Stock',
+      imageUrl: `https://assets.example.test/model-${index + 1}.png`,
+    })),
+    priceListDate: '2026-08-29',
+  };
+  const subject = buildSecondTouchSubject(input);
+  const html = buildSecondTouchEmailHtml(input);
+  const text = buildSecondTouchEmailText(input);
+
+  assert.equal(subject, 'A short MEAN WELL shortlist for Apex Controls');
+  assert.match(html, /FOLLOW-UP 02/);
+  assert.match(html, /A shorter list/);
+  assert.match(html, /MODEL-4/);
+  assert.doesNotMatch(html, /MODEL-5/);
+  assert.match(html, /USD 10\.00/);
+  assert.match(html, /In Stock/);
+  assert.doesNotMatch(`${subject}\n${html}\n${text}`, /opened|tracking|\u6253\u5f00/i);
+  assert.doesNotMatch(`${subject}\n${html}\n${text}`, /[\u3400-\u9fff\uf900-\ufaff]/);
 });

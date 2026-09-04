@@ -293,6 +293,15 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
 .queue-summary span, .queue-summary strong { display: block; }
 .queue-summary span { color: var(--muted); font-size: 10px; }
 .queue-summary strong { margin-top: 6px; font-size: 20px; font-variant-numeric: tabular-nums; }
+.second-touch-strip { display: grid; grid-template-columns: minmax(180px,.65fr) minmax(0,1.6fr); align-items: center; margin-bottom: 13px; padding: 14px 18px; background: #fff; border: 1px solid var(--line); border-left: 4px solid #d6ad45; border-radius: 6px; box-shadow: var(--shadow-sm); }
+.second-touch-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.second-touch-title .eyebrow { margin: 0; color: #9b7219; }
+.second-touch-title h2 { margin: 0; font-size: 14px; }
+.second-touch-metrics { display: grid; grid-template-columns: repeat(4,minmax(80px,1fr)); }
+.second-touch-metrics > div { min-width: 0; padding: 2px 14px; border-left: 1px solid var(--line); }
+.second-touch-metrics span, .second-touch-metrics strong { display: block; }
+.second-touch-metrics span { color: var(--muted); font-size: 9px; }
+.second-touch-metrics strong { margin-top: 4px; color: var(--ink); font-size: 17px; font-variant-numeric: tabular-nums; }
 .queue-board { display: grid; grid-template-columns: minmax(280px,.7fr) minmax(0,1.5fr); }
 .queue-rules, .queue-list-section { padding: 20px; }
 .queue-rules { border-right: 1px solid var(--line); }
@@ -527,6 +536,8 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
   .daily-company-control .settings-note { grid-column: auto; }
   .daily-company-totals { justify-content: space-between; }
   .template-grid { grid-template-columns: 1fr; }
+  .second-touch-strip { grid-template-columns: 1fr; gap: 13px; }
+  .second-touch-metrics > div:first-child { border-left: 0; }
 }
 
 @media (max-width: 640px) {
@@ -555,6 +566,9 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
   .table-wrap { max-height: calc(100vh - 240px); }
   .contact-controls { grid-template-columns: 1fr; align-items: stretch; }
   .queue-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .second-touch-title { flex-wrap: wrap; }
+  .second-touch-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); row-gap: 12px; }
+  .second-touch-metrics > div:nth-child(odd) { border-left: 0; }
   .queue-record { grid-template-columns: minmax(0,1fr) auto; gap: 7px 10px; }
   .queue-record > small { grid-column: 1 / -1; }
   .queue-record > .state-pill { justify-self: start; }

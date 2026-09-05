@@ -22,6 +22,7 @@
     "n8n:validate": "node scripts/validate-n8n-workflows.mjs",
     "n8n:prepare-import": "node scripts/prepare-n8n-import.mjs",
     "feishu:backfill-research": "node scripts/backfill-feishu-research.mjs",
+    "feishu:backfill-delivery": "node scripts/backfill-feishu-delivery.mjs",
     "feishu:dedupe-companies": "node scripts/dedupe-feishu-companies.mjs",
     "feishu:remove-send-permission": "node scripts/remove-feishu-send-permission-field.mjs",
     "marketing:refresh-queued-html": "node scripts/refresh-queued-email-html.mjs",

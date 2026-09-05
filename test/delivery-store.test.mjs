@@ -230,3 +230,40 @@ test('delivery dashboard reports and sorts repeated opens and clicks across the 
   assert.deepEqual(clicks.items.map((item) => item.messageId), ['clicker', 'three', 'one']);
   assert.deepEqual(clicks.items.map((item) => item.clickCount), [2, 1, 0]);
 });
+
+test('Feishu delivery summary aggregates every message attached to one company record', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kulon-delivery-feishu-'));
+  const store = new DeliveryStore({ databasePath: path.join(directory, 'delivery.sqlite') });
+  t.after(() => { store.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+
+  store.recordSent({
+    messageId: 'opened-message', email: 'buyer@example.com', recordId: 'rec-company', customerId: 'customer-1',
+    occurredAt: '2026-09-03T01:00:00.000Z', subject: 'First contact',
+  });
+  store.ingest([
+    { event: 'opened', email: 'buyer@example.com', 'message-id': 'opened-message', timestamp: '2026-09-03T02:00:00.000Z' },
+    { event: 'opened', email: 'buyer@example.com', 'message-id': 'opened-message', timestamp: '2026-09-03T03:00:00.000Z' },
+  ]);
+  store.recordSent({
+    messageId: 'failed-message', email: 'other@example.com', recordId: 'rec-company', customerId: 'customer-1',
+    occurredAt: '2026-09-03T04:00:00.000Z', subject: 'Second contact',
+  });
+  store.ingest({
+    event: 'hardBounce', email: 'other@example.com', 'message-id': 'failed-message',
+    timestamp: '2026-09-03T05:00:00.000Z', reason: 'Mailbox unavailable',
+  });
+
+  const [summary] = store.getFeishuTrackingSummariesForMessages(['opened-message']);
+  assert.equal(summary.recordId, 'rec-company');
+  assert.equal(summary.customerId, 'customer-1');
+  assert.equal(summary.messageCount, 2);
+  assert.equal(summary.status, 'opened');
+  assert.equal(summary.statusLabel, '已打开 · 1 封异常');
+  assert.equal(summary.openCount, 2);
+  assert.equal(summary.clickCount, 0);
+  assert.equal(summary.stoppedMessages, 1);
+  assert.equal(summary.lastOpenedAt, '2026-09-03T03:00:00.000Z');
+  assert.equal(summary.lastSentAt, '2026-09-03T04:00:00.000Z');
+  assert.equal(summary.failureReason, 'Mailbox unavailable');
+  assert.equal(summary.nextAction, '关注客户回复，并检查异常邮箱');
+});

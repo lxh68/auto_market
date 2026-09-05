@@ -120,6 +120,37 @@ function mapEvent(row) {
   };
 }
 
+const FAILURE_EVENTS = new Set([
+  'error', 'invalid_email', 'hard_bounce', 'blocked', 'spam', 'unsubscribed',
+]);
+
+function latestEvent(events, predicate) {
+  return [...events].reverse().find(predicate) || null;
+}
+
+function companyTrackingStatus(messages, events) {
+  const openCount = events.filter((event) => event.event_type === 'opened').length;
+  const clickCount = events.filter((event) => event.event_type === 'clicked').length;
+  const delivered = events.some((event) => event.event_type === 'delivered');
+  const stoppedMessages = messages.filter((message) => message.stopped).length;
+  const latestFailure = latestEvent(events, (event) => FAILURE_EVENTS.has(event.event_type));
+  const latestTransient = latestEvent(events, (event) => ['deferred', 'soft_bounce'].includes(event.event_type));
+  const sent = events.some((event) => event.event_type === 'sent');
+  let status = clickCount ? 'clicked' : openCount ? 'opened' : delivered ? 'delivered' : sent ? 'sent' : 'accepted';
+  if (!clickCount && !openCount && !delivered && latestFailure) status = latestFailure.event_type;
+  else if (!clickCount && !openCount && !delivered && latestTransient) status = latestTransient.event_type;
+  const baseLabel = DELIVERY_STATUS[status]?.label || DELIVERY_STATUS.sent.label;
+  const statusLabel = stoppedMessages && !FAILURE_EVENTS.has(status)
+    ? `${baseLabel} · ${stoppedMessages} 封异常`
+    : baseLabel;
+  const nextAction = clickCount || openCount
+    ? stoppedMessages ? '关注客户回复，并检查异常邮箱' : '关注客户回复'
+    : stoppedMessages
+      ? stoppedMessages >= messages.length ? '检查无效邮箱并补充联系人' : '检查异常邮箱，其他联系人继续等待回复'
+      : delivered ? '等待客户查看或回复' : '等待邮件送达';
+  return { status, statusLabel, openCount, clickCount, stoppedMessages, nextAction };
+}
+
 export class DeliveryStore {
   constructor({ databasePath }) {
     fs.mkdirSync(path.dirname(databasePath), { recursive: true });
@@ -326,6 +357,64 @@ export class DeliveryStore {
         };
       }),
     };
+  }
+
+  getFeishuTrackingSummary(recordId) {
+    const id = clean(recordId);
+    if (!id) return null;
+    const messages = this.db.prepare(`
+      SELECT * FROM delivery_messages WHERE record_id = ? ORDER BY last_event_at ASC
+    `).all(id);
+    if (!messages.length) return null;
+    const events = this.db.prepare(`
+      SELECT event.* FROM delivery_events event
+      INNER JOIN delivery_messages message ON message.message_key = event.message_key
+      WHERE message.record_id = ?
+      ORDER BY event.occurred_at ASC, event.received_at ASC
+    `).all(id);
+    const latestSent = latestEvent(events, (event) => ['sent', 'accepted'].includes(event.event_type));
+    const latestOpened = latestEvent(events, (event) => event.event_type === 'opened');
+    const latestClicked = latestEvent(events, (event) => event.event_type === 'clicked');
+    const latestFailure = latestEvent(events, (event) => FAILURE_EVENTS.has(event.event_type) && event.reason);
+    return {
+      recordId: id,
+      customerId: latestEvent(messages, (message) => message.customer_id)?.customer_id || '',
+      messageCount: messages.length,
+      ...companyTrackingStatus(messages, events),
+      lastSentAt: latestSent?.occurred_at || messages.at(-1)?.first_event_at || '',
+      lastOpenedAt: latestOpened?.occurred_at || '',
+      lastClickedAt: latestClicked?.occurred_at || '',
+      lastClickedLink: latestClicked?.link || '',
+      failureReason: latestFailure?.reason || '',
+      lastEventAt: events.at(-1)?.occurred_at || messages.at(-1)?.last_event_at || '',
+    };
+  }
+
+  listFeishuTrackingSummaries({ recordIds = [], limit = 1000 } = {}) {
+    const requested = [...new Set(recordIds.map(clean).filter(Boolean))];
+    const safeLimit = Math.min(Math.max(Number(limit) || 1000, 1), 5000);
+    let ids = requested;
+    if (!ids.length) {
+      ids = this.db.prepare(`
+        SELECT record_id FROM delivery_messages
+        WHERE record_id <> ''
+        GROUP BY record_id
+        ORDER BY MAX(last_event_at) DESC
+        LIMIT ?
+      `).all(safeLimit).map((row) => row.record_id);
+    }
+    return ids.slice(0, safeLimit).map((id) => this.getFeishuTrackingSummary(id)).filter(Boolean);
+  }
+
+  getFeishuTrackingSummariesForMessages(messageKeys = []) {
+    const keys = [...new Set(messageKeys.map(clean).filter(Boolean))];
+    if (!keys.length) return [];
+    const placeholders = keys.map(() => '?').join(',');
+    const recordIds = this.db.prepare(`
+      SELECT DISTINCT record_id FROM delivery_messages
+      WHERE message_key IN (${placeholders}) AND record_id <> ''
+    `).all(...keys).map((row) => row.record_id);
+    return this.listFeishuTrackingSummaries({ recordIds });
   }
 
   listOpenedRecipients({ limit = 5000 } = {}) {

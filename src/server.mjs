@@ -455,11 +455,20 @@ async function handleApi(request, response, url) {
       throw new AppError('Brevo Webhook 鉴权失败', { status: 401, code: 'UNAUTHORIZED' });
     }
     const body = await readBody(request);
+    const events = (Array.isArray(body) ? body : [body]).map(normalizeBrevoEvent).filter(Boolean);
     const result = delivery.ingest(body);
     for (const payload of Array.isArray(body) ? body : [body]) {
       const event = normalizeBrevoEvent(payload);
       if (event && DELIVERY_STATUS[event.eventType]?.stop && event.email) {
         marketingStore.suppress(event.email, event.eventType, 'brevo_webhook');
+      }
+    }
+    const trackingSummaries = delivery.getFeishuTrackingSummariesForMessages(
+      events.map((event) => event.messageKey),
+    );
+    if (getCapabilityStatus(config, priceCatalog).feishu) {
+      for (const summary of trackingSummaries) {
+        await feishu.updateDeliveryTracking(summary.recordId, summary);
       }
     }
     return sendJson(response, 202, { ok: true, ...result });

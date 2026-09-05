@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   FeishuClient,
+  DELIVERY_TRACKING_FIELDS,
   FOLLOWUP_FIELDS,
   RESEARCH_AUDIT_FIELDS,
   chooseCanonicalCompanyRecord,
@@ -373,7 +374,7 @@ test('Feishu draft records can be read and updated for send status', async () =>
           if (options.method === 'GET') return jsonResponse({ code: 0, data: { record: { record_id: 'rec1', fields: { 孚盟客户ID: 'cust1', 联系人邮箱: 'buyer@example.com', 人工审核状态: '已批准' } } } });
           return jsonResponse({ code: 0, data: { record: { record_id: 'rec1' } } });
         }
-        return jsonResponse({ code: 0, data: { items: [{ field_name: '发送平台' }, { field_name: '送达状态' }, { field_name: '送达时间' }, { field_name: '下一步动作' }] } });
+        return jsonResponse({ code: 0, data: { items: [{ field_name: '发送平台' }, { field_name: '送达状态' }, { field_name: '最后发送时间' }, { field_name: '下一步动作' }] } });
       },
     },
   );
@@ -384,4 +385,83 @@ test('Feishu draft records can be read and updated for send status', async () =>
   assert.deepEqual(calls.map((call) => call.method), ['POST', 'GET', 'GET', 'PUT']);
   assert.equal(calls.at(-1).body.fields['送达状态'], '已发送');
   assert.equal(calls.at(-1).body.fields['发送平台'], 'Brevo');
+  assert.equal(calls.at(-1).body.fields['最后发送时间'], new Date('2026-08-22T00:00:00.000Z').getTime());
+});
+
+test('Feishu creates delivery counters and writes aggregated Brevo tracking fields', async () => {
+  const calls = [];
+  let fields = DELIVERY_TRACKING_FIELDS
+    .filter((field) => !['打开次数', '点击次数'].includes(field.field_name));
+  const client = new FeishuClient(
+    {
+      baseUrl: 'https://feishu.example', appId: 'app', appSecret: 'secret', appToken: 'base', tableId: 'table',
+    },
+    {
+      fetchImpl: async (url, options) => {
+        const body = options.body ? JSON.parse(options.body) : null;
+        calls.push({ url, method: options.method, body });
+        if (url.includes('/auth/v3/')) return jsonResponse({ code: 0, tenant_access_token: 'token', expire: 7200 });
+        if (url.endsWith('/fields') && options.method === 'POST') {
+          fields = [...fields, body];
+          return jsonResponse({ code: 0, data: { field: body } });
+        }
+        if (url.includes('/fields?')) return jsonResponse({ code: 0, data: { items: fields } });
+        return jsonResponse({ code: 0, data: { record: { record_id: 'rec-company' } } });
+      },
+    },
+  );
+
+  await client.updateDeliveryTracking('rec-company', {
+    statusLabel: '已打开 · 1 封异常',
+    openCount: 5,
+    clickCount: 2,
+    lastSentAt: '2026-09-03T01:00:00.000Z',
+    lastOpenedAt: '2026-09-03T02:00:00.000Z',
+    lastClickedAt: '2026-09-03T03:00:00.000Z',
+    lastClickedLink: 'https://example.com/product',
+    failureReason: 'Mailbox unavailable',
+    nextAction: '关注客户回复，并检查异常邮箱',
+  });
+
+  const created = calls.filter((call) => call.url.endsWith('/fields') && call.method === 'POST');
+  assert.deepEqual(created.map((call) => call.body.field_name), ['打开次数', '点击次数']);
+  const update = calls.find((call) => call.url.endsWith('/records/rec-company') && call.method === 'PUT');
+  assert.equal(update.body.fields['送达状态'], '已打开 · 1 封异常');
+  assert.equal(update.body.fields['打开次数'], 5);
+  assert.equal(update.body.fields['点击次数'], 2);
+  assert.equal(update.body.fields['最后发送时间'], new Date('2026-09-03T01:00:00.000Z').getTime());
+  assert.deepEqual(update.body.fields['最后点击链接'], {
+    link: 'https://example.com/product', text: 'https://example.com/product',
+  });
+  assert.equal(update.body.fields['退信原因'], 'Mailbox unavailable');
+});
+
+test('Feishu delivery backfill updates records in bounded batches', async () => {
+  const calls = [];
+  const client = new FeishuClient(
+    {
+      baseUrl: 'https://feishu.example', appId: 'app', appSecret: 'secret', appToken: 'base', tableId: 'table',
+    },
+    {
+      fetchImpl: async (url, options) => {
+        const body = options.body ? JSON.parse(options.body) : null;
+        calls.push({ url, method: options.method, body });
+        if (url.includes('/auth/v3/')) return jsonResponse({ code: 0, tenant_access_token: 'token', expire: 7200 });
+        if (url.includes('/fields?')) return jsonResponse({ code: 0, data: { items: DELIVERY_TRACKING_FIELDS } });
+        return jsonResponse({ code: 0, data: { records: body.records } });
+      },
+    },
+  );
+
+  const result = await client.batchUpdateDeliveryTracking([
+    { recordId: 'rec-1', statusLabel: '已送达', openCount: 0, clickCount: 0 },
+    { recordId: 'rec-2', statusLabel: '已打开', openCount: 3, clickCount: 0 },
+    { recordId: 'rec-3', statusLabel: '已点击', openCount: 4, clickCount: 2 },
+  ], { batchSize: 2 });
+
+  assert.deepEqual(result, { requested: 3, updated: 3 });
+  const updates = calls.filter((call) => call.url.endsWith('/records/batch_update'));
+  assert.equal(updates.length, 2);
+  assert.deepEqual(updates.map((call) => call.body.records.length), [2, 1]);
+  assert.equal(updates[0].body.records[1].fields['打开次数'], 3);
 });

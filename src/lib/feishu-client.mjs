@@ -23,6 +23,19 @@ export const RESEARCH_AUDIT_FIELDS = [
   { field_name: '排除原因', type: 1 },
 ];
 
+export const DELIVERY_TRACKING_FIELDS = [
+  { field_name: '发送平台', type: 1 },
+  { field_name: '送达状态', type: 1 },
+  { field_name: '最后发送时间', type: 5 },
+  { field_name: '打开次数', type: 2 },
+  { field_name: '点击次数', type: 2 },
+  { field_name: '最后打开时间', type: 5 },
+  { field_name: '最后点击时间', type: 5 },
+  { field_name: '最后点击链接', type: 15 },
+  { field_name: '退信原因', type: 1 },
+  { field_name: '下一步动作', type: 1 },
+];
+
 const DEFAULT_DRAFT_LIMIT = 50;
 const MAX_DRAFT_LIMIT = 200;
 
@@ -179,6 +192,33 @@ function normalizeTimestamp(value) {
     ? new Date(numeric < 10_000_000_000 ? numeric * 1000 : numeric)
     : new Date(value);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function timestampValue(value) {
+  const timestamp = normalizeTimestamp(value);
+  return timestamp ? new Date(timestamp).getTime() : null;
+}
+
+function deliveryTrackingFields(fieldDefinitions, summary = {}) {
+  const names = new Set(fieldDefinitions.map((field) => field.field_name));
+  const fields = {};
+  const assign = (name, value) => {
+    if (names.has(name) && value !== undefined && value !== null) fields[name] = value;
+  };
+
+  assign('发送平台', 'Brevo');
+  assign('送达状态', summary.statusLabel || summary.status || '已发送');
+  assign('打开次数', Number(summary.openCount || 0));
+  assign('点击次数', Number(summary.clickCount || 0));
+  assign('退信原因', summary.failureReason || '');
+  assign('下一步动作', summary.nextAction || '等待客户回复');
+  assign('最后发送时间', timestampValue(summary.lastSentAt));
+  assign('最后打开时间', timestampValue(summary.lastOpenedAt));
+  assign('最后点击时间', timestampValue(summary.lastClickedAt));
+  if (summary.lastClickedLink) {
+    assign('最后点击链接', { link: summary.lastClickedLink, text: summary.lastClickedLink });
+  }
+  return fields;
 }
 
 function recordTimestamp(record) {
@@ -340,6 +380,26 @@ export class FeishuClient {
     return { created, fields: created.length ? await this.listFields() : existing };
   }
 
+  async ensureDeliveryTrackingFields() {
+    const existing = await this.listFields();
+    const names = new Set(existing.map((field) => field.field_name));
+    const created = [];
+    for (const definition of DELIVERY_TRACKING_FIELDS) {
+      if (names.has(definition.field_name)) continue;
+      await this.request(this.tablePath('/fields'), {
+        method: 'POST',
+        body: definition,
+      });
+      names.add(definition.field_name);
+      created.push(definition.field_name);
+    }
+    if (created.length) {
+      this.fieldsCache = null;
+      this.fieldsCacheExpiresAt = 0;
+    }
+    return { created, fields: created.length ? await this.listFields() : existing };
+  }
+
   async checkDraftFields() {
     const existing = await this.listFields();
     const names = new Set(existing.map((field) => field.field_name));
@@ -454,12 +514,37 @@ export class FeishuClient {
     const fields = {};
     if (names.has('发送平台')) fields['发送平台'] = 'Brevo';
     if (names.has('送达状态')) fields['送达状态'] = status;
-    if (names.has('送达时间')) fields['送达时间'] = sentAt.getTime();
+    if (names.has('最后发送时间')) fields['最后发送时间'] = sentAt.getTime();
     if (names.has('最后跟进时间')) fields['最后跟进时间'] = sentAt.getTime();
     if (names.has('退信原因')) fields['退信原因'] = reason;
     if (names.has('下一步动作')) fields['下一步动作'] = status === '已发送' ? '等待客户回复' : '检查发送异常';
     if (!Object.keys(fields).length) return null;
     return this.updateDraftRecord(recordId, fields);
+  }
+
+  async updateDeliveryTracking(recordId, summary = {}) {
+    const { fields: fieldDefinitions } = await this.ensureDeliveryTrackingFields();
+    const fields = deliveryTrackingFields(fieldDefinitions, summary);
+    if (!Object.keys(fields).length) return null;
+    return this.updateDraftRecord(recordId, fields);
+  }
+
+  async batchUpdateDeliveryTracking(summaries = [], { batchSize = 100 } = {}) {
+    const safeBatchSize = Math.min(Math.max(Number(batchSize) || 100, 1), 500);
+    const { fields: fieldDefinitions } = await this.ensureDeliveryTrackingFields();
+    const records = summaries.map((summary) => ({
+      record_id: String(summary.recordId || '').trim(),
+      fields: deliveryTrackingFields(fieldDefinitions, summary),
+    })).filter((record) => record.record_id && Object.keys(record.fields).length);
+    let updated = 0;
+    for (let index = 0; index < records.length; index += safeBatchSize) {
+      const batch = records.slice(index, index + safeBatchSize);
+      await this.request(this.tablePath('/records/batch_update'), {
+        method: 'POST', body: { records: batch },
+      });
+      updated += batch.length;
+    }
+    return { requested: summaries.length, updated };
   }
 
   async createResearchRecord({ customer, contacts = [] }) {

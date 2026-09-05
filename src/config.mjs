@@ -63,6 +63,13 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
       reasoningEffort: env.OPENAI_REASONING_EFFORT || 'low',
       webSearchEnabled: parseBoolean(env.OPENAI_WEB_SEARCH_ENABLED, false),
     },
+    mimo: {
+      enabled: parseBoolean(env.MIMO_INBOX_CLASSIFICATION_ENABLED, false),
+      baseUrl: (env.MIMO_BASE_URL || 'https://api.xiaomimimo.com/v1').replace(/\/$/, ''),
+      apiKey: env.MIMO_API_KEY || '',
+      model: env.MIMO_MODEL || 'mimo-v2.5',
+      timeoutMs: Math.min(Math.max(Number(env.MIMO_TIMEOUT_MS || 45_000), 5_000), 120_000),
+    },
     feishu: {
       baseUrl: (env.FEISHU_BASE_URL || 'https://open.feishu.cn').replace(/\/$/, ''),
       appId: env.FEISHU_APP_ID || '',
@@ -152,6 +159,9 @@ export function getCapabilityStatus(config, priceCatalog = null) {
     apolloConfigured: Boolean(config.apollo.apiKey),
     apollo: Boolean(config.apollo.apiKey && config.marketing.researchEnabled !== false),
     openai: Boolean(config.openai.baseUrl && config.openai.apiKey && config.openai.model),
+    inboxAi: Boolean(
+      config.mimo?.enabled && config.mimo.baseUrl && config.mimo.apiKey && config.mimo.model,
+    ),
     feishu: Boolean(
       config.feishu.appId &&
         config.feishu.appSecret &&

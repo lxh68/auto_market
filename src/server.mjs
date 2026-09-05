@@ -19,6 +19,8 @@ import {
   updateMailboxSettings,
 } from './lib/mailbox-settings.mjs';
 import { MarketingStore } from './lib/marketing-store.mjs';
+import { MiMoClient } from './lib/mimo-client.mjs';
+import { getMiMoSettings, updateMiMoSettings } from './lib/mimo-settings.mjs';
 import { OpenAIClient } from './lib/openai-client.mjs';
 import { DraftService } from './services/draft-service.mjs';
 import { EnrichmentService } from './services/enrichment-service.mjs';
@@ -38,6 +40,7 @@ const priceCatalog = await loadPriceCatalog(config.pricing);
 const fumeng = new FumengClient(config.fumeng);
 const apollo = new ApolloClient(config.apollo);
 const openai = new OpenAIClient(config.openai);
+const mimo = new MiMoClient(config.mimo);
 const feishu = new FeishuClient(config.feishu);
 const brevo = new BrevoClient(config.brevo);
 const drafts = new DraftService({ fumeng, openai, sales: config.sales });
@@ -45,7 +48,7 @@ const delivery = new DeliveryStore({ databasePath: path.resolve(config.brevo.dat
 const marketingStore = new MarketingStore({ databasePath: path.resolve(config.marketing.databasePath) });
 const inbox = new InboxStore({ databasePath: path.resolve(config.mailbox.databasePath) });
 const mailboxMonitor = new MailboxMonitor({
-  config, inbox, marketing: marketingStore, feishu,
+  config, inbox, marketing: marketingStore, feishu, mimo,
 });
 const deliveryBackfill = delivery.recordSentJobs(marketingStore.listSentJobs());
 if (deliveryBackfill.accepted) {
@@ -329,6 +332,29 @@ async function handleApi(request, response, url) {
     const body = await readBody(request);
     const settings = await updateRelaySettings(config, body);
     return sendJson(response, 200, settings);
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/settings/mimo') {
+    requireSettingsAccess(request);
+    return sendJson(response, 200, getMiMoSettings(config));
+  }
+
+  if (request.method === 'PUT' && url.pathname === '/api/settings/mimo') {
+    requireSettingsAccess(request);
+    const body = await readBody(request);
+    const wasEnabled = config.mimo.enabled;
+    const settings = await updateMiMoSettings(config, body);
+    if (settings.enabled && !wasEnabled) {
+      void mailboxMonitor.reclassifyPending({ limit: 200, includeFallback: true })
+        .then(() => mailboxMonitor.syncPendingFeishu({ limit: 200 }))
+        .catch((error) => console.error('Historical inbox classification failed:', error));
+    }
+    return sendJson(response, 200, settings);
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/settings/mimo/test') {
+    requireSettingsAccess(request);
+    return sendJson(response, 200, await mimo.testConnection());
   }
 
   if (request.method === 'GET' && url.pathname === '/api/settings/mailbox') {
@@ -754,6 +780,7 @@ server.listen(config.server.port, config.server.host, () => {
   console.log(`Fumeng write-back: ${config.fumeng.writebackEnabled ? 'enabled' : 'disabled'}`);
   console.log(`Email sending: ${config.brevo.sendingEnabled ? 'enabled' : 'disabled'}`);
   console.log(`Mailbox monitoring: ${config.mailbox.enabled ? 'enabled' : 'disabled'}`);
+  console.log(`MiMo inbox classification: ${mimo.configured ? 'enabled' : 'disabled'}`);
   setTimeout(() => {
     const ensureInboundFields = getCapabilityStatus(config, priceCatalog).feishu
       ? feishu.ensureInboundTrackingFields()

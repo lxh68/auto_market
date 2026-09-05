@@ -18,8 +18,9 @@ const state = {
   marketingSettings: null,
   deliveryExpansion: new Map(),
   inboxExpansion: new Set(),
-  inbox: { summary: { total: 0, inquiries: 0, matched: 0, autoReplies: 0, bounces: 0, unmatched: 0 }, items: [], mailbox: {} },
+  inbox: { summary: { total: 0, inquiries: 0, potentialInterests: 0, ordinaryReplies: 0, aiClassified: 0, matched: 0, autoReplies: 0, bounces: 0, unmatched: 0 }, items: [], mailbox: {} },
   mailboxSettings: null,
+  mimoSettings: null,
 };
 
 const demoCustomers = [
@@ -94,7 +95,7 @@ const ids = [
   'page-breadcrumb','global-search','logout-button','nav-customer-count','metric-customers','metric-customer-note','metric-researched-total','metric-marketed-total','metric-candidates','metric-marketed','metric-review','metric-sent','metric-pending','metric-excluded','process-customers','process-ai','process-review','process-results','priority-list','system-status-list','start-pilot','pending-list','pending-summary','excluded-list','excluded-summary',
   'reload-customers','customer-search','customer-scope-filter','customer-owner-filter','customer-country-filter','customer-industry-filter','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
   'review-model','review-empty','review-workspace','review-customer-name','review-customer-facts','contact-select','generate-draft','research-option','research-website','draft-loading','draft-result','qualification-badge','qualification-title','qualification-reason','profile-facts','customer-profile','recommended-products','draft-warnings','model-name','email-subject','email-body','preview-subject','preview-message','signature-team-name','signature-email','signature-website','sync-status','sync-feishu',
-  'queue-pending','queue-approved','queue-sent','queue-list','refresh-queue','nav-delivery-count','delivery-today','delivery-total','delivery-delivered','delivery-opened','delivery-clicked','delivery-failed','delivery-webhook-state','delivery-campaign-filter','delivery-period-filter','delivery-period-label','delivery-period-emails','delivery-period-companies','delivery-period-window','delivery-status-filter','delivery-sort','delivery-list-eyebrow','delivery-list-title','delivery-list-note','delivery-slot-list','delivery-empty','refresh-delivery','toggle-delivery-slots','toggle-delivery-slots-label','second-touch-state','second-touch-eligible','second-touch-queued','second-touch-sent','second-touch-remaining','screening-batch-select','screening-researched','screening-qualified','screening-excluded','screening-pending','screening-contacts-found','screening-contacts-created','screening-queued-companies','screening-queued-emails','integration-list','check-integrations','password-settings-form','current-password','new-password','confirm-password','password-settings-status','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','mailbox-settings-form','mailbox-connection-state','mailbox-host','mailbox-port','mailbox-username','mailbox-folder','mailbox-password','mailbox-secure','mailbox-enabled','mailbox-admin-token','mailbox-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','apollo-research-toggle','apollo-research-toggle-label','apollo-research-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','companies-researched-total','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status','nav-inbox-count','inbox-monitor-state','poll-inbox','inbox-inquiries','inbox-matched','inbox-auto-replies','inbox-bounces','inbox-unmatched','inbox-classification-filter','refresh-inbox','inbox-inquiry-count','inbox-inquiry-list','inbox-inquiry-empty','inbox-other-count','inbox-other-list','inbox-other-empty',
+  'queue-pending','queue-approved','queue-sent','queue-list','refresh-queue','nav-delivery-count','delivery-today','delivery-total','delivery-delivered','delivery-opened','delivery-clicked','delivery-failed','delivery-webhook-state','delivery-campaign-filter','delivery-period-filter','delivery-period-label','delivery-period-emails','delivery-period-companies','delivery-period-window','delivery-status-filter','delivery-sort','delivery-list-eyebrow','delivery-list-title','delivery-list-note','delivery-slot-list','delivery-empty','refresh-delivery','toggle-delivery-slots','toggle-delivery-slots-label','second-touch-state','second-touch-eligible','second-touch-queued','second-touch-sent','second-touch-remaining','screening-batch-select','screening-researched','screening-qualified','screening-excluded','screening-pending','screening-contacts-found','screening-contacts-created','screening-queued-companies','screening-queued-emails','integration-list','check-integrations','password-settings-form','current-password','new-password','confirm-password','password-settings-status','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','mimo-settings-form','mimo-connection-state','mimo-base-url','mimo-model','mimo-api-key','mimo-enabled','mimo-admin-token','mimo-settings-status','mailbox-settings-form','mailbox-connection-state','mailbox-host','mailbox-port','mailbox-username','mailbox-folder','mailbox-password','mailbox-secure','mailbox-enabled','mailbox-admin-token','mailbox-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','apollo-research-toggle','apollo-research-toggle-label','apollo-research-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','companies-researched-total','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status','nav-inbox-count','inbox-monitor-state','poll-inbox','inbox-inquiries','inbox-potential','inbox-ordinary','inbox-ai-classified','inbox-matched','inbox-auto-replies','inbox-bounces','inbox-unmatched','inbox-classification-filter','refresh-inbox','inbox-inquiry-count','inbox-inquiry-list','inbox-inquiry-empty','inbox-other-count','inbox-other-list','inbox-other-empty',
   'customer-drawer','drawer-code','drawer-name','drawer-website','drawer-facts','drawer-contacts','drawer-generate',
   'email-detail-drawer','email-detail-subject','email-detail-status','email-detail-company','email-detail-recipient','email-detail-time','email-detail-message-id','email-detail-frame','email-detail-empty','toast',
 ];
@@ -109,6 +110,7 @@ const capabilityInfo = [
   { key: 'openai', name: 'AI 中转站', symbol: 'AI', detail: 'OpenAI 兼容模型，用于画像和邮件草稿' },
   { key: 'deliveryTracking', name: 'Brevo 状态回传', symbol: 'BR', detail: '送达、打开、点击、退信与停止事件' },
   { key: 'mailbox', name: '阿里邮箱收件监控', symbol: 'IM', detail: '识别客户回复并自动停止后续营销' },
+  { key: 'inboxAi', name: '小米 MiMo 询盘识别', symbol: 'MI', detail: '分析回复意图、置信度与客户需求' },
   { key: 'signature', name: '邮件身份', symbol: '@', detail: 'marketing@kulon.com 与团队签名' },
   { key: 'automation', name: 'n8n 调度', symbol: 'N8', detail: '定时选客、补全、排队与触发发送' },
   { key: 'productImages', name: '具体型号产品图', symbol: 'PI', detail: '每个报价型号对应一张实物图' },
@@ -116,10 +118,13 @@ const capabilityInfo = [
 ];
 
 const inboxClassifications = {
-  inquiry: { label: '客户询盘', tone: 'success' },
+  inquiry: { label: '明确询盘', tone: 'success' },
+  potential_interest: { label: '潜在意向', tone: 'warning' },
+  ordinary_reply: { label: '普通回复', tone: 'info' },
   opt_out: { label: '拒绝 / 退订', tone: 'danger' },
   auto_reply: { label: '自动回复', tone: 'warning' },
   bounce: { label: '退信通知', tone: 'danger' },
+  unrelated: { label: '无关邮件', tone: 'info' },
   unmatched: { label: '未匹配', tone: 'info' },
 };
 
@@ -302,6 +307,75 @@ function renderRelaySettings(settings) {
   elements['relay-web-search'].checked = Boolean(settings.webSearchEnabled);
   elements['relay-key-status'].textContent = settings.apiKey || '未配置';
   elements['relay-key-status'].className = `connection-state ${settings.apiKeyConfigured ? 'ready' : 'missing'}`;
+}
+
+function renderMiMoSettings(settings) {
+  if (!settings || !elements['mimo-base-url']) return;
+  state.mimoSettings = settings;
+  elements['mimo-base-url'].value = settings.baseUrl || 'https://api.xiaomimimo.com/v1';
+  elements['mimo-model'].value = settings.model || 'mimo-v2.5';
+  elements['mimo-enabled'].checked = settings.enabled === true;
+  elements['mimo-api-key'].value = '';
+  elements['mimo-api-key'].placeholder = settings.apiKeyConfigured
+    ? 'Key 已配置；留空保持不变'
+    : '请输入 Xiaomi MiMo API Key';
+  const ready = settings.enabled && settings.configured;
+  elements['mimo-connection-state'].className = `connection-state ${ready ? 'ready' : 'missing'}`;
+  elements['mimo-connection-state'].textContent = ready
+    ? `● ${settings.model} 已启用`
+    : settings.configured ? '○ 已配置未开启' : '○ 未配置';
+}
+
+async function loadMiMoSettings() {
+  if (state.demoMode) return;
+  try { renderMiMoSettings(await api('/api/settings/mimo', { headers: settingsHeaders() })); }
+  catch (error) { elements['mimo-settings-status'].textContent = error.message; }
+}
+
+async function saveMiMoSettings(event) {
+  event.preventDefault();
+  const submit = event.submitter;
+  const desiredEnabled = elements['mimo-enabled'].checked;
+  const apiKey = elements['mimo-api-key'].value.trim();
+  const adminToken = elements['mimo-admin-token'].value.trim();
+  const body = {
+    baseUrl: elements['mimo-base-url'].value.trim(),
+    model: elements['mimo-model'].value,
+    ...(apiKey ? { apiKey } : {}),
+  };
+  if (submit) submit.disabled = true;
+  state.settingsAdminToken = adminToken || state.settingsAdminToken;
+  elements['mimo-settings-status'].textContent = desiredEnabled ? '正在保存并测试 MiMo...' : '正在关闭智能识别...';
+  try {
+    let settings = await api('/api/settings/mimo', {
+      method: 'PUT', headers: settingsHeaders(), body: JSON.stringify({ ...body, enabled: false }),
+    });
+    if (desiredEnabled) {
+      const tested = await api('/api/settings/mimo/test', { method: 'POST', headers: settingsHeaders(), body: '{}' });
+      if (!tested.modelAvailable) {
+        throw new Error(`MiMo 连接成功，但账号模型列表中没有 ${body.model}`);
+      }
+      settings = await api('/api/settings/mimo', {
+        method: 'PUT', headers: settingsHeaders(), body: JSON.stringify({ enabled: true }),
+      });
+      elements['mimo-settings-status'].textContent = '连接成功，自动识别已开启；历史邮件将在后台重新判断';
+      toast('小米 MiMo 询盘识别已开启', 'success');
+    } else {
+      elements['mimo-settings-status'].textContent = '智能识别已关闭，邮件仍会使用保守规则分类';
+      toast('小米 MiMo 询盘识别已关闭', 'success');
+    }
+    renderMiMoSettings(settings);
+    await checkHealth();
+    await loadInbox();
+  } catch (error) {
+    elements['mimo-enabled'].checked = false;
+    elements['mimo-settings-status'].textContent = `${error.message}；智能识别未开启`;
+    toast(error.message, 'error');
+    await loadMiMoSettings();
+  } finally {
+    elements['mimo-api-key'].value = '';
+    if (submit) submit.disabled = false;
+  }
 }
 
 function renderMailboxSettings(settings) {
@@ -1172,11 +1246,14 @@ function renderInbox() {
   const summary = state.inbox.summary || {};
   const mailbox = state.inbox.mailbox || {};
   elements['inbox-inquiries'].textContent = String(summary.inquiries || 0);
+  elements['inbox-potential'].textContent = String(summary.potentialInterests || 0);
+  elements['inbox-ordinary'].textContent = String(summary.ordinaryReplies || 0);
+  elements['inbox-ai-classified'].textContent = String(summary.aiClassified || 0);
   elements['inbox-matched'].textContent = String(summary.matched || 0);
   elements['inbox-auto-replies'].textContent = String(summary.autoReplies || 0);
   elements['inbox-bounces'].textContent = String(summary.bounces || 0);
   elements['inbox-unmatched'].textContent = String(summary.unmatched || 0);
-  elements['nav-inbox-count'].textContent = String(summary.inquiries || 0);
+  elements['nav-inbox-count'].textContent = String(summary.actionable || summary.inquiries || 0);
   const stateError = mailbox.state?.lastError;
   const monitoring = mailbox.enabled && mailbox.configured;
   elements['inbox-monitor-state'].className = `connection-chip ${monitoring && !stateError ? 'ready' : 'waiting'}`;
@@ -1212,7 +1289,24 @@ function renderInbox() {
     const matched = document.createElement('span'); matched.textContent = '营销匹配'; const matchedValue = document.createElement('strong'); matchedValue.textContent = item.matched ? '已匹配' : '未匹配'; matched.append(matchedValue);
     const method = document.createElement('span'); method.textContent = '匹配方式'; const methodValue = document.createElement('strong'); methodValue.textContent = item.matchMethod === 'reply_header' ? '邮件回复链' : item.matchMethod === 'sender_email' ? '发件邮箱' : '-'; method.append(methodValue);
     const feishu = document.createElement('span'); feishu.textContent = '飞书回填'; const feishuValue = document.createElement('strong'); feishuValue.textContent = item.feishuSyncStatus === 'synced' ? '已同步' : item.feishuSyncStatus === 'failed' ? '同步失败' : item.feishuRecordId ? '待同步' : '无匹配记录'; feishu.append(feishuValue);
-    facts.append(matched, method, feishu);
+    const source = document.createElement('span'); source.textContent = '判断来源'; const sourceValue = document.createElement('strong'); sourceValue.textContent = item.classificationSource === 'mimo' ? `小米 MiMo · ${item.classifierModel || 'mimo-v2.5'}` : item.classificationSource === 'rule' ? '固定规则' : '保守规则降级'; source.append(sourceValue);
+    const confidence = document.createElement('span'); confidence.textContent = '置信度'; const confidenceValue = document.createElement('strong'); confidenceValue.textContent = item.classificationConfidence ? `${Math.round(Number(item.classificationConfidence) * 100)}%` : '-'; confidence.append(confidenceValue);
+    facts.append(matched, method, source, confidence, feishu);
+    const analysis = document.createElement('div'); analysis.className = 'inbox-ai-analysis';
+    const analysisTitle = document.createElement('strong'); analysisTitle.textContent = '判断依据';
+    const analysisReason = document.createElement('p'); analysisReason.textContent = text(item.classificationReason, '暂无分析说明');
+    analysis.append(analysisTitle, analysisReason);
+    if (item.classificationSummary) {
+      const summaryTitle = document.createElement('strong'); summaryTitle.textContent = '客户需求摘要';
+      const summaryText = document.createElement('p'); summaryText.textContent = item.classificationSummary;
+      analysis.append(summaryTitle, summaryText);
+    }
+    const signals = item.classificationDetails?.purchaseSignals || [];
+    if (signals.length) {
+      const signalTitle = document.createElement('strong'); signalTitle.textContent = '采购信号';
+      const signalText = document.createElement('p'); signalText.textContent = signals.join(' · ');
+      analysis.append(signalTitle, signalText);
+    }
     const message = document.createElement('pre'); message.textContent = text(item.textBody, item.preview || '邮件正文为空');
     let emailContent = message;
     let loadHtmlPreview = () => {};
@@ -1238,7 +1332,7 @@ function renderInbox() {
       preview.append(loading, frame);
       emailContent = preview;
     }
-    body.append(facts, emailContent);
+    body.append(facts, analysis, emailContent);
     details.append(heading, body);
     details.open = state.inboxExpansion.has(item.id);
     details.addEventListener('toggle', () => {
@@ -1252,8 +1346,8 @@ function renderInbox() {
     if (details.open) loadHtmlPreview();
     return details;
   };
-  const inquiries = items.filter((item) => item.classification === 'inquiry');
-  const otherItems = items.filter((item) => item.classification !== 'inquiry');
+  const inquiries = items.filter((item) => ['inquiry', 'potential_interest'].includes(item.classification));
+  const otherItems = items.filter((item) => !['inquiry', 'potential_interest'].includes(item.classification));
   elements['inbox-inquiry-count'].textContent = `${inquiries.length} 封`;
   elements['inbox-other-count'].textContent = `${otherItems.length} 封`;
   setHidden(elements['inbox-inquiry-empty'], inquiries.length > 0);
@@ -1289,7 +1383,7 @@ async function pollInbox() {
 }
 
 async function checkHealth() {
-  state.health = state.demoMode ? { capabilities: { fumeng: true, apollo: true, fumengWriteback: true, openai: true, feishu: true, deliveryTracking: true, automation: true, signature: true, sending: false, webSearch: false }, model: 'synthetic-preview', dailySendLimit: 10, marketing: { dailyCompanyLimit: 10, companiesMarketedToday: 0, remainingCompaniesToday: 10, enabled: false, sendingEnabled: false } } : await api('/api/health');
+  state.health = state.demoMode ? { capabilities: { fumeng: true, apollo: true, fumengWriteback: true, openai: true, inboxAi: true, feishu: true, deliveryTracking: true, automation: true, signature: true, sending: false, webSearch: false }, model: 'synthetic-preview', dailySendLimit: 10, marketing: { dailyCompanyLimit: 10, companiesMarketedToday: 0, remainingCompaniesToday: 10, enabled: false, sendingEnabled: false } } : await api('/api/health');
   renderSystemStatus();
   document.querySelectorAll('[data-daily-limit]').forEach((element) => {
     element.textContent = String(state.health.dailySendLimit || 10);
@@ -1330,6 +1424,7 @@ async function init() {
   try {
     await checkHealth();
     await loadRelaySettings();
+    await loadMiMoSettings();
     await loadMailboxSettings();
     await loadMarketingSettings();
     if (state.demoMode) state.signature = { teamName: 'MEAN WELL KULON TEAM', email: 'marketing@kulon.com', website: 'https://meanwell-led.com/', websiteLabel: 'meanwell-led.com' };
@@ -1359,7 +1454,7 @@ document.querySelectorAll('[data-sort]').forEach((button) => button.addEventList
 elements['global-search'].addEventListener('input', (event) => { elements['customer-search'].value = event.target.value; if (event.target.value.trim()) { goTo('customers'); renderCustomers(); } });
 elements['start-pilot'].addEventListener('click', () => goTo('delivery'));
 elements['drawer-generate'].addEventListener('click', openReviewForCustomer);
-elements['generate-draft'].addEventListener('click', generateDraft); elements['email-subject'].addEventListener('input', updateEmailPreview); elements['email-body'].addEventListener('input', updateEmailPreview); elements['sync-feishu'].addEventListener('click', syncFeishu); elements['relay-settings-form'].addEventListener('submit', saveRelaySettings); elements['password-settings-form'].addEventListener('submit', savePassword); elements['logout-button'].addEventListener('click', logout); elements['daily-company-form'].addEventListener('submit', saveMarketingSettings); elements['marketing-toggle'].addEventListener('click', toggleMarketing); elements['apollo-research-toggle'].addEventListener('click', toggleApolloResearch); elements['email-sending-toggle'].addEventListener('click', toggleEmailSending);
+elements['generate-draft'].addEventListener('click', generateDraft); elements['email-subject'].addEventListener('input', updateEmailPreview); elements['email-body'].addEventListener('input', updateEmailPreview); elements['sync-feishu'].addEventListener('click', syncFeishu); elements['relay-settings-form'].addEventListener('submit', saveRelaySettings); elements['mimo-settings-form'].addEventListener('submit', saveMiMoSettings); elements['password-settings-form'].addEventListener('submit', savePassword); elements['logout-button'].addEventListener('click', logout); elements['daily-company-form'].addEventListener('submit', saveMarketingSettings); elements['marketing-toggle'].addEventListener('click', toggleMarketing); elements['apollo-research-toggle'].addEventListener('click', toggleApolloResearch); elements['email-sending-toggle'].addEventListener('click', toggleEmailSending);
 elements['mailbox-settings-form'].addEventListener('submit', saveMailboxSettings);
 elements['refresh-queue'].addEventListener('click', async () => { await loadQueue(); await loadDelivery(); });
 elements['refresh-delivery'].addEventListener('click', loadDelivery);
@@ -1372,7 +1467,7 @@ elements['screening-batch-select'].addEventListener('change', renderScreeningBat
 elements['refresh-inbox'].addEventListener('click', loadInbox);
 elements['poll-inbox'].addEventListener('click', pollInbox);
 elements['inbox-classification-filter'].addEventListener('change', loadInbox);
-elements['check-integrations'].addEventListener('click', async () => { try { await checkHealth(); await loadRelaySettings(); await loadMailboxSettings(); await loadMarketingSettings(); await loadDelivery(); await loadInbox(); toast('连接状态已更新', 'success'); } catch (error) { toast(error.message, 'error'); } });
+elements['check-integrations'].addEventListener('click', async () => { try { await checkHealth(); await loadRelaySettings(); await loadMiMoSettings(); await loadMailboxSettings(); await loadMarketingSettings(); await loadDelivery(); await loadInbox(); toast('连接状态已更新', 'success'); } catch (error) { toast(error.message, 'error'); } });
 window.addEventListener('hashchange', () => goTo(location.hash.replace('#', ''), { updateHash: false }));
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;

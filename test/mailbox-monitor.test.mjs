@@ -4,10 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { InboxStore } from '../src/lib/inbox-store.mjs';
-import { MailboxMonitor } from '../src/services/mailbox-monitor.mjs';
+import { extractNewestReply, MailboxMonitor } from '../src/services/mailbox-monitor.mjs';
 
 function emailSource({ from, messageId, inReplyTo = '', subject, body }) {
-  return Buffer.from([
+  const headers = [
     `From: ${from}`,
     'To: marketing@kulon.com',
     `Date: Fri, 05 Sep 2026 09:00:00 +0800`,
@@ -15,9 +15,60 @@ function emailSource({ from, messageId, inReplyTo = '', subject, body }) {
     inReplyTo ? `In-Reply-To: ${inReplyTo}` : '',
     `Subject: ${subject}`,
     'Content-Type: text/plain; charset=utf-8',
-    '', body,
-  ].filter(Boolean).join('\r\n'));
+  ].filter(Boolean);
+  return Buffer.from([...headers, '', body].join('\r\n'));
 }
+
+test('newest reply extraction excludes quoted outbound content', () => {
+  assert.equal(extractNewestReply([
+    'Thanks, received.',
+    '',
+    'On Thu, Sep 4, 2026 at 10:00 AM Sales <sales@example.com> wrote:',
+    '> Please quote 100 pcs HDR-60-24.',
+  ].join('\n')), 'Thanks, received.');
+  assert.equal(extractNewestReply([
+    'Please send the catalog.',
+    '',
+    '-----Original Message-----',
+    'From: Sales <sales@example.com>',
+    'Subject: MEAN WELL quotation',
+  ].join('\n')), 'Please send the catalog.');
+});
+
+test('fixed mailbox rules take priority over MiMo', async () => {
+  let aiCalls = 0;
+  const monitor = new MailboxMonitor({
+    mimo: {
+      configured: true,
+      async classifyInboundEmail() { aiCalls += 1; throw new Error('should not run'); },
+    },
+  });
+  const headers = new Map([['auto-submitted', 'auto-replied']]);
+  const automatic = await monitor.classify({ subject: 'Re: products', text: 'Back next week', headers }, 'buyer@example.com', null);
+  const bounce = await monitor.classify({ subject: 'Mail delivery failed', text: '', headers: new Map() }, 'postmaster@example.com', null);
+  const optOut = await monitor.classify({ subject: 'Re: products', text: 'Please stop emailing me.', headers: new Map() }, 'buyer@example.com', null);
+  assert.equal(automatic.classification, 'auto_reply');
+  assert.equal(bounce.classification, 'bounce');
+  assert.equal(optOut.classification, 'opt_out');
+  assert.equal(aiCalls, 0);
+});
+
+test('mailbox classification falls back conservatively when MiMo fails', async () => {
+  const monitor = new MailboxMonitor({
+    mimo: {
+      configured: true,
+      async classifyInboundEmail() { throw new Error('temporary MiMo failure'); },
+    },
+  });
+  const result = await monitor.classify(
+    { subject: 'Re: products', text: 'Thanks.', headers: new Map() },
+    'buyer@example.com',
+    { job: { companyName: 'Example' } },
+  );
+  assert.equal(result.classification, 'ordinary_reply');
+  assert.equal(result.source, 'fallback');
+  assert.match(result.error, /temporary MiMo failure/);
+});
 
 test('mailbox monitor matches human replies, suppresses follow-ups, and ignores auto replies', async (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kulon-mailbox-monitor-'));
@@ -67,13 +118,60 @@ test('mailbox monitor matches human replies, suppresses follow-ups, and ignores 
   const result = await monitor.poll();
 
   assert.deepEqual(result, {
-    checked: 2, created: 2, inquiries: 1, autoReplies: 1, bounces: 0, unmatched: 0, synced: 1, failed: 0,
+    checked: 2, created: 2, inquiries: 1, potentialInterests: 0, ordinaryReplies: 0,
+    optOuts: 0, autoReplies: 1, bounces: 0, unmatched: 0, aiClassified: 0,
+    reclassified: 0, synced: 1, failed: 0,
   });
   assert.equal(calls.filter((call) => call[0] === 'suppress').length, 1);
   assert.equal(calls.filter((call) => call[0] === 'event').length, 1);
   assert.equal(calls.filter((call) => call[0] === 'feishu').length, 1);
   assert.equal(inbox.getDashboard().summary.inquiries, 1);
   assert.equal(inbox.getState('marketing@kulon.com').lastUid, 11);
+});
+
+test('mailbox monitor uses MiMo for human replies and does not treat thanks as an inquiry', async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kulon-mailbox-mimo-'));
+  const inbox = new InboxStore({ databasePath: path.join(directory, 'inbox.sqlite') });
+  t.after(() => { inbox.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+  const messages = [
+    { uid: 1, source: emailSource({ from: 'Buyer <buyer@example.com>', messageId: '<thanks>', inReplyTo: '<sent-1>', subject: 'Re: MEAN WELL', body: 'Thanks.' }) },
+    { uid: 2, source: emailSource({ from: 'Buyer <buyer@example.com>', messageId: '<quote>', inReplyTo: '<sent-1>', subject: 'Re: MEAN WELL', body: 'Please quote 100 pcs HDR-60-24.' }) },
+  ];
+  const imap = {
+    mailbox: { exists: 2, uidNext: 3, uidValidity: 8n },
+    async connect() {}, async mailboxOpen() { return this.mailbox; }, async search() { return [1, 2]; },
+    async *fetch() { for (const message of messages) yield message; }, async logout() {},
+  };
+  const job = { id: 'job-1', customerId: 'customer-1', companyName: 'Example', contactName: 'Buyer', feishuRecordId: 'rec-1', subject: 'MEAN WELL products' };
+  const marketing = {
+    findSentJobForInbound: () => ({ job, method: 'reply_header' }), suppress() {}, addEvent() {},
+  };
+  const mimo = {
+    configured: true,
+    async classifyInboundEmail({ newestText }) {
+      const inquiry = newestText.includes('100 pcs');
+      return {
+        classification: inquiry ? 'inquiry' : 'ordinary_reply', confidence: 0.98,
+        reason: inquiry ? '客户要求报价。' : '只是礼貌致谢。', summary: inquiry ? 'HDR-60-24 100件询价' : '',
+        details: { language: 'English', purchaseSignals: inquiry ? ['HDR-60-24', '100 pcs', 'quotation'] : [] },
+        source: 'mimo', model: 'mimo-v2.5', error: '',
+      };
+    },
+  };
+  const config = { mailbox: {
+    enabled: true, host: 'imap.qiye.aliyun.com', port: 993, secure: true,
+    username: 'marketing@kulon.com', password: 'secret', folder: 'INBOX', initialLookbackDays: 30, maxMessagesPerPoll: 200,
+  } };
+  const monitor = new MailboxMonitor({ config, inbox, marketing, feishu: { updateInboundReply: async () => {} }, mimo, imapFactory: () => imap });
+  const result = await monitor.poll();
+  assert.equal(result.inquiries, 1);
+  assert.equal(result.ordinaryReplies, 1);
+  assert.equal(result.aiClassified, 2);
+  const dashboard = inbox.getDashboard();
+  assert.equal(dashboard.summary.inquiries, 1);
+  assert.equal(dashboard.summary.ordinaryReplies, 1);
+  assert.equal(dashboard.summary.aiClassified, 2);
+  assert.equal(dashboard.items.find((item) => item.messageId === '<thanks>').classificationReason, '只是礼貌致谢。');
 });
 
 test('mailbox connection can be tested before monitoring is enabled', async () => {

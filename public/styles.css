@@ -325,7 +325,7 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
 .inbox-panel + .inbox-panel { margin-top: 14px; }
 .inbox-priority-panel { border-top: 3px solid var(--green); }
 .inbox-secondary-panel { border-top: 3px solid #c8ced8; }
-.inbox-summary { grid-template-columns: repeat(5,minmax(0,1fr)); margin-bottom: 14px; }
+.inbox-summary { grid-template-columns: repeat(4,minmax(0,1fr)); margin-bottom: 14px; }
 .inbox-section-heading { align-items: end; }
 .inbox-section-heading h2 { margin-bottom: 3px; }
 .inbox-section-heading p:not(.eyebrow) { margin: 0; color: var(--muted); font-size: 9px; }
@@ -350,11 +350,15 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
 .inbox-message-body { padding: 14px; background: #fff; }
 .inbox-message-facts { display: flex; flex-wrap: wrap; gap: 10px 22px; margin-bottom: 12px; color: var(--muted); font-size: 9px; }
 .inbox-message-facts strong { margin-left: 5px; color: var(--ink-soft); }
+.inbox-ai-analysis { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 5px 12px; margin-bottom: 12px; padding: 11px 13px; color: var(--ink-soft); background: #f4f8f6; border-left: 3px solid var(--green); font-size: 10px; }
+.inbox-ai-analysis strong { color: var(--green); }
+.inbox-ai-analysis p { min-width: 0; margin: 0; overflow-wrap: anywhere; line-height: 1.55; }
 .inbox-message-body pre { max-height: 420px; margin: 0; padding: 13px; overflow: auto; color: var(--ink-soft); background: var(--surface-soft); border: 1px solid var(--line); border-radius: 4px; font: 10px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .inbox-html-preview { position: relative; min-height: 480px; overflow: hidden; background: #fff; border: 1px solid var(--line); border-radius: 4px; }
 .inbox-html-frame { display: block; width: 100%; min-height: 480px; border: 0; background: #fff; }
 .inbox-html-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); background: var(--surface-soft); font-size: 10px; z-index: 1; }
 .mailbox-settings-panel { border-left: 3px solid var(--blue); }
+.mimo-settings-panel { border-left: 3px solid #ff6900; }
 .delivery-section-heading { display: grid; grid-template-columns: minmax(135px,.3fr) minmax(0,1fr); align-items: end; gap: 12px; }
 .screening-batch-summary { min-width: 0; padding: 0; }
 .screening-batch-title { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
@@ -623,7 +627,7 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
   .inbox-panel { padding: 15px; }
   .inbox-filter-bar { align-items: stretch; flex-direction: column; }
   .inbox-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .inbox-summary > div:first-child { grid-column: 1 / -1; }
+  .inbox-ai-analysis { grid-template-columns: 1fr; }
   .inbox-section-heading { align-items: stretch; flex-direction: column; }
   .inbox-tools { width: 100%; }
   .inbox-tools select { min-width: 0; flex: 1; }

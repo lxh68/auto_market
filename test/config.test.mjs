@@ -21,6 +21,8 @@ test('relay configuration defaults to chat completions', () => {
       MAILBOX_MONITORING_ENABLED: 'true',
       MAILBOX_IMAP_USERNAME: 'marketing@kulon.com',
       MAILBOX_IMAP_PASSWORD: 'client-authorization-code',
+      MIMO_INBOX_CLASSIFICATION_ENABLED: 'true',
+      MIMO_API_KEY: 'mimo-key',
     },
   });
 
@@ -36,6 +38,8 @@ test('relay configuration defaults to chat completions', () => {
   assert.equal(getCapabilityStatus(config).automation, true);
   assert.equal(getCapabilityStatus(config).sending, true);
   assert.equal(getCapabilityStatus(config).mailbox, true);
+  assert.equal(getCapabilityStatus(config).inboxAi, true);
+  assert.equal(config.mimo.model, 'mimo-v2.5');
   assert.equal(config.marketing.dailySendLimit, 300);
 });
 

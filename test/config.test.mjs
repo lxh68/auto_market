@@ -39,7 +39,8 @@ test('relay configuration defaults to chat completions', () => {
   assert.equal(getCapabilityStatus(config).sending, true);
   assert.equal(getCapabilityStatus(config).mailbox, true);
   assert.equal(getCapabilityStatus(config).inboxAi, true);
-  assert.equal(config.mimo.model, 'mimo-v2.5');
+  assert.equal(config.mimo.model, 'mimo-v2.5-pro');
+  assert.equal(config.mimo.baseUrl, 'https://token-plan-cn.xiaomimimo.com/v1');
   assert.equal(config.marketing.dailySendLimit, 300);
 });
 

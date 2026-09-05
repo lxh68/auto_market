@@ -5,13 +5,13 @@ import { MiMoClient } from '../src/lib/mimo-client.mjs';
 test('MiMo client sends a non-thinking structured classification request', async () => {
   const calls = [];
   const client = new MiMoClient({
-    enabled: true, baseUrl: 'https://api.xiaomimimo.com/v1', apiKey: 'mimo-secret',
-    model: 'mimo-v2.5', timeoutMs: 45_000,
+    enabled: true, baseUrl: 'https://token-plan-cn.xiaomimimo.com/v1', apiKey: 'mimo-secret',
+    model: 'mimo-v2.5-pro', timeoutMs: 45_000,
   }, {
     fetchImpl: async (url, options) => {
       calls.push({ url, options, body: JSON.parse(options.body) });
       return new Response(JSON.stringify({
-        model: 'mimo-v2.5',
+        model: 'mimo-v2.5-pro',
         choices: [{ message: { content: JSON.stringify({
           category: 'inquiry', confidence: 0.97, reason: '客户要求100件产品报价。',
           summary: 'HDR-60-24 100件询价', language: 'English',
@@ -28,17 +28,18 @@ test('MiMo client sends a non-thinking structured classification request', async
   assert.equal(result.classification, 'inquiry');
   assert.equal(result.confidence, 0.97);
   assert.equal(result.source, 'mimo');
-  assert.equal(calls[0].url, 'https://api.xiaomimimo.com/v1/chat/completions');
+  assert.equal(calls[0].url, 'https://token-plan-cn.xiaomimimo.com/v1/chat/completions');
   assert.equal(calls[0].options.headers['api-key'], 'mimo-secret');
   assert.equal(calls[0].body.thinking.type, 'disabled');
   assert.equal(calls[0].body.response_format.type, 'json_object');
   assert.equal(calls[0].body.messages[1].content.includes('buyer@example.com'), false);
+  assert.match(calls[0].body.messages[0].content, /changed\/deactivated email address/);
 });
 
 test('MiMo client retries without response_format when the endpoint rejects it', async () => {
   const bodies = [];
   const client = new MiMoClient({
-    enabled: true, baseUrl: 'https://api.xiaomimimo.com/v1', apiKey: 'key', model: 'mimo-v2.5',
+    enabled: true, baseUrl: 'https://token-plan-cn.xiaomimimo.com/v1', apiKey: 'key', model: 'mimo-v2.5-pro',
   }, {
     fetchImpl: async (_url, options) => {
       bodies.push(JSON.parse(options.body));
@@ -55,7 +56,7 @@ test('MiMo client retries without response_format when the endpoint rejects it',
 test('MiMo connection test lists the configured model without exposing the key', async () => {
   let headers;
   const client = new MiMoClient({
-    enabled: true, baseUrl: 'https://api.xiaomimimo.com/v1', apiKey: 'private-key', model: 'mimo-v2.5',
+    enabled: true, baseUrl: 'https://token-plan-cn.xiaomimimo.com/v1', apiKey: 'private-key', model: 'mimo-v2.5-pro',
   }, {
     fetchImpl: async (_url, options) => {
       headers = options.headers;
@@ -63,7 +64,7 @@ test('MiMo connection test lists the configured model without exposing the key',
     },
   });
   assert.deepEqual(await client.testConnection(), {
-    ok: true, model: 'mimo-v2.5', modelAvailable: true,
+    ok: true, model: 'mimo-v2.5-pro', modelAvailable: true,
     availableModels: ['mimo-v2.5', 'mimo-v2.5-pro'],
   });
   assert.deepEqual(headers, { 'api-key': 'private-key' });

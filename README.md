@@ -203,12 +203,12 @@ Brevo 通过 Bearer Token 调用回调接口。重复事件会按消息、事件
 
 首次检查最多读取最近 30 天、200 封邮件；后续按 IMAP UID 增量读取。收件正文最多保存 20,000 字符，HTML 经过清洗后仅用于隔离预览，不执行邮件脚本。用于分类时只向 MiMo 发送最新回复正文（最多 6,000 字符）、主题和有限的营销匹配上下文，不发送收件邮箱地址。关闭监控不会删除历史记录。
 
-收件箱智能分类使用独立的小米 MiMo 配置。推荐使用成本较低的 `mimo-v2.5`；官方接口兼容 OpenAI Chat Completions：
+收件箱智能分类使用独立的小米 MiMo 配置。当前使用中国区 Token Plan 接口和 `mimo-v2.5-pro`；接口兼容 OpenAI Chat Completions：
 
 ```dotenv
 MIMO_INBOX_CLASSIFICATION_ENABLED=false
-MIMO_BASE_URL=https://api.xiaomimimo.com/v1
-MIMO_MODEL=mimo-v2.5
+MIMO_BASE_URL=https://token-plan-cn.xiaomimimo.com/v1
+MIMO_MODEL=mimo-v2.5-pro
 MIMO_API_KEY=
 ```
 

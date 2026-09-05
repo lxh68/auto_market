@@ -78,7 +78,7 @@ function deterministicClassification(parsed, fromEmail, matched) {
     confidence: 1, reason: '邮件头或主题表明这是自动回复。', summary: '',
   });
   const optOut = /\b(unsubscribe|remove me|stop (?:emailing|contacting)|do not contact|not interested|no interest)\b|退订|取消订阅|不要再(?:发|联系)|停止(?:发送|联系)|没(?:有)?兴趣/i.test(`${subject}\n${body}`);
-  if (optOut) return classificationResult('opt_out', {
+  if (optOut && matched) return classificationResult('opt_out', {
     confidence: 0.99, reason: '发件人明确拒绝、退订或要求停止联系。', summary: '客户要求停止联系。',
   });
 

@@ -312,8 +312,8 @@ function renderRelaySettings(settings) {
 function renderMiMoSettings(settings) {
   if (!settings || !elements['mimo-base-url']) return;
   state.mimoSettings = settings;
-  elements['mimo-base-url'].value = settings.baseUrl || 'https://api.xiaomimimo.com/v1';
-  elements['mimo-model'].value = settings.model || 'mimo-v2.5';
+  elements['mimo-base-url'].value = settings.baseUrl || 'https://token-plan-cn.xiaomimimo.com/v1';
+  elements['mimo-model'].value = settings.model || 'mimo-v2.5-pro';
   elements['mimo-enabled'].checked = settings.enabled === true;
   elements['mimo-api-key'].value = '';
   elements['mimo-api-key'].placeholder = settings.apiKeyConfigured
@@ -1289,7 +1289,7 @@ function renderInbox() {
     const matched = document.createElement('span'); matched.textContent = '营销匹配'; const matchedValue = document.createElement('strong'); matchedValue.textContent = item.matched ? '已匹配' : '未匹配'; matched.append(matchedValue);
     const method = document.createElement('span'); method.textContent = '匹配方式'; const methodValue = document.createElement('strong'); methodValue.textContent = item.matchMethod === 'reply_header' ? '邮件回复链' : item.matchMethod === 'sender_email' ? '发件邮箱' : '-'; method.append(methodValue);
     const feishu = document.createElement('span'); feishu.textContent = '飞书回填'; const feishuValue = document.createElement('strong'); feishuValue.textContent = item.feishuSyncStatus === 'synced' ? '已同步' : item.feishuSyncStatus === 'failed' ? '同步失败' : item.feishuRecordId ? '待同步' : '无匹配记录'; feishu.append(feishuValue);
-    const source = document.createElement('span'); source.textContent = '判断来源'; const sourceValue = document.createElement('strong'); sourceValue.textContent = item.classificationSource === 'mimo' ? `小米 MiMo · ${item.classifierModel || 'mimo-v2.5'}` : item.classificationSource === 'rule' ? '固定规则' : '保守规则降级'; source.append(sourceValue);
+    const source = document.createElement('span'); source.textContent = '判断来源'; const sourceValue = document.createElement('strong'); sourceValue.textContent = item.classificationSource === 'mimo' ? `小米 MiMo · ${item.classifierModel || 'mimo-v2.5-pro'}` : item.classificationSource === 'rule' ? '固定规则' : '保守规则降级'; source.append(sourceValue);
     const confidence = document.createElement('span'); confidence.textContent = '置信度'; const confidenceValue = document.createElement('strong'); confidenceValue.textContent = item.classificationConfidence ? `${Math.round(Number(item.classificationConfidence) * 100)}%` : '-'; confidence.append(confidenceValue);
     facts.append(matched, method, source, confidence, feishu);
     const analysis = document.createElement('div'); analysis.className = 'inbox-ai-analysis';

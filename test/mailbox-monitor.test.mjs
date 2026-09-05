@@ -46,11 +46,39 @@ test('fixed mailbox rules take priority over MiMo', async () => {
   const headers = new Map([['auto-submitted', 'auto-replied']]);
   const automatic = await monitor.classify({ subject: 'Re: products', text: 'Back next week', headers }, 'buyer@example.com', null);
   const bounce = await monitor.classify({ subject: 'Mail delivery failed', text: '', headers: new Map() }, 'postmaster@example.com', null);
-  const optOut = await monitor.classify({ subject: 'Re: products', text: 'Please stop emailing me.', headers: new Map() }, 'buyer@example.com', null);
+  const optOut = await monitor.classify(
+    { subject: 'Re: products', text: 'Please stop emailing me.', headers: new Map() },
+    'buyer@example.com',
+    { job: { companyName: 'Example' } },
+  );
   assert.equal(automatic.classification, 'auto_reply');
   assert.equal(bounce.classification, 'bounce');
   assert.equal(optOut.classification, 'opt_out');
   assert.equal(aiCalls, 0);
+});
+
+test('unsubscribe text in an unmatched newsletter is left to MiMo', async () => {
+  let aiCalls = 0;
+  const monitor = new MailboxMonitor({
+    mimo: {
+      configured: true,
+      async classifyInboundEmail() {
+        aiCalls += 1;
+        return {
+          classification: 'unrelated', confidence: 0.99, reason: '这是营销通讯。',
+          summary: '', details: {}, source: 'mimo', model: 'mimo-v2.5-pro', error: '',
+        };
+      },
+    },
+  });
+  const result = await monitor.classify(
+    { subject: 'Product newsletter', text: 'Latest news\nUnsubscribe', headers: new Map() },
+    'newsletter@example.com',
+    null,
+  );
+  assert.equal(result.classification, 'unrelated');
+  assert.equal(result.source, 'mimo');
+  assert.equal(aiCalls, 1);
 });
 
 test('mailbox classification falls back conservatively when MiMo fails', async () => {

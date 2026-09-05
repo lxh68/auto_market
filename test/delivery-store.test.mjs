@@ -203,3 +203,30 @@ test('opened recipient candidates count engagement and exclude stopped email add
   assert.equal(candidates[0].openCount, 2);
   assert.equal(candidates[0].lastOpenAt, '2026-08-26T09:00:00.000Z');
 });
+
+test('delivery dashboard reports and sorts repeated opens and clicks across the full result set', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kulon-delivery-ranking-'));
+  const store = new DeliveryStore({ databasePath: path.join(directory, 'delivery.sqlite') });
+  t.after(() => { store.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+
+  store.ingest([
+    { event: 'sent', email: 'one@example.com', 'message-id': 'one', timestamp: '2026-09-03T01:00:00.000Z' },
+    { event: 'opened', email: 'one@example.com', 'message-id': 'one', timestamp: '2026-09-03T01:01:00.000Z' },
+    { event: 'sent', email: 'three@example.com', 'message-id': 'three', timestamp: '2026-09-03T02:00:00.000Z' },
+    { event: 'opened', email: 'three@example.com', 'message-id': 'three', timestamp: '2026-09-03T02:01:00.000Z' },
+    { event: 'opened', email: 'three@example.com', 'message-id': 'three', timestamp: '2026-09-03T02:02:00.000Z' },
+    { event: 'opened', email: 'three@example.com', 'message-id': 'three', timestamp: '2026-09-03T02:03:00.000Z' },
+    { event: 'click', email: 'three@example.com', 'message-id': 'three', timestamp: '2026-09-03T02:04:00.000Z', link: 'https://example.com/one' },
+    { event: 'sent', email: 'clicker@example.com', 'message-id': 'clicker', timestamp: '2026-09-03T03:00:00.000Z' },
+    { event: 'click', email: 'clicker@example.com', 'message-id': 'clicker', timestamp: '2026-09-03T03:01:00.000Z', link: 'https://example.com/one' },
+    { event: 'click', email: 'clicker@example.com', 'message-id': 'clicker', timestamp: '2026-09-03T03:02:00.000Z', link: 'https://example.com/two' },
+  ]);
+
+  const opens = store.getDashboard({ sort: 'opens_desc', limit: 2 });
+  assert.deepEqual(opens.items.map((item) => item.messageId), ['three', 'one']);
+  assert.deepEqual(opens.items.map((item) => [item.openCount, item.clickCount]), [[3, 1], [1, 0]]);
+
+  const clicks = store.getDashboard({ sort: 'clicks_desc' });
+  assert.deepEqual(clicks.items.map((item) => item.messageId), ['clicker', 'three', 'one']);
+  assert.deepEqual(clicks.items.map((item) => item.clickCount), [2, 1, 0]);
+});

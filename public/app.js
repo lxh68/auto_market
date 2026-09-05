@@ -91,7 +91,7 @@ const ids = [
   'page-breadcrumb','global-search','logout-button','nav-customer-count','metric-customers','metric-customer-note','metric-researched-total','metric-marketed-total','metric-candidates','metric-marketed','metric-review','metric-sent','metric-pending','metric-excluded','process-customers','process-ai','process-review','process-results','priority-list','system-status-list','start-pilot','pending-list','pending-summary','excluded-list','excluded-summary',
   'reload-customers','customer-search','customer-scope-filter','customer-owner-filter','customer-country-filter','customer-industry-filter','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
   'review-model','review-empty','review-workspace','review-customer-name','review-customer-facts','contact-select','generate-draft','research-option','research-website','draft-loading','draft-result','qualification-badge','qualification-title','qualification-reason','profile-facts','customer-profile','recommended-products','draft-warnings','model-name','email-subject','email-body','preview-subject','preview-message','signature-team-name','signature-email','signature-website','sync-status','sync-feishu',
-  'queue-pending','queue-approved','queue-sent','queue-list','refresh-queue','nav-delivery-count','delivery-today','delivery-total','delivery-delivered','delivery-opened','delivery-clicked','delivery-failed','delivery-webhook-state','delivery-campaign-filter','delivery-period-filter','delivery-period-label','delivery-period-emails','delivery-period-companies','delivery-period-window','delivery-status-filter','delivery-slot-list','delivery-empty','refresh-delivery','toggle-delivery-slots','toggle-delivery-slots-label','second-touch-state','second-touch-eligible','second-touch-queued','second-touch-sent','second-touch-remaining','screening-batch-select','screening-researched','screening-qualified','screening-excluded','screening-pending','screening-contacts-found','screening-contacts-created','screening-queued-companies','screening-queued-emails','integration-list','check-integrations','password-settings-form','current-password','new-password','confirm-password','password-settings-status','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','apollo-research-toggle','apollo-research-toggle-label','apollo-research-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','companies-researched-total','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
+  'queue-pending','queue-approved','queue-sent','queue-list','refresh-queue','nav-delivery-count','delivery-today','delivery-total','delivery-delivered','delivery-opened','delivery-clicked','delivery-failed','delivery-webhook-state','delivery-campaign-filter','delivery-period-filter','delivery-period-label','delivery-period-emails','delivery-period-companies','delivery-period-window','delivery-status-filter','delivery-sort','delivery-list-eyebrow','delivery-list-title','delivery-list-note','delivery-slot-list','delivery-empty','refresh-delivery','toggle-delivery-slots','toggle-delivery-slots-label','second-touch-state','second-touch-eligible','second-touch-queued','second-touch-sent','second-touch-remaining','screening-batch-select','screening-researched','screening-qualified','screening-excluded','screening-pending','screening-contacts-found','screening-contacts-created','screening-queued-companies','screening-queued-emails','integration-list','check-integrations','password-settings-form','current-password','new-password','confirm-password','password-settings-status','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','apollo-research-toggle','apollo-research-toggle-label','apollo-research-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','companies-researched-total','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
   'customer-drawer','drawer-code','drawer-name','drawer-website','drawer-facts','drawer-contacts','drawer-generate',
   'email-detail-drawer','email-detail-subject','email-detail-status','email-detail-company','email-detail-recipient','email-detail-time','email-detail-message-id','email-detail-frame','email-detail-empty','toast',
 ];
@@ -837,6 +837,7 @@ function deliveryExpansionState() {
     elements['delivery-campaign-filter'].value,
     elements['delivery-period-filter'].value,
     elements['delivery-status-filter'].value,
+    elements['delivery-sort'].value,
   ].join('|');
   if (!state.deliveryExpansion.has(key)) {
     state.deliveryExpansion.set(key, {
@@ -872,7 +873,7 @@ function toggleAllDeliverySlots() {
   updateDeliveryExpandButton();
 }
 
-function makeDeliveryRecord(item, expansion) {
+function makeDeliveryRecord(item, expansion, { rank = 0, metric = '' } = {}) {
   const details = document.createElement('details'); details.className = 'delivery-record';
   const recordKey = item.messageKey || item.messageId || `${item.email}|${item.firstEventAt}`;
   details.dataset.recordKey = recordKey;
@@ -897,7 +898,11 @@ function makeDeliveryRecord(item, expansion) {
     ? `计划 ${formatEventTime(item.scheduledAt, { timeZone: item.timeZone || 'UTC' })} · ${text(item.timeZone, 'UTC')}`
     : '计划时间未记录';
   time.append(actualTime, plannedTime);
-  const count = document.createElement('span'); count.className = 'event-count'; count.textContent = `${item.events?.length || 0} 条`;
+  const count = document.createElement('span'); count.className = 'event-count';
+  const metricCount = metric === 'clicks' ? Number(item.clickCount || 0) : Number(item.openCount || 0);
+  const metricLabel = metric === 'clicks' ? '点击' : '打开';
+  count.textContent = `${rank ? `#${rank} · ` : ''}${metricLabel} ${metricCount} 次`;
+  count.title = `打开 ${Number(item.openCount || 0)} 次 · 点击 ${Number(item.clickCount || 0)} 次 · ${item.events?.length || 0} 条状态事件`;
   heading.append(identity, status, time, count);
   const timeline = document.createElement('div'); timeline.className = 'delivery-timeline';
   const actions = document.createElement('div'); actions.className = 'delivery-record-actions';
@@ -925,6 +930,8 @@ function makeDeliveryRecord(item, expansion) {
 
 function renderDeliverySlots(items) {
   const expansion = deliveryExpansionState();
+  const sort = elements['delivery-sort'].value;
+  const rankingMetric = sort === 'opens_desc' ? 'opens' : sort === 'clicks_desc' ? 'clicks' : '';
   const groups = new Map();
   for (const item of items) {
     const key = deliverySlotKey(item.sentAt || item.firstEventAt || item.lastEventAt);
@@ -932,7 +939,9 @@ function renderDeliverySlots(items) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);
   }
-  const slots = [...groups.entries()].sort((a, b) => b[0] - a[0]);
+  const slots = rankingMetric
+    ? [[`ranking:${sort}`, items]]
+    : [...groups.entries()].sort((a, b) => b[0] - a[0]);
   if (!expansion.initialized && slots.length) {
     expansion.openSlots.add(String(slots[0][0]));
     expansion.initialized = true;
@@ -952,17 +961,25 @@ function renderDeliverySlots(items) {
     });
     const heading = document.createElement('summary');
     const label = document.createElement('span'); label.className = 'delivery-slot-label';
-    const title = document.createElement('strong'); title.textContent = formatDeliverySlot(slotStart);
+    const title = document.createElement('strong');
+    title.textContent = rankingMetric
+      ? rankingMetric === 'opens' ? '联系人打开次数排行榜' : '联系人点击次数排行榜'
+      : formatDeliverySlot(slotStart);
     const companies = new Set(slotItems.map((item) => item.customerId || item.companyName || item.email));
     const meta = document.createElement('small'); meta.textContent = `${slotItems.length} 封 · ${companies.size} 家公司`;
     label.append(title, meta);
     const actualTimes = slotItems.map((item) => new Date(item.sentAt || item.firstEventAt || item.lastEventAt).getTime()).filter((value) => !Number.isNaN(value));
     const actual = document.createElement('time');
-    actual.textContent = actualTimes.length ? `${formatEventTime(Math.min(...actualTimes))} - ${formatEventTime(Math.max(...actualTimes))}` : '-';
+    actual.textContent = rankingMetric
+      ? `最高 ${rankingMetric === 'opens' ? Number(slotItems[0]?.openCount || 0) : Number(slotItems[0]?.clickCount || 0)} 次`
+      : actualTimes.length ? `${formatEventTime(Math.min(...actualTimes))} - ${formatEventTime(Math.max(...actualTimes))}` : '-';
     const arrow = document.createElement('span'); arrow.className = 'delivery-slot-arrow'; arrow.setAttribute('aria-hidden', 'true'); arrow.textContent = '⌄';
     heading.append(label, actual, arrow);
     const list = document.createElement('div'); list.className = 'delivery-slot-items';
-    list.append(...slotItems.map((item) => makeDeliveryRecord(item, expansion)));
+    list.append(...slotItems.map((item, itemIndex) => makeDeliveryRecord(item, expansion, {
+      rank: rankingMetric ? itemIndex + 1 : 0,
+      metric: rankingMetric,
+    })));
     slot.append(heading, list); return slot;
   }));
   updateDeliveryExpandButton();
@@ -1036,6 +1053,15 @@ function renderDelivery() {
 
   const filter = elements['delivery-status-filter'].value;
   const items = (state.delivery.items || []).filter((item) => filter === 'all' || item.status === filter);
+  const sort = elements['delivery-sort'].value;
+  const ranking = sort === 'opens_desc' || sort === 'clicks_desc';
+  elements['delivery-list-eyebrow'].textContent = ranking ? '互动排行' : '发送时段';
+  elements['delivery-list-title'].textContent = sort === 'opens_desc'
+    ? '打开次数从高到低'
+    : sort === 'clicks_desc' ? '点击次数从高到低' : '每 15 分钟一组';
+  elements['delivery-list-note'].textContent = ranking
+    ? '基于当前筛选范围内的 Brevo 事件'
+    : '按实际发送时间 · 北京时间';
   setHidden(elements['delivery-empty'], items.length > 0);
   renderDeliverySlots(items);
   renderDashboard();
@@ -1046,7 +1072,8 @@ async function loadDelivery() {
     const status = elements['delivery-status-filter'].value;
     const period = elements['delivery-period-filter'].value;
     const campaign = elements['delivery-campaign-filter'].value;
-    const query = new URLSearchParams({ limit: '500', period, campaign });
+    const sort = elements['delivery-sort'].value;
+    const query = new URLSearchParams({ limit: '500', period, campaign, sort });
     if (status !== 'all') query.set('status', status);
     if (state.demoMode) {
       const items = demoDelivery.items.filter((item) => campaign === 'all' || item.campaign === campaign);
@@ -1136,6 +1163,7 @@ elements['toggle-delivery-slots'].addEventListener('click', toggleAllDeliverySlo
 elements['delivery-campaign-filter'].addEventListener('change', loadDelivery);
 elements['delivery-period-filter'].addEventListener('change', loadDelivery);
 elements['delivery-status-filter'].addEventListener('change', loadDelivery);
+elements['delivery-sort'].addEventListener('change', loadDelivery);
 elements['screening-batch-select'].addEventListener('change', renderScreeningBatch);
 elements['check-integrations'].addEventListener('click', async () => { try { await checkHealth(); await loadRelaySettings(); await loadMarketingSettings(); await loadDelivery(); toast('连接状态已更新', 'success'); } catch (error) { toast(error.message, 'error'); } });
 window.addEventListener('hashchange', () => goTo(location.hash.replace('#', ''), { updateHash: false }));

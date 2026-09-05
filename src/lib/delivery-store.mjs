@@ -248,10 +248,15 @@ export class DeliveryStore {
     );
   }
 
-  getDashboard({ limit = 100, status = '', from = '', to = '', campaign = '' } = {}) {
+  getDashboard({ limit = 100, status = '', from = '', to = '', campaign = '', sort = 'sent_desc' } = {}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
     const validStatus = DELIVERY_STATUS[status] ? status : '';
     const selectedCampaign = clean(campaign);
+    const orderBy = {
+      sent_desc: 'first_event_at DESC, last_event_at DESC',
+      opens_desc: 'open_count DESC, click_count DESC, last_event_at DESC',
+      clicks_desc: 'click_count DESC, open_count DESC, last_event_at DESC',
+    }[clean(sort)] || 'first_event_at DESC, last_event_at DESC';
     const filters = [];
     const values = [];
     if (validStatus) {
@@ -272,8 +277,13 @@ export class DeliveryStore {
     }
     const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
     const messages = this.db.prepare(`
-      SELECT * FROM delivery_messages ${where}
-      ORDER BY first_event_at DESC, last_event_at DESC LIMIT ?
+      SELECT delivery_messages.*,
+        (SELECT COUNT(*) FROM delivery_events event
+          WHERE event.message_key = delivery_messages.message_key AND event.event_type = 'opened') AS open_count,
+        (SELECT COUNT(*) FROM delivery_events event
+          WHERE event.message_key = delivery_messages.message_key AND event.event_type = 'clicked') AS click_count
+      FROM delivery_messages ${where}
+      ORDER BY ${orderBy} LIMIT ?
     `).all(...values, safeLimit);
     const messageKeys = messages.map((message) => message.message_key);
     const eventsByMessage = new Map(messageKeys.map((key) => [key, []]));
@@ -310,6 +320,7 @@ export class DeliveryStore {
           subject: message.subject, status: message.status, statusLabel: meta.label, tone: meta.tone,
           stopped: Boolean(message.stopped), recordId: message.record_id, customerId: message.customer_id,
           campaign: message.campaign,
+          openCount: Number(message.open_count || 0), clickCount: Number(message.click_count || 0),
           firstEventAt: message.first_event_at, lastEventAt: message.last_event_at,
           failureReason: message.failure_reason, events: eventsByMessage.get(message.message_key) || [],
         };

@@ -332,6 +332,7 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
 .delivery-tools { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .delivery-section-heading .delivery-tools { grid-column: 1 / -1; grid-row: 2; margin-top: 3px; }
 .delivery-tools select { min-width: 130px; font-size: 10px; }
+#delivery-sort { min-width: 142px; }
 .delivery-period-summary { display: grid; grid-template-columns: 1.3fr repeat(2,minmax(110px,.55fr)) minmax(220px,1fr); margin-bottom: 12px; overflow: hidden; background: var(--line); border: 1px solid var(--line); border-radius: 5px; gap: 1px; }
 .delivery-period-summary > div { min-width: 0; padding: 11px 13px; background: var(--surface-soft); }
 .delivery-period-summary span, .delivery-period-summary strong { display: block; }
@@ -358,7 +359,7 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
 .connection-chip { min-height: 26px; display: inline-flex; align-items: center; padding: 3px 8px; border: 1px solid var(--line); border-radius: 3px; font-size: 9px; font-weight: 700; white-space: nowrap; }
 .connection-chip.ready { color: var(--green-dark); background: var(--green-soft); border-color: #d1e5da; }
 .connection-chip.waiting { color: var(--amber); background: var(--amber-soft); border-color: #ecddc3; }
-.delivery-record > summary { display: grid; grid-template-columns: minmax(260px,1fr) 110px 150px 56px; align-items: center; gap: 14px; }
+.delivery-record > summary { display: grid; grid-template-columns: minmax(260px,1fr) 110px 150px 94px; align-items: center; gap: 14px; }
 .delivery-record { border: 1px solid var(--line); border-top: 0; }
 .delivery-record:last-child { border-radius: 0 0 4px 4px; }
 .delivery-record > summary { min-height: 56px; padding: 10px 12px; cursor: pointer; list-style: none; }

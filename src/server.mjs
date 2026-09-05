@@ -368,6 +368,7 @@ async function handleApi(request, response, url) {
       limit: url.searchParams.get('limit'),
       status: url.searchParams.get('status'),
       campaign,
+      sort: url.searchParams.get('sort'),
       from: period.from,
       to: period.to,
     });

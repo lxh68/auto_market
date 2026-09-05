@@ -22,12 +22,16 @@ test('Brevo client sends tagged transactional email with reply-to identity', asy
   const result = await client.send({
     to: 'buyer@example.com', toName: 'Buyer', subject: 'Industrial power supplies',
     htmlContent: '<p>Hello</p>', customerId: 'customer-1', jobId: 'job-1',
+    campaign: 'second_touch_v1',
   });
   assert.equal(result.messageId, '<message@brevo>');
   assert.equal(request.body.sender.email, 'marketing@kulon.com');
   assert.equal(request.body.replyTo.email, 'marketing@kulon.com');
   assert.match(request.body.headers['X-Mailin-custom'], /customerId=customer-1/);
-  assert.deepEqual(request.body.tags, ['kulon-automation', 'customer_customer-1', 'job_job-1']);
+  assert.match(request.body.headers['X-Mailin-custom'], /campaign=second_touch_v1/);
+  assert.deepEqual(request.body.tags, [
+    'kulon-automation', 'customer_customer-1', 'job_job-1', 'campaign_second_touch_v1',
+  ]);
 });
 
 test('Brevo access check exposes an authorised account without returning account data', async () => {

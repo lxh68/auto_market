@@ -1313,6 +1313,7 @@ export class MarketingService {
           textContent: job.textContent,
           customerId: job.customerId,
           jobId: job.id,
+          campaign: job.campaign,
         });
         const sentAt = new Date();
         this.marketing.markSent(job.id, sent.messageId, sentAt.toISOString());
@@ -1325,6 +1326,7 @@ export class MarketingService {
               occurredAt: sentAt.toISOString(),
               recordId: job.feishuRecordId,
               customerId: job.customerId,
+              campaign: job.campaign,
             });
             this.marketing.addEvent(job.id, 'delivery_status_recorded');
           } catch (error) {

@@ -429,9 +429,14 @@ export class MarketingStore {
     };
   }
 
-  getSentSummary({ from = '', to = '' } = {}) {
+  getSentSummary({ from = '', to = '', campaign = '' } = {}) {
     const filters = ["status = 'sent'", "sent_at <> ''"];
     const values = [];
+    const selectedCampaign = clean(campaign);
+    if (selectedCampaign && selectedCampaign !== 'all') {
+      filters.push('campaign = ?');
+      values.push(selectedCampaign);
+    }
     if (clean(from)) {
       filters.push('sent_at >= ?');
       values.push(clean(from));

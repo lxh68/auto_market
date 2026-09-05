@@ -84,6 +84,7 @@ export function normalizeBrevoEvent(payload) {
   const custom = parseCustomData(payload['X-Mailin-custom'] || payload['x-mailin-custom']);
   const recordId = clean(custom.recordId || custom.record_id || custom.feishuRecordId || findTaggedValue(tags, 'record_'));
   const customerId = clean(custom.customerId || custom.customer_id || custom.fumengCustomerId || findTaggedValue(tags, 'customer_'));
+  const campaign = clean(custom.campaign || findTaggedValue(tags, 'campaign_'));
   const fallbackSeed = [email, subject, tags.join(','), occurredAt.slice(0, 16)].join('|');
   const messageKey = messageId || `unmatched:${crypto.createHash('sha256').update(fallbackSeed).digest('hex').slice(0, 24)}`;
   const eventKey = crypto.createHash('sha256')
@@ -92,7 +93,7 @@ export function normalizeBrevoEvent(payload) {
     eventKey, eventType, rawEvent, email, messageId, messageKey, subject, occurredAt,
     reason: clean(payload.reason || payload.error || payload.description),
     link: clean(payload.link || payload.url || payload.clickedUrl || payload.clicked_url),
-    tags, recordId, customerId,
+    tags, recordId, customerId, campaign,
     senderEmail: normalizeEmail(payload.sender_email || payload.sender),
     payload,
   };
@@ -139,11 +140,17 @@ export class DeliveryStore {
       CREATE TABLE IF NOT EXISTS delivery_messages (
         message_key TEXT PRIMARY KEY, message_id TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
         subject TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, stopped INTEGER NOT NULL DEFAULT 0,
-        record_id TEXT NOT NULL DEFAULT '', customer_id TEXT NOT NULL DEFAULT '', first_event_at TEXT NOT NULL,
+        record_id TEXT NOT NULL DEFAULT '', customer_id TEXT NOT NULL DEFAULT '', campaign TEXT NOT NULL DEFAULT '',
+        first_event_at TEXT NOT NULL,
         last_event_at TEXT NOT NULL, failure_reason TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS delivery_messages_status_idx ON delivery_messages(status, last_event_at);
     `);
+    const messageColumns = this.db.prepare('PRAGMA table_info(delivery_messages)').all();
+    if (!messageColumns.some((column) => column.name === 'campaign')) {
+      this.db.exec("ALTER TABLE delivery_messages ADD COLUMN campaign TEXT NOT NULL DEFAULT ''");
+    }
+    this.db.exec('CREATE INDEX IF NOT EXISTS delivery_messages_campaign_idx ON delivery_messages(campaign, first_event_at)');
     this.insertEvent = this.db.prepare(`
       INSERT OR IGNORE INTO delivery_events (
         event_key, message_key, message_id, event_type, raw_event, email, subject, occurred_at,
@@ -168,19 +175,30 @@ export class DeliveryStore {
         if (Number(result.changes) > 0) accepted.push(event); else duplicates += 1;
       }
       for (const messageKey of new Set(accepted.map((event) => event.messageKey))) this.rebuildMessage(messageKey);
+      const campaigns = new Map(normalized.filter((event) => event.campaign)
+        .map((event) => [event.messageKey, event.campaign]));
+      const updateCampaign = this.db.prepare(`
+        UPDATE delivery_messages SET campaign = ?, updated_at = ?
+        WHERE message_key = ? AND campaign = ''
+      `);
+      for (const [messageKey, campaign] of campaigns) {
+        const existing = this.db.prepare('SELECT 1 FROM delivery_messages WHERE message_key = ?').get(messageKey);
+        if (!existing) this.rebuildMessage(messageKey);
+        updateCampaign.run(campaign, new Date().toISOString(), messageKey);
+      }
       this.db.exec('COMMIT');
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
     return { received: incoming.length, accepted: accepted.length, ignored: incoming.length - normalized.length, duplicates };
   }
 
-  recordSent({ messageId, email, subject, occurredAt, recordId = '', customerId = '' } = {}) {
+  recordSent({ messageId, email, subject, occurredAt, recordId = '', customerId = '', campaign = '' } = {}) {
     return this.ingest({
       event: 'sent',
       email,
       subject,
       'message-id': messageId,
       timestamp: occurredAt,
-      'X-Mailin-custom': { recordId, customerId },
+      'X-Mailin-custom': { recordId, customerId, campaign },
     });
   }
 
@@ -194,6 +212,7 @@ export class DeliveryStore {
       'X-Mailin-custom': {
         recordId: job.feishuRecordId || job.recordId,
         customerId: job.customerId,
+        campaign: job.campaign,
       },
     }));
     return this.ingest(payloads);
@@ -207,40 +226,55 @@ export class DeliveryStore {
     const latestValue = (field) => [...events].reverse().find((event) => event[field])?.[field] || '';
     const { status, stopped } = eventStatus(events);
     const failureReason = [...events].reverse().find((event) => event.reason)?.reason || '';
+    const knownCampaign = clean(this.db.prepare(
+      'SELECT campaign FROM delivery_messages WHERE message_key = ?',
+    ).get(messageKey)?.campaign);
     this.db.prepare(`
       INSERT INTO delivery_messages (
-        message_key, message_id, email, subject, status, stopped, record_id, customer_id,
+        message_key, message_id, email, subject, status, stopped, record_id, customer_id, campaign,
         first_event_at, last_event_at, failure_reason, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(message_key) DO UPDATE SET
         message_id = excluded.message_id, email = excluded.email, subject = excluded.subject,
         status = excluded.status, stopped = excluded.stopped, record_id = excluded.record_id,
-        customer_id = excluded.customer_id, first_event_at = excluded.first_event_at,
+        customer_id = excluded.customer_id,
+        campaign = CASE WHEN delivery_messages.campaign <> '' THEN delivery_messages.campaign ELSE excluded.campaign END,
+        first_event_at = excluded.first_event_at,
         last_event_at = excluded.last_event_at, failure_reason = excluded.failure_reason, updated_at = excluded.updated_at
     `).run(
       messageKey, latestValue('message_id'), latestValue('email'), latestValue('subject'), status, stopped ? 1 : 0,
-      latestValue('record_id'), latestValue('customer_id'), first.occurred_at, last.occurred_at,
+      latestValue('record_id'), latestValue('customer_id'), knownCampaign, first.occurred_at, last.occurred_at,
       failureReason, new Date().toISOString(),
     );
   }
 
-  getDashboard({ limit = 100, status = '', from = '', to = '' } = {}) {
+  getDashboard({ limit = 100, status = '', from = '', to = '', campaign = '' } = {}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
     const validStatus = DELIVERY_STATUS[status] ? status : '';
-    const periodFilters = [];
-    const periodValues = [];
+    const selectedCampaign = clean(campaign);
+    const filters = [];
+    const values = [];
+    if (validStatus) {
+      filters.push('status = ?');
+      values.push(validStatus);
+    }
+    if (selectedCampaign && selectedCampaign !== 'all') {
+      filters.push('campaign = ?');
+      values.push(selectedCampaign);
+    }
     if (String(from || '').trim()) {
-      periodFilters.push('first_event_at >= ?');
-      periodValues.push(String(from).trim());
+      filters.push('first_event_at >= ?');
+      values.push(String(from).trim());
     }
     if (String(to || '').trim()) {
-      periodFilters.push('first_event_at < ?');
-      periodValues.push(String(to).trim());
+      filters.push('first_event_at < ?');
+      values.push(String(to).trim());
     }
-    const periodWhere = periodFilters.length ? ` AND ${periodFilters.join(' AND ')}` : '';
-    const messages = validStatus
-      ? this.db.prepare(`SELECT * FROM delivery_messages WHERE status = ?${periodWhere} ORDER BY first_event_at DESC, last_event_at DESC LIMIT ?`).all(validStatus, ...periodValues, safeLimit)
-      : this.db.prepare(`SELECT * FROM delivery_messages WHERE 1 = 1${periodWhere} ORDER BY first_event_at DESC, last_event_at DESC LIMIT ?`).all(...periodValues, safeLimit);
+    const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
+    const messages = this.db.prepare(`
+      SELECT * FROM delivery_messages ${where}
+      ORDER BY first_event_at DESC, last_event_at DESC LIMIT ?
+    `).all(...values, safeLimit);
     const messageKeys = messages.map((message) => message.message_key);
     const eventsByMessage = new Map(messageKeys.map((key) => [key, []]));
     if (messageKeys.length) {
@@ -248,14 +282,21 @@ export class DeliveryStore {
       const events = this.db.prepare(`SELECT * FROM delivery_events WHERE message_key IN (${placeholders}) ORDER BY occurred_at DESC, received_at DESC`).all(...messageKeys);
       for (const event of events) eventsByMessage.get(event.message_key)?.push(mapEvent(event));
     }
-    const byStatus = Object.fromEntries(this.db.prepare('SELECT status, COUNT(*) AS count FROM delivery_messages GROUP BY status')
-      .all().map((row) => [row.status, Number(row.count)]));
-    const total = Number(this.db.prepare('SELECT COUNT(*) AS count FROM delivery_messages').get().count);
-    const eventTotal = Number(this.db.prepare('SELECT COUNT(*) AS count FROM delivery_events').get().count);
-    const stopped = Number(this.db.prepare('SELECT COUNT(*) AS count FROM delivery_messages WHERE stopped = 1').get().count);
+    const byStatus = Object.fromEntries(this.db.prepare(`
+      SELECT status, COUNT(*) AS count FROM delivery_messages ${where} GROUP BY status
+    `).all(...values).map((row) => [row.status, Number(row.count)]));
+    const total = Number(this.db.prepare(`SELECT COUNT(*) AS count FROM delivery_messages ${where}`).get(...values).count);
+    const eventTotal = Number(this.db.prepare(`
+      SELECT COUNT(*) AS count FROM delivery_events
+      WHERE message_key IN (SELECT message_key FROM delivery_messages ${where})
+    `).get(...values).count);
+    const stoppedWhere = filters.length ? `${where} AND stopped = 1` : 'WHERE stopped = 1';
+    const stopped = Number(this.db.prepare(`SELECT COUNT(*) AS count FROM delivery_messages ${stoppedWhere}`).get(...values).count);
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
-    const sentToday = Number(this.db.prepare('SELECT COUNT(*) AS count FROM delivery_messages WHERE first_event_at >= ?').get(startOfToday.toISOString()).count);
+    const todayWhere = filters.length ? `${where} AND first_event_at >= ?` : 'WHERE first_event_at >= ?';
+    const sentToday = Number(this.db.prepare(`SELECT COUNT(*) AS count FROM delivery_messages ${todayWhere}`)
+      .get(...values, startOfToday.toISOString()).count);
     const delivered = ['delivered', 'opened', 'clicked'].reduce((sum, key) => sum + (byStatus[key] || 0), 0);
     const opened = ['opened', 'clicked'].reduce((sum, key) => sum + (byStatus[key] || 0), 0);
     const failed = ['error', 'invalid_email', 'hard_bounce', 'blocked', 'spam', 'unsubscribed']
@@ -268,6 +309,7 @@ export class DeliveryStore {
           messageKey: message.message_key, messageId: message.message_id, email: message.email,
           subject: message.subject, status: message.status, statusLabel: meta.label, tone: meta.tone,
           stopped: Boolean(message.stopped), recordId: message.record_id, customerId: message.customer_id,
+          campaign: message.campaign,
           firstEventAt: message.first_event_at, lastEventAt: message.last_event_at,
           failureReason: message.failure_reason, events: eventsByMessage.get(message.message_key) || [],
         };

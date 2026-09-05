@@ -37,6 +37,10 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
       host: env.HOST || '127.0.0.1',
       port: Number(env.PORT || 8787),
     },
+    auth: {
+      passwordHash: env.WEB_LOGIN_PASSWORD_HASH || '',
+      sessionTtlMs: 7 * 24 * 60 * 60 * 1000,
+    },
     fumeng: {
       baseUrl: (env.FUMENG_BASE_URL || 'https://opengw.fumamx.com').replace(/\/$/, ''),
       appId: env.FUMENG_APP_ID || '',

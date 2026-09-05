@@ -50,7 +50,7 @@ export class BrevoClient {
     }
   }
 
-  async send({ to, toName = '', subject, htmlContent, textContent = '', customerId = '', jobId = '' }) {
+  async send({ to, toName = '', subject, htmlContent, textContent = '', customerId = '', jobId = '', campaign = '' }) {
     requireConfiguration({ BREVO_API_KEY: this.config.apiKey }, 'Brevo');
     if (!this.config.sendingEnabled) {
       throw new AppError('邮件发送开关尚未开启', { status: 409, code: 'SENDING_DISABLED' });
@@ -61,7 +61,9 @@ export class BrevoClient {
         code: 'VALIDATION_ERROR',
       });
     }
-    const custom = new URLSearchParams({ customerId: clean(customerId), jobId: clean(jobId) }).toString();
+    const custom = new URLSearchParams({
+      customerId: clean(customerId), jobId: clean(jobId), campaign: clean(campaign),
+    }).toString();
     const response = await this.fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
       headers: { accept: 'application/json', 'api-key': this.config.apiKey, 'content-type': 'application/json' },
@@ -73,7 +75,12 @@ export class BrevoClient {
         htmlContent,
         ...(textContent ? { textContent } : {}),
         headers: { 'X-Mailin-custom': custom },
-        tags: ['kulon-automation', customerId ? `customer_${customerId}` : '', jobId ? `job_${jobId}` : ''].filter(Boolean),
+        tags: [
+          'kulon-automation',
+          customerId ? `customer_${customerId}` : '',
+          jobId ? `job_${jobId}` : '',
+          campaign ? `campaign_${campaign}` : '',
+        ].filter(Boolean),
       }),
       signal: AbortSignal.timeout(45_000),
     });

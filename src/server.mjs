@@ -21,8 +21,10 @@ import { getMarketingSettings, updateMarketingSettings } from './lib/marketing-s
 import { isPrivateNetworkAddress } from './lib/network-access.mjs';
 import { loadPriceCatalog } from './lib/price-catalog.mjs';
 import { listProductImageModels } from './lib/product-images.mjs';
+import { WebAuth, isLoopbackAddress } from './lib/web-auth.mjs';
 
 const config = createConfig();
+const webAuth = new WebAuth(config);
 const priceCatalog = await loadPriceCatalog(config.pricing);
 const fumeng = new FumengClient(config.fumeng);
 const apollo = new ApolloClient(config.apollo);
@@ -52,6 +54,9 @@ const marketing = new MarketingService({
 });
 let dailyMarketingRun = null;
 const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
+const loginAttempts = new Map();
+const LOGIN_ATTEMPT_LIMIT = 5;
+const LOGIN_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -63,11 +68,12 @@ const MIME_TYPES = {
   '.jpeg': 'image/jpeg',
 };
 
-function sendJson(response, status, body) {
+function sendJson(response, status, body, headers = {}) {
   response.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
+    ...headers,
   });
   response.end(JSON.stringify(body));
 }
@@ -95,6 +101,49 @@ function tokenMatches(candidate, expected) {
   const left = Buffer.from(String(candidate));
   const right = Buffer.from(String(expected));
   return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+function requestAddress(request) {
+  return String(request.socket.remoteAddress || '').trim();
+}
+
+function requireWebSession(request) {
+  const session = webAuth.readSession(request.headers.cookie);
+  if (!session) {
+    throw new AppError('请先登录营销控制台', {
+      status: 401,
+      code: 'WEB_LOGIN_REQUIRED',
+    });
+  }
+  return session;
+}
+
+function loginRateKey(request) {
+  return requestAddress(request) || 'unknown';
+}
+
+function assertLoginRateAvailable(request) {
+  const key = loginRateKey(request);
+  const now = Date.now();
+  const attempts = (loginAttempts.get(key) || []).filter((time) => now - time < LOGIN_ATTEMPT_WINDOW_MS);
+  if (attempts.length >= LOGIN_ATTEMPT_LIMIT) {
+    throw new AppError('登录失败次数过多，请 15 分钟后再试', {
+      status: 429,
+      code: 'WEB_LOGIN_RATE_LIMITED',
+    });
+  }
+  loginAttempts.set(key, attempts);
+}
+
+function recordFailedLogin(request) {
+  const key = loginRateKey(request);
+  const attempts = loginAttempts.get(key) || [];
+  attempts.push(Date.now());
+  loginAttempts.set(key, attempts);
+}
+
+function clearFailedLogins(request) {
+  loginAttempts.delete(loginRateKey(request));
 }
 
 function requireAutomationAccess(request) {
@@ -170,6 +219,60 @@ function deliveryPeriod(period = 'today', now = new Date()) {
 }
 
 async function handleApi(request, response, url) {
+  if (request.method === 'GET' && url.pathname === '/api/auth/status') {
+    return sendJson(response, 200, {
+      configured: webAuth.configured,
+      authenticated: Boolean(webAuth.readSession(request.headers.cookie)),
+      setupAllowed: !webAuth.configured && isLoopbackAddress(requestAddress(request)),
+    });
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/auth/setup') {
+    if (!isLoopbackAddress(requestAddress(request))) {
+      throw new AppError('首次设置密码只能在运行服务的电脑上完成', {
+        status: 403,
+        code: 'WEB_AUTH_SETUP_LOCAL_ONLY',
+      });
+    }
+    const body = await readBody(request);
+    await webAuth.setupPassword(body.password);
+    const session = webAuth.issueSession();
+    return sendJson(response, 201, { ok: true, expiresAt: session.expiresAt }, { 'set-cookie': session.cookie });
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/auth/login') {
+    if (!webAuth.configured) {
+      throw new AppError('请先在运行服务的电脑上设置网页登录密码', {
+        status: 409,
+        code: 'WEB_AUTH_NOT_CONFIGURED',
+      });
+    }
+    assertLoginRateAvailable(request);
+    const body = await readBody(request);
+    if (!await webAuth.authenticate(body.password)) {
+      recordFailedLogin(request);
+      throw new AppError('登录密码不正确', {
+        status: 401,
+        code: 'WEB_AUTH_INVALID_CREDENTIALS',
+      });
+    }
+    clearFailedLogins(request);
+    const session = webAuth.issueSession();
+    return sendJson(response, 200, { ok: true, expiresAt: session.expiresAt }, { 'set-cookie': session.cookie });
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
+    return sendJson(response, 200, { ok: true }, { 'set-cookie': webAuth.clearSessionCookie() });
+  }
+
+  if (request.method === 'PUT' && url.pathname === '/api/auth/password') {
+    requireWebSession(request);
+    const body = await readBody(request);
+    await webAuth.changePassword(body.currentPassword, body.newPassword);
+    const session = webAuth.issueSession();
+    return sendJson(response, 200, { ok: true, expiresAt: session.expiresAt }, { 'set-cookie': session.cookie });
+  }
+
   if (request.method === 'GET' && url.pathname === '/api/health') {
     const dailyStats = marketingStore.getDailyMarketingStats();
     const productImageModels = listProductImageModels(config.emailAssets);
@@ -260,19 +363,21 @@ async function handleApi(request, response, url) {
 
   if (request.method === 'GET' && url.pathname === '/api/delivery') {
     const period = deliveryPeriod(url.searchParams.get('period') || 'today');
+    const campaign = url.searchParams.get('campaign') || 'all';
     const result = delivery.getDashboard({
       limit: url.searchParams.get('limit'),
       status: url.searchParams.get('status'),
+      campaign,
       from: period.from,
       to: period.to,
     });
-    const sentSummary = marketingStore.getSentSummary({ from: period.from, to: period.to });
+    const sentSummary = marketingStore.getSentSummary({ from: period.from, to: period.to, campaign });
     const items = result.items.map((item) => {
       const job = marketingStore.findJobByMessageId(item.messageId);
       return {
         ...item,
         jobId: job?.id || '',
-        campaign: job?.campaign || '',
+        campaign: job?.campaign || item.campaign || '',
         companyName: job?.companyName || '',
         contactName: job?.contactName || '',
         country: job?.country || '',
@@ -526,9 +631,26 @@ const server = http.createServer(async (request, response) => {
   try {
     const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
     if (url.pathname.startsWith('/api/')) {
+      const publicApi = url.pathname === '/api/health'
+        || url.pathname === '/api/auth/status'
+        || url.pathname === '/api/auth/setup'
+        || url.pathname === '/api/auth/login'
+        || url.pathname === '/api/auth/logout'
+        || url.pathname === '/api/webhooks/brevo'
+        || url.pathname.startsWith('/api/automation/');
+      if (!publicApi) requireWebSession(request);
       await handleApi(request, response, url);
     } else if (request.method === 'GET') {
-      await serveStatic(response, url.pathname);
+      const publicStatic = url.pathname === '/login.html'
+        || url.pathname === '/login.js'
+        || url.pathname === '/login.css'
+        || url.pathname === '/assets/kulon-logo.png';
+      if (!publicStatic && !webAuth.readSession(request.headers.cookie)) {
+        response.writeHead(302, { location: '/login.html', 'cache-control': 'no-store' });
+        response.end();
+      } else {
+        await serveStatic(response, url.pathname);
+      }
     } else {
       throw new AppError('请求方法不支持', { status: 405, code: 'METHOD_NOT_ALLOWED' });
     }

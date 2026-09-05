@@ -68,3 +68,14 @@ test('paused Apollo research remains configured but is unavailable to research w
   assert.equal(config.marketing.researchEnabled, false);
   assert.equal(config.marketing.researchPauseReason, 'apollo_credits_exhausted');
 });
+
+test('web authentication loads only the password hash and uses a seven day session', () => {
+  const config = createConfig({
+    envFile: '/file/that/does/not/exist',
+    processEnv: { WEB_LOGIN_PASSWORD_HASH: 'scrypt$fixture' },
+  });
+
+  assert.equal(config.auth.passwordHash, 'scrypt$fixture');
+  assert.equal(config.auth.sessionTtlMs, 7 * 24 * 60 * 60 * 1000);
+  assert.equal('password' in config.auth, false);
+});

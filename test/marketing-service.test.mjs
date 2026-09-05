@@ -166,7 +166,8 @@ test('send dispatcher rechecks Fumeng state, sends once, then records follow-up'
   const calls = [];
   const job = {
     id: 'job-1', customerId: 'customer-1', contactId: 'contact-1', email: 'buyer@example.com',
-    contactName: 'Buyer', subject: 'Power supplies', htmlContent: '<p>Hello</p>', textContent: 'Hello',
+    campaign: 'second_touch_v1', contactName: 'Buyer', subject: 'Power supplies',
+    htmlContent: '<p>Hello</p>', textContent: 'Hello',
   };
   const marketing = {
     reserveDue: () => [job], isSuppressed: () => false,
@@ -183,7 +184,7 @@ test('send dispatcher rechecks Fumeng state, sends once, then records follow-up'
     },
     enrichment: {}, drafts: {}, marketing,
     brevo: { send: async () => ({ messageId: '<message-1>' }) },
-    delivery: { recordSent: (input) => calls.push(['delivery', input.messageId, input.email]) },
+    delivery: { recordSent: (input) => calls.push(['delivery', input.messageId, input.email, input.campaign]) },
     config: {
       brevo: { sendingEnabled: true },
       fumeng: { writebackEnabled: true },
@@ -193,7 +194,7 @@ test('send dispatcher rechecks Fumeng state, sends once, then records follow-up'
   const result = await service.sendDue({ limit: 10 });
   assert.equal(result.sent, 1);
   assert.deepEqual(calls[0], ['sent', 'job-1', '<message-1>']);
-  assert.deepEqual(calls[1], ['delivery', '<message-1>', 'buyer@example.com']);
+  assert.deepEqual(calls[1], ['delivery', '<message-1>', 'buyer@example.com', 'second_touch_v1']);
   assert.deepEqual(calls[2], ['event', 'job-1', 'delivery_status_recorded']);
   assert.deepEqual(calls[3], ['event', 'job-1', 'fumeng_followup_created']);
 });

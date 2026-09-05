@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { DeliveryStore, normalizeBrevoEvent } from '../src/lib/delivery-store.mjs';
 
 test('Brevo events normalize provider naming and tracking metadata', () => {
@@ -77,6 +78,35 @@ test('delivery dashboard filters messages by their first send event', (t) => {
   });
   assert.equal(dashboard.items.length, 1);
   assert.equal(dashboard.items[0].messageId, 'today');
+  assert.equal(dashboard.summary.total, 1);
+  assert.equal(dashboard.summary.eventTotal, 1);
+});
+
+test('delivery store migrates legacy message tables with an empty campaign', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kulon-delivery-legacy-'));
+  const databasePath = path.join(directory, 'delivery.sqlite');
+  const legacy = new DatabaseSync(databasePath);
+  legacy.exec(`
+    CREATE TABLE delivery_messages (
+      message_key TEXT PRIMARY KEY, message_id TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
+      subject TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, stopped INTEGER NOT NULL DEFAULT 0,
+      record_id TEXT NOT NULL DEFAULT '', customer_id TEXT NOT NULL DEFAULT '', first_event_at TEXT NOT NULL,
+      last_event_at TEXT NOT NULL, failure_reason TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL
+    );
+    INSERT INTO delivery_messages (
+      message_key, message_id, email, status, first_event_at, last_event_at, updated_at
+    ) VALUES ('legacy', 'legacy', 'legacy@example.com', 'sent',
+      '2026-09-01T08:00:00.000Z', '2026-09-01T08:00:00.000Z', '2026-09-01T08:00:00.000Z');
+  `);
+  legacy.close();
+
+  const store = new DeliveryStore({ databasePath });
+  t.after(() => { store.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+
+  const campaignColumn = store.db.prepare('PRAGMA table_info(delivery_messages)').all()
+    .find((column) => column.name === 'campaign');
+  assert.equal(campaignColumn.notnull, 1);
+  assert.equal(store.getDashboard().items[0].campaign, '');
 });
 
 test('delivery store records sent marketing jobs idempotently before provider events arrive', (t) => {
@@ -87,14 +117,68 @@ test('delivery store records sent marketing jobs idempotently before provider ev
   const sent = {
     messageId: '<message-sent>', email: 'buyer@example.com', subject: 'Power supplies',
     occurredAt: '2026-09-01T08:00:00.000Z', recordId: 'rec-1', customerId: 'customer-1',
+    campaign: 'initial_outreach_v1',
   };
-  assert.equal(store.recordSent(sent).accepted, 1);
+  assert.equal(store.recordSent({ ...sent, campaign: '' }).accepted, 1);
+  assert.equal(store.getDashboard().items[0].campaign, '');
   assert.equal(store.recordSentJobs([sent]).duplicates, 1);
 
   const dashboard = store.getDashboard();
   assert.equal(dashboard.summary.total, 1);
   assert.equal(dashboard.items[0].status, 'sent');
   assert.equal(dashboard.items[0].recordId, 'rec-1');
+  assert.equal(dashboard.items[0].campaign, 'initial_outreach_v1');
+
+  store.ingest({
+    event: 'opened', email: sent.email, 'message-id': sent.messageId,
+    timestamp: '2026-09-01T09:00:00.000Z',
+    'X-Mailin-custom': { campaign: 'second_touch_v1' },
+  });
+  assert.equal(store.getDashboard().items[0].campaign, 'initial_outreach_v1');
+  assert.equal(store.recordSentJobs([sent]).duplicates, 1);
+  assert.equal(store.getDashboard().summary.eventTotal, 2);
+});
+
+test('delivery dashboard filters lists and summaries by campaign, status, and period', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kulon-delivery-campaign-'));
+  const store = new DeliveryStore({ databasePath: path.join(directory, 'delivery.sqlite') });
+  t.after(() => { store.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+
+  const record = (messageId, campaign, occurredAt) => store.recordSent({
+    messageId, campaign, occurredAt, email: `${messageId}@example.com`, subject: 'Power supplies',
+  });
+  record('initial-opened', 'initial_outreach_v1', '2026-09-02T02:00:00.000Z');
+  store.ingest({
+    event: 'opened', email: 'initial-opened@example.com', 'message-id': 'initial-opened',
+    timestamp: '2026-09-02T03:00:00.000Z',
+  });
+  record('initial-outside', 'initial_outreach_v1', '2026-09-01T02:00:00.000Z');
+  record('second-failed', 'second_touch_v1', '2026-09-02T04:00:00.000Z');
+  store.ingest({
+    event: 'hardBounce', email: 'second-failed@example.com', 'message-id': 'second-failed',
+    timestamp: '2026-09-02T05:00:00.000Z', reason: 'Mailbox unavailable',
+  });
+
+  const period = { from: '2026-09-02T00:00:00.000Z', to: '2026-09-03T00:00:00.000Z' };
+  const initial = store.getDashboard({ ...period, campaign: 'initial_outreach_v1', status: 'opened', limit: 1 });
+  assert.equal(initial.items.length, 1);
+  assert.equal(initial.items[0].messageId, 'initial-opened');
+  assert.equal(initial.items[0].campaign, 'initial_outreach_v1');
+  assert.deepEqual(initial.summary.byStatus, { opened: 1 });
+  assert.equal(initial.summary.total, 1);
+  assert.equal(initial.summary.eventTotal, 2);
+  assert.equal(initial.summary.opened, 1);
+  assert.equal(initial.summary.failed, 0);
+
+  const second = store.getDashboard({ ...period, campaign: 'second_touch_v1' });
+  assert.equal(second.items.length, 1);
+  assert.equal(second.items[0].messageId, 'second-failed');
+  assert.equal(second.summary.total, 1);
+  assert.equal(second.summary.eventTotal, 2);
+  assert.equal(second.summary.failed, 1);
+
+  assert.equal(store.getDashboard({ ...period, campaign: 'all' }).summary.total, 2);
+  assert.equal(store.getDashboard({ ...period, campaign: '' }).summary.total, 2);
 });
 
 test('opened recipient candidates count engagement and exclude stopped email addresses', (t) => {

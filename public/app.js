@@ -16,6 +16,7 @@ const state = {
   settingsAdminToken: '',
   relaySettings: null,
   marketingSettings: null,
+  deliveryExpansion: new Map(),
 };
 
 const demoCustomers = [
@@ -90,7 +91,7 @@ const ids = [
   'page-breadcrumb','global-search','logout-button','nav-customer-count','metric-customers','metric-customer-note','metric-researched-total','metric-marketed-total','metric-candidates','metric-marketed','metric-review','metric-sent','metric-pending','metric-excluded','process-customers','process-ai','process-review','process-results','priority-list','system-status-list','start-pilot','pending-list','pending-summary','excluded-list','excluded-summary',
   'reload-customers','customer-search','customer-scope-filter','customer-owner-filter','customer-country-filter','customer-industry-filter','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
   'review-model','review-empty','review-workspace','review-customer-name','review-customer-facts','contact-select','generate-draft','research-option','research-website','draft-loading','draft-result','qualification-badge','qualification-title','qualification-reason','profile-facts','customer-profile','recommended-products','draft-warnings','model-name','email-subject','email-body','preview-subject','preview-message','signature-team-name','signature-email','signature-website','sync-status','sync-feishu',
-  'queue-pending','queue-approved','queue-sent','queue-list','refresh-queue','nav-delivery-count','delivery-today','delivery-total','delivery-delivered','delivery-opened','delivery-clicked','delivery-failed','delivery-webhook-state','delivery-campaign-filter','delivery-period-filter','delivery-period-label','delivery-period-emails','delivery-period-companies','delivery-period-window','delivery-status-filter','delivery-slot-list','delivery-empty','refresh-delivery','second-touch-state','second-touch-eligible','second-touch-queued','second-touch-sent','second-touch-remaining','screening-batch-select','screening-researched','screening-qualified','screening-excluded','screening-pending','screening-contacts-found','screening-contacts-created','screening-queued-companies','screening-queued-emails','integration-list','check-integrations','password-settings-form','current-password','new-password','confirm-password','password-settings-status','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','apollo-research-toggle','apollo-research-toggle-label','apollo-research-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','companies-researched-total','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
+  'queue-pending','queue-approved','queue-sent','queue-list','refresh-queue','nav-delivery-count','delivery-today','delivery-total','delivery-delivered','delivery-opened','delivery-clicked','delivery-failed','delivery-webhook-state','delivery-campaign-filter','delivery-period-filter','delivery-period-label','delivery-period-emails','delivery-period-companies','delivery-period-window','delivery-status-filter','delivery-slot-list','delivery-empty','refresh-delivery','toggle-delivery-slots','toggle-delivery-slots-label','second-touch-state','second-touch-eligible','second-touch-queued','second-touch-sent','second-touch-remaining','screening-batch-select','screening-researched','screening-qualified','screening-excluded','screening-pending','screening-contacts-found','screening-contacts-created','screening-queued-companies','screening-queued-emails','integration-list','check-integrations','password-settings-form','current-password','new-password','confirm-password','password-settings-status','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','apollo-research-toggle','apollo-research-toggle-label','apollo-research-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','companies-researched-total','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
   'customer-drawer','drawer-code','drawer-name','drawer-website','drawer-facts','drawer-contacts','drawer-generate',
   'email-detail-drawer','email-detail-subject','email-detail-status','email-detail-company','email-detail-recipient','email-detail-time','email-detail-message-id','email-detail-frame','email-detail-empty','toast',
 ];
@@ -831,8 +832,55 @@ function deliverySlotKey(value) {
   return Number.isNaN(timestamp) ? '' : Math.floor(timestamp / (15 * 60 * 1000)) * (15 * 60 * 1000);
 }
 
-function makeDeliveryRecord(item) {
+function deliveryExpansionState() {
+  const key = [
+    elements['delivery-campaign-filter'].value,
+    elements['delivery-period-filter'].value,
+    elements['delivery-status-filter'].value,
+  ].join('|');
+  if (!state.deliveryExpansion.has(key)) {
+    state.deliveryExpansion.set(key, {
+      initialized: false,
+      allSlotsOpen: false,
+      openSlots: new Set(),
+      openRecords: new Set(),
+    });
+  }
+  return state.deliveryExpansion.get(key);
+}
+
+function updateDeliveryExpandButton() {
+  const slots = [...elements['delivery-slot-list'].querySelectorAll('.delivery-slot')];
+  const allOpen = slots.length > 0 && slots.every((slot) => slot.open);
+  elements['toggle-delivery-slots'].disabled = slots.length === 0;
+  elements['toggle-delivery-slots'].setAttribute('aria-pressed', String(allOpen));
+  elements['toggle-delivery-slots'].setAttribute('aria-label', allOpen ? '收起全部发送时段' : '展开全部发送时段');
+  elements['toggle-delivery-slots-label'].textContent = allOpen ? '收起全部' : '展开全部';
+}
+
+function toggleAllDeliverySlots() {
+  const slots = [...elements['delivery-slot-list'].querySelectorAll('.delivery-slot')];
+  if (!slots.length) return;
+  const expansion = deliveryExpansionState();
+  const shouldOpen = slots.some((slot) => !slot.open);
+  expansion.allSlotsOpen = shouldOpen;
+  for (const slot of slots) {
+    slot.open = shouldOpen;
+    if (shouldOpen) expansion.openSlots.add(slot.dataset.slotKey);
+    else expansion.openSlots.delete(slot.dataset.slotKey);
+  }
+  updateDeliveryExpandButton();
+}
+
+function makeDeliveryRecord(item, expansion) {
   const details = document.createElement('details'); details.className = 'delivery-record';
+  const recordKey = item.messageKey || item.messageId || `${item.email}|${item.firstEventAt}`;
+  details.dataset.recordKey = recordKey;
+  details.open = expansion.openRecords.has(recordKey);
+  details.addEventListener('toggle', () => {
+    if (details.open) expansion.openRecords.add(recordKey);
+    else expansion.openRecords.delete(recordKey);
+  });
   const heading = document.createElement('summary');
   const identity = document.createElement('span'); identity.className = 'delivery-identity';
   const company = document.createElement('strong'); company.textContent = text(item.companyName, item.customerId ? `客户 ${item.customerId}` : '未知公司');
@@ -876,6 +924,7 @@ function makeDeliveryRecord(item) {
 }
 
 function renderDeliverySlots(items) {
+  const expansion = deliveryExpansionState();
   const groups = new Map();
   for (const item of items) {
     const key = deliverySlotKey(item.sentAt || item.firstEventAt || item.lastEventAt);
@@ -884,8 +933,23 @@ function renderDeliverySlots(items) {
     groups.get(key).push(item);
   }
   const slots = [...groups.entries()].sort((a, b) => b[0] - a[0]);
-  elements['delivery-slot-list'].replaceChildren(...slots.map(([slotStart, slotItems], index) => {
-    const slot = document.createElement('details'); slot.className = 'delivery-slot'; slot.open = index === 0;
+  if (!expansion.initialized && slots.length) {
+    expansion.openSlots.add(String(slots[0][0]));
+    expansion.initialized = true;
+  }
+  elements['delivery-slot-list'].replaceChildren(...slots.map(([slotStart, slotItems]) => {
+    const slotKey = String(slotStart);
+    const slot = document.createElement('details'); slot.className = 'delivery-slot';
+    slot.dataset.slotKey = slotKey;
+    slot.open = expansion.allSlotsOpen || expansion.openSlots.has(slotKey);
+    slot.addEventListener('toggle', () => {
+      if (slot.open) expansion.openSlots.add(slotKey);
+      else {
+        expansion.openSlots.delete(slotKey);
+        expansion.allSlotsOpen = false;
+      }
+      updateDeliveryExpandButton();
+    });
     const heading = document.createElement('summary');
     const label = document.createElement('span'); label.className = 'delivery-slot-label';
     const title = document.createElement('strong'); title.textContent = formatDeliverySlot(slotStart);
@@ -898,9 +962,10 @@ function renderDeliverySlots(items) {
     const arrow = document.createElement('span'); arrow.className = 'delivery-slot-arrow'; arrow.setAttribute('aria-hidden', 'true'); arrow.textContent = '⌄';
     heading.append(label, actual, arrow);
     const list = document.createElement('div'); list.className = 'delivery-slot-items';
-    list.append(...slotItems.map(makeDeliveryRecord));
+    list.append(...slotItems.map((item) => makeDeliveryRecord(item, expansion)));
     slot.append(heading, list); return slot;
   }));
+  updateDeliveryExpandButton();
 }
 
 function renderScreeningBatch() {
@@ -1067,6 +1132,7 @@ elements['drawer-generate'].addEventListener('click', openReviewForCustomer);
 elements['generate-draft'].addEventListener('click', generateDraft); elements['email-subject'].addEventListener('input', updateEmailPreview); elements['email-body'].addEventListener('input', updateEmailPreview); elements['sync-feishu'].addEventListener('click', syncFeishu); elements['relay-settings-form'].addEventListener('submit', saveRelaySettings); elements['password-settings-form'].addEventListener('submit', savePassword); elements['logout-button'].addEventListener('click', logout); elements['daily-company-form'].addEventListener('submit', saveMarketingSettings); elements['marketing-toggle'].addEventListener('click', toggleMarketing); elements['apollo-research-toggle'].addEventListener('click', toggleApolloResearch); elements['email-sending-toggle'].addEventListener('click', toggleEmailSending);
 elements['refresh-queue'].addEventListener('click', async () => { await loadQueue(); await loadDelivery(); });
 elements['refresh-delivery'].addEventListener('click', loadDelivery);
+elements['toggle-delivery-slots'].addEventListener('click', toggleAllDeliverySlots);
 elements['delivery-campaign-filter'].addEventListener('change', loadDelivery);
 elements['delivery-period-filter'].addEventListener('change', loadDelivery);
 elements['delivery-status-filter'].addEventListener('change', loadDelivery);

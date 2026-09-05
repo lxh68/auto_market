@@ -11,11 +11,18 @@ import { ApolloClient } from './lib/apollo-client.mjs';
 import { BrevoClient } from './lib/brevo-client.mjs';
 import { FeishuClient } from './lib/feishu-client.mjs';
 import { FumengClient } from './lib/fumeng-client.mjs';
+import { InboxStore } from './lib/inbox-store.mjs';
+import {
+  getMailboxSettings,
+  loadMailboxSettings,
+  updateMailboxSettings,
+} from './lib/mailbox-settings.mjs';
 import { MarketingStore } from './lib/marketing-store.mjs';
 import { OpenAIClient } from './lib/openai-client.mjs';
 import { DraftService } from './services/draft-service.mjs';
 import { EnrichmentService } from './services/enrichment-service.mjs';
 import { MarketingService } from './services/marketing-service.mjs';
+import { MailboxMonitor } from './services/mailbox-monitor.mjs';
 import { getRelaySettings, updateRelaySettings } from './lib/relay-settings.mjs';
 import { getMarketingSettings, updateMarketingSettings } from './lib/marketing-settings.mjs';
 import { isPrivateNetworkAddress } from './lib/network-access.mjs';
@@ -24,6 +31,7 @@ import { listProductImageModels } from './lib/product-images.mjs';
 import { WebAuth, isLoopbackAddress } from './lib/web-auth.mjs';
 
 const config = createConfig();
+await loadMailboxSettings(config);
 const webAuth = new WebAuth(config);
 const priceCatalog = await loadPriceCatalog(config.pricing);
 const fumeng = new FumengClient(config.fumeng);
@@ -34,6 +42,10 @@ const brevo = new BrevoClient(config.brevo);
 const drafts = new DraftService({ fumeng, openai, sales: config.sales });
 const delivery = new DeliveryStore({ databasePath: path.resolve(config.brevo.databasePath) });
 const marketingStore = new MarketingStore({ databasePath: path.resolve(config.marketing.databasePath) });
+const inbox = new InboxStore({ databasePath: path.resolve(config.mailbox.databasePath) });
+const mailboxMonitor = new MailboxMonitor({
+  config, inbox, marketing: marketingStore, feishu,
+});
 const deliveryBackfill = delivery.recordSentJobs(marketingStore.listSentJobs());
 if (deliveryBackfill.accepted) {
   console.log(`Added ${deliveryBackfill.accepted} sent marketing emails to delivery tracking.`);
@@ -298,6 +310,10 @@ async function handleApi(request, response, url) {
         availableCount: productImageModels.length,
       },
       brevo: brevo.getAccessStatus(),
+      mailbox: {
+        ...getMailboxSettings(config),
+        state: inbox.getState(config.mailbox.username),
+      },
       bind: `${config.server.host}:${config.server.port}`,
     });
   }
@@ -312,6 +328,23 @@ async function handleApi(request, response, url) {
     const body = await readBody(request);
     const settings = await updateRelaySettings(config, body);
     return sendJson(response, 200, settings);
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/settings/mailbox') {
+    requireSettingsAccess(request);
+    return sendJson(response, 200, getMailboxSettings(config));
+  }
+
+  if (request.method === 'PUT' && url.pathname === '/api/settings/mailbox') {
+    requireSettingsAccess(request);
+    const body = await readBody(request);
+    const settings = await updateMailboxSettings(config, body);
+    return sendJson(response, 200, settings);
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/settings/mailbox/test') {
+    requireSettingsAccess(request);
+    return sendJson(response, 200, await mailboxMonitor.testConnection());
   }
 
   if (request.method === 'GET' && url.pathname === '/api/settings/marketing') {
@@ -405,6 +438,25 @@ async function handleApi(request, response, url) {
       limit: url.searchParams.get('limit'),
       status: url.searchParams.get('status'),
     }));
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/inbox') {
+    return sendJson(response, 200, {
+      ...inbox.getDashboard({
+        limit: url.searchParams.get('limit'),
+        classification: url.searchParams.get('classification'),
+        from: url.searchParams.get('from'),
+        to: url.searchParams.get('to'),
+      }),
+      mailbox: {
+        ...getMailboxSettings(config),
+        state: inbox.getState(config.mailbox.username),
+      },
+    });
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/inbox/poll') {
+    return sendJson(response, 200, await mailboxMonitor.poll());
   }
 
   const emailPreviewDocumentMatch = url.pathname.match(/^\/api\/marketing\/jobs\/([^/]+)\/email-preview\/document$/);
@@ -557,6 +609,10 @@ async function handleApi(request, response, url) {
     return sendJson(response, 200, result);
   }
 
+  if (request.method === 'POST' && url.pathname === '/api/automation/inbox/poll') {
+    return sendJson(response, 200, await mailboxMonitor.poll());
+  }
+
   if (request.method === 'POST' && url.pathname === '/api/email/preview') {
     const body = await readBody(request);
     return sendJson(response, 200, {
@@ -679,11 +735,21 @@ server.listen(config.server.port, config.server.host, () => {
   console.log(`Apollo: ${config.apollo.apiKey ? 'configured' : 'waiting for API key'}`);
   console.log(`Fumeng write-back: ${config.fumeng.writebackEnabled ? 'enabled' : 'disabled'}`);
   console.log(`Email sending: ${config.brevo.sendingEnabled ? 'enabled' : 'disabled'}`);
+  console.log(`Mailbox monitoring: ${config.mailbox.enabled ? 'enabled' : 'disabled'}`);
   setTimeout(() => {
-    void marketing.recoverIncompleteFeishuResearchAudits()
-      .then((summary) => {
+    const ensureInboundFields = getCapabilityStatus(config, priceCatalog).feishu
+      ? feishu.ensureInboundTrackingFields()
+      : Promise.resolve({ created: [] });
+    void Promise.all([
+      marketing.recoverIncompleteFeishuResearchAudits(),
+      ensureInboundFields,
+    ])
+      .then(([summary, inboundFields]) => {
         if (summary.recovered || summary.failed) {
           console.log(`Feishu research audit recovery: ${summary.recovered} recovered, ${summary.failed} failed.`);
+        }
+        if (inboundFields.created.length) {
+          console.log(`Created Feishu inbound fields: ${inboundFields.created.join(', ')}`);
         }
         if (config.marketing.enabled && config.marketing.researchEnabled !== false) return runMarketingBatchSafely();
         return null;
@@ -691,3 +757,20 @@ server.listen(config.server.port, config.server.host, () => {
       .catch((error) => console.error('Startup recovery or marketing batch failed:', error));
   }, 1000).unref();
 });
+
+let shuttingDown = false;
+function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`Received ${signal}; closing KULON marketing service.`);
+  server.close(() => {
+    delivery.close();
+    marketingStore.close();
+    inbox.close();
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(1), 10_000).unref();
+}
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));

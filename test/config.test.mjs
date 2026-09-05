@@ -18,6 +18,9 @@ test('relay configuration defaults to chat completions', () => {
       FUMENG_WRITEBACK_ENABLED: 'true',
       MARKETING_AUTOMATION_ENABLED: 'true',
       EMAIL_SENDING_ENABLED: 'true',
+      MAILBOX_MONITORING_ENABLED: 'true',
+      MAILBOX_IMAP_USERNAME: 'marketing@kulon.com',
+      MAILBOX_IMAP_PASSWORD: 'client-authorization-code',
     },
   });
 
@@ -32,6 +35,7 @@ test('relay configuration defaults to chat completions', () => {
   assert.equal(getCapabilityStatus(config).fumengWriteback, true);
   assert.equal(getCapabilityStatus(config).automation, true);
   assert.equal(getCapabilityStatus(config).sending, true);
+  assert.equal(getCapabilityStatus(config).mailbox, true);
   assert.equal(config.marketing.dailySendLimit, 300);
 });
 

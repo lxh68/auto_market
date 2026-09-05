@@ -56,6 +56,20 @@ test('sent jobs can be resolved from a Brevo message id for email previews', (t)
   assert.equal(store.findJobByMessageId('<missing@brevo>'), null);
 });
 
+test('inbound replies match sent jobs by reply headers before sender email fallback', (t) => {
+  const store = makeStore(t);
+  const older = store.enqueue(input({ email: 'buyer@example.com', customerId: 'company-1' })).job;
+  store.markSent(older.id, '<sent-message>', '2026-09-01T01:00:00.000Z');
+  const byHeader = store.findSentJobForInbound({
+    messageIds: ['<unrelated>', '<sent-message>'], senderEmail: 'different@example.com',
+  });
+  assert.equal(byHeader.job.id, older.id);
+  assert.equal(byHeader.method, 'reply_header');
+  const bySender = store.findSentJobForInbound({ senderEmail: 'BUYER@example.com' });
+  assert.equal(bySender.job.id, older.id);
+  assert.equal(bySender.method, 'sender_email');
+});
+
 test('second-touch jobs are deduplicated separately and take dispatch priority', (t) => {
   const store = makeStore(t);
   store.enqueue(input({ campaign: 'initial_outreach_v1' }));

@@ -36,6 +36,14 @@ export const DELIVERY_TRACKING_FIELDS = [
   { field_name: '下一步动作', type: 1 },
 ];
 
+export const INBOUND_TRACKING_FIELDS = [
+  { field_name: '回复状态', type: 1 },
+  { field_name: '最后回复时间', type: 5 },
+  { field_name: '回复主题', type: 1 },
+  { field_name: '回复摘要', type: 1 },
+  { field_name: '下一步动作', type: 1 },
+];
+
 const DEFAULT_DRAFT_LIMIT = 50;
 const MAX_DRAFT_LIMIT = 200;
 
@@ -400,6 +408,23 @@ export class FeishuClient {
     return { created, fields: created.length ? await this.listFields() : existing };
   }
 
+  async ensureInboundTrackingFields() {
+    const existing = await this.listFields();
+    const names = new Set(existing.map((field) => field.field_name));
+    const created = [];
+    for (const definition of INBOUND_TRACKING_FIELDS) {
+      if (names.has(definition.field_name)) continue;
+      await this.request(this.tablePath('/fields'), { method: 'POST', body: definition });
+      names.add(definition.field_name);
+      created.push(definition.field_name);
+    }
+    if (created.length) {
+      this.fieldsCache = null;
+      this.fieldsCacheExpiresAt = 0;
+    }
+    return { created, fields: created.length ? await this.listFields() : existing };
+  }
+
   async checkDraftFields() {
     const existing = await this.listFields();
     const names = new Set(existing.map((field) => field.field_name));
@@ -545,6 +570,20 @@ export class FeishuClient {
       updated += batch.length;
     }
     return { requested: summaries.length, updated };
+  }
+
+  async updateInboundReply(recordId, reply = {}) {
+    const { fields: fieldDefinitions } = await this.ensureInboundTrackingFields();
+    const names = new Set(fieldDefinitions.map((field) => field.field_name));
+    const fields = {};
+    if (names.has('回复状态')) fields['回复状态'] = reply.status || '已回复·待人工查看';
+    const receivedAt = timestampValue(reply.receivedAt);
+    if (names.has('最后回复时间') && receivedAt !== null) fields['最后回复时间'] = receivedAt;
+    if (names.has('回复主题')) fields['回复主题'] = fieldText(reply.subject).trim().slice(0, 500);
+    if (names.has('回复摘要')) fields['回复摘要'] = fieldText(reply.preview).trim().slice(0, 1000);
+    if (names.has('下一步动作')) fields['下一步动作'] = reply.nextAction || '人工查看客户回复';
+    if (!Object.keys(fields).length) return null;
+    return this.updateDraftRecord(recordId, fields);
   }
 
   async createResearchRecord({ customer, contacts = [] }) {

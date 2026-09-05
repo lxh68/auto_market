@@ -560,6 +560,27 @@ export class MarketingStore {
     return row ? mapJob(row) : null;
   }
 
+  findSentJobForInbound({ messageIds = [], senderEmail = '' } = {}) {
+    const references = [...new Set(messageIds.map(clean).filter(Boolean))];
+    if (references.length) {
+      const placeholders = references.map(() => '?').join(',');
+      const row = this.db.prepare(`
+        SELECT * FROM marketing_jobs
+        WHERE message_id IN (${placeholders}) AND status = 'sent'
+        ORDER BY sent_at DESC LIMIT 1
+      `).get(...references);
+      if (row) return { job: mapJob(row), method: 'reply_header' };
+    }
+    const normalizedEmail = email(senderEmail);
+    if (!normalizedEmail) return null;
+    const row = this.db.prepare(`
+      SELECT * FROM marketing_jobs
+      WHERE email = ? AND status = 'sent'
+      ORDER BY sent_at DESC LIMIT 1
+    `).get(normalizedEmail);
+    return row ? { job: mapJob(row), method: 'sender_email' } : null;
+  }
+
   findLatestJob({ customerId, recipient }) {
     const normalizedEmail = email(recipient);
     const row = this.db.prepare(`

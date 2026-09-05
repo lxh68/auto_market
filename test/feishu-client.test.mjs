@@ -4,6 +4,7 @@ import {
   FeishuClient,
   DELIVERY_TRACKING_FIELDS,
   FOLLOWUP_FIELDS,
+  INBOUND_TRACKING_FIELDS,
   RESEARCH_AUDIT_FIELDS,
   chooseCanonicalCompanyRecord,
   normalizeDraftRecord,
@@ -464,4 +465,35 @@ test('Feishu delivery backfill updates records in bounded batches', async () => 
   assert.equal(updates.length, 2);
   assert.deepEqual(updates.map((call) => call.body.records.length), [2, 1]);
   assert.equal(updates[0].body.records[1].fields['打开次数'], 3);
+});
+
+test('Feishu creates and updates inbound reply tracking fields', async () => {
+  const calls = [];
+  let fields = [{ field_name: '回复状态', type: 1 }, { field_name: '下一步动作', type: 1 }];
+  const client = new FeishuClient(
+    { baseUrl: 'https://feishu.example', appId: 'app', appSecret: 'secret', appToken: 'base', tableId: 'table' },
+    { fetchImpl: async (url, options) => {
+      const body = options.body ? JSON.parse(options.body) : null;
+      calls.push({ url, method: options.method, body });
+      if (url.includes('/auth/v3/')) return jsonResponse({ code: 0, tenant_access_token: 'token', expire: 7200 });
+      if (url.endsWith('/fields') && options.method === 'POST') {
+        fields = [...fields, body];
+        return jsonResponse({ code: 0, data: { field: body } });
+      }
+      if (url.includes('/fields?')) return jsonResponse({ code: 0, data: { items: fields } });
+      return jsonResponse({ code: 0, data: { record: { record_id: 'rec-1' } } });
+    } },
+  );
+  await client.updateInboundReply('rec-1', {
+    status: '已回复·待人工查看', receivedAt: '2026-09-05T01:00:00.000Z',
+    subject: 'Re: Power supplies', preview: 'Please quote these models.',
+  });
+  const created = calls.filter((call) => call.url.endsWith('/fields') && call.method === 'POST');
+  assert.deepEqual(created.map((call) => call.body.field_name), INBOUND_TRACKING_FIELDS
+    .filter((field) => !['回复状态', '下一步动作'].includes(field.field_name))
+    .map((field) => field.field_name));
+  const update = calls.find((call) => call.url.endsWith('/records/rec-1') && call.method === 'PUT');
+  assert.equal(update.body.fields['回复状态'], '已回复·待人工查看');
+  assert.equal(update.body.fields['回复主题'], 'Re: Power supplies');
+  assert.equal(update.body.fields['回复摘要'], 'Please quote these models.');
 });

@@ -80,6 +80,20 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
       databasePath: env.DELIVERY_DATABASE_PATH || '.data/delivery.sqlite',
       sendingEnabled: parseBoolean(env.EMAIL_SENDING_ENABLED, false),
     },
+    mailbox: {
+      enabled: parseBoolean(env.MAILBOX_MONITORING_ENABLED, false),
+      host: env.MAILBOX_IMAP_HOST || 'imap.qiye.aliyun.com',
+      port: Number(env.MAILBOX_IMAP_PORT || 993),
+      secure: parseBoolean(env.MAILBOX_IMAP_SECURE, true),
+      username: env.MAILBOX_IMAP_USERNAME || 'marketing@kulon.com',
+      password: env.MAILBOX_IMAP_PASSWORD || '',
+      folder: env.MAILBOX_IMAP_FOLDER || 'INBOX',
+      initialLookbackDays: Math.min(Math.max(Number(env.MAILBOX_INITIAL_LOOKBACK_DAYS || 30), 1), 90),
+      maxMessagesPerPoll: Math.min(Math.max(Number(env.MAILBOX_MAX_MESSAGES_PER_POLL || 200), 1), 500),
+      databasePath: env.MAILBOX_DATABASE_PATH || '.data/inbox.sqlite',
+      settingsPath: env.MAILBOX_SETTINGS_PATH || '.data/mailbox-settings.enc',
+      settingsKeyPath: env.MAILBOX_SETTINGS_KEY_PATH || '.data/mailbox-settings.key',
+    },
     emailAssets: {
       publicBaseUrl: (env.EMAIL_ASSET_PUBLIC_BASE_URL || '').replace(/\/$/, ''),
       productImageDirectory: env.EMAIL_PRODUCT_IMAGE_DIRECTORY || 'public/assets/product-images',
@@ -151,6 +165,10 @@ export function getCapabilityStatus(config, priceCatalog = null) {
     ),
     brevo: Boolean(config.brevo.apiKey),
     deliveryTracking: Boolean(config.brevo.webhookToken),
+    mailbox: Boolean(
+      config.mailbox?.enabled && config.mailbox.host && config.mailbox.port &&
+      config.mailbox.username && config.mailbox.password,
+    ),
     signature: Boolean(
       config.sales.teamName &&
         config.sales.email &&

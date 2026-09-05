@@ -17,6 +17,8 @@ const state = {
   relaySettings: null,
   marketingSettings: null,
   deliveryExpansion: new Map(),
+  inbox: { summary: { total: 0, inquiries: 0, matched: 0, autoReplies: 0, bounces: 0, unmatched: 0 }, items: [], mailbox: {} },
+  mailboxSettings: null,
 };
 
 const demoCustomers = [
@@ -91,13 +93,13 @@ const ids = [
   'page-breadcrumb','global-search','logout-button','nav-customer-count','metric-customers','metric-customer-note','metric-researched-total','metric-marketed-total','metric-candidates','metric-marketed','metric-review','metric-sent','metric-pending','metric-excluded','process-customers','process-ai','process-review','process-results','priority-list','system-status-list','start-pilot','pending-list','pending-summary','excluded-list','excluded-summary',
   'reload-customers','customer-search','customer-scope-filter','customer-owner-filter','customer-country-filter','customer-industry-filter','customer-state-filter','customer-contact-filter','customer-meta','customer-table-body','customer-empty','load-more',
   'review-model','review-empty','review-workspace','review-customer-name','review-customer-facts','contact-select','generate-draft','research-option','research-website','draft-loading','draft-result','qualification-badge','qualification-title','qualification-reason','profile-facts','customer-profile','recommended-products','draft-warnings','model-name','email-subject','email-body','preview-subject','preview-message','signature-team-name','signature-email','signature-website','sync-status','sync-feishu',
-  'queue-pending','queue-approved','queue-sent','queue-list','refresh-queue','nav-delivery-count','delivery-today','delivery-total','delivery-delivered','delivery-opened','delivery-clicked','delivery-failed','delivery-webhook-state','delivery-campaign-filter','delivery-period-filter','delivery-period-label','delivery-period-emails','delivery-period-companies','delivery-period-window','delivery-status-filter','delivery-sort','delivery-list-eyebrow','delivery-list-title','delivery-list-note','delivery-slot-list','delivery-empty','refresh-delivery','toggle-delivery-slots','toggle-delivery-slots-label','second-touch-state','second-touch-eligible','second-touch-queued','second-touch-sent','second-touch-remaining','screening-batch-select','screening-researched','screening-qualified','screening-excluded','screening-pending','screening-contacts-found','screening-contacts-created','screening-queued-companies','screening-queued-emails','integration-list','check-integrations','password-settings-form','current-password','new-password','confirm-password','password-settings-status','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','apollo-research-toggle','apollo-research-toggle-label','apollo-research-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','companies-researched-total','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status',
+  'queue-pending','queue-approved','queue-sent','queue-list','refresh-queue','nav-delivery-count','delivery-today','delivery-total','delivery-delivered','delivery-opened','delivery-clicked','delivery-failed','delivery-webhook-state','delivery-campaign-filter','delivery-period-filter','delivery-period-label','delivery-period-emails','delivery-period-companies','delivery-period-window','delivery-status-filter','delivery-sort','delivery-list-eyebrow','delivery-list-title','delivery-list-note','delivery-slot-list','delivery-empty','refresh-delivery','toggle-delivery-slots','toggle-delivery-slots-label','second-touch-state','second-touch-eligible','second-touch-queued','second-touch-sent','second-touch-remaining','screening-batch-select','screening-researched','screening-qualified','screening-excluded','screening-pending','screening-contacts-found','screening-contacts-created','screening-queued-companies','screening-queued-emails','integration-list','check-integrations','password-settings-form','current-password','new-password','confirm-password','password-settings-status','relay-settings-form','relay-key-status','relay-base-url','relay-model','relay-api-style','relay-reasoning','relay-api-key','relay-web-search','relay-admin-token','relay-settings-status','mailbox-settings-form','mailbox-connection-state','mailbox-host','mailbox-port','mailbox-username','mailbox-folder','mailbox-password','mailbox-secure','mailbox-enabled','mailbox-admin-token','mailbox-settings-status','daily-company-form','daily-company-limit','daily-company-status','daily-email-limit','emails-queued-today','marketing-toggle','marketing-toggle-label','marketing-toggle-status','apollo-research-toggle','apollo-research-toggle-label','apollo-research-toggle-status','email-sending-toggle','email-sending-toggle-label','email-sending-toggle-status','companies-marketed-today','companies-researched-today','companies-researched-total','feishu-research-audit-card','feishu-research-audit','research-remaining-today','emails-remaining-today','automation-refresh-status','nav-inbox-count','inbox-monitor-state','poll-inbox','inbox-inquiries','inbox-matched','inbox-auto-replies','inbox-bounces','inbox-unmatched','inbox-classification-filter','refresh-inbox','inbox-list','inbox-empty',
   'customer-drawer','drawer-code','drawer-name','drawer-website','drawer-facts','drawer-contacts','drawer-generate',
   'email-detail-drawer','email-detail-subject','email-detail-status','email-detail-company','email-detail-recipient','email-detail-time','email-detail-message-id','email-detail-frame','email-detail-empty','toast',
 ];
 const elements = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
 
-const viewNames = { dashboard: '营销总览', customers: '客户池', review: 'AI 草稿预览', queue: '发送队列', delivery: '邮件状态', templates: '邮件模板', guide: '使用说明', integrations: '系统连接' };
+const viewNames = { dashboard: '营销总览', customers: '客户池', review: 'AI 草稿预览', queue: '发送队列', delivery: '邮件状态', inbox: '询盘回复', templates: '邮件模板', guide: '使用说明', integrations: '系统连接' };
 const sortLabels = { company: '公司', owner: '所属人', country: '国家/地区', state: '客户状态', industry: '行业', contact: '主联系人', lastTrack: '最后跟进' };
 const capabilityInfo = [
   { key: 'fumeng', name: '孚盟 CRM', symbol: 'FM', detail: '客户与联系人数据源' },
@@ -105,11 +107,20 @@ const capabilityInfo = [
   { key: 'fumengWriteback', name: '孚盟回填', symbol: '↺', detail: '只回填空字段和新联系人' },
   { key: 'openai', name: 'AI 中转站', symbol: 'AI', detail: 'OpenAI 兼容模型，用于画像和邮件草稿' },
   { key: 'deliveryTracking', name: 'Brevo 状态回传', symbol: 'BR', detail: '送达、打开、点击、退信与停止事件' },
+  { key: 'mailbox', name: '阿里邮箱收件监控', symbol: 'IM', detail: '识别客户回复并自动停止后续营销' },
   { key: 'signature', name: '邮件身份', symbol: '@', detail: 'marketing@kulon.com 与团队签名' },
   { key: 'automation', name: 'n8n 调度', symbol: 'N8', detail: '定时选客、补全、排队与触发发送' },
   { key: 'productImages', name: '具体型号产品图', symbol: 'PI', detail: '每个报价型号对应一张实物图' },
   { key: 'sending', name: 'Brevo 发送', symbol: '→', detail: '发送开关和每日限额均已配置时才可执行' },
 ];
+
+const inboxClassifications = {
+  inquiry: { label: '客户询盘', tone: 'success' },
+  opt_out: { label: '拒绝 / 退订', tone: 'danger' },
+  auto_reply: { label: '自动回复', tone: 'warning' },
+  bounce: { label: '退信通知', tone: 'danger' },
+  unmatched: { label: '未匹配', tone: 'info' },
+};
 
 async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers: { 'content-type': 'application/json', ...(options.headers || {}) } });
@@ -290,6 +301,75 @@ function renderRelaySettings(settings) {
   elements['relay-web-search'].checked = Boolean(settings.webSearchEnabled);
   elements['relay-key-status'].textContent = settings.apiKey || '未配置';
   elements['relay-key-status'].className = `connection-state ${settings.apiKeyConfigured ? 'ready' : 'missing'}`;
+}
+
+function renderMailboxSettings(settings) {
+  if (!settings || !elements['mailbox-host']) return;
+  state.mailboxSettings = settings;
+  elements['mailbox-host'].value = settings.host || 'imap.qiye.aliyun.com';
+  elements['mailbox-port'].value = String(settings.port || 993);
+  elements['mailbox-username'].value = settings.username || 'marketing@kulon.com';
+  elements['mailbox-folder'].value = settings.folder || 'INBOX';
+  elements['mailbox-secure'].checked = settings.secure !== false;
+  elements['mailbox-enabled'].checked = settings.enabled === true;
+  elements['mailbox-password'].value = '';
+  elements['mailbox-password'].placeholder = settings.passwordConfigured
+    ? '授权码已加密保存；留空保持不变'
+    : '请输入阿里邮箱客户端授权码';
+  const ready = settings.configured && settings.enabled;
+  elements['mailbox-connection-state'].className = `connection-state ${ready ? 'ready' : 'missing'}`;
+  elements['mailbox-connection-state'].textContent = ready ? '● 监控已开启' : settings.configured ? '○ 已配置未开启' : '○ 未配置';
+}
+
+async function loadMailboxSettings() {
+  if (state.demoMode) return;
+  try { renderMailboxSettings(await api('/api/settings/mailbox', { headers: settingsHeaders() })); }
+  catch (error) { elements['mailbox-settings-status'].textContent = error.message; }
+}
+
+async function saveMailboxSettings(event) {
+  event.preventDefault();
+  const submit = event.submitter;
+  const desiredEnabled = elements['mailbox-enabled'].checked;
+  const password = elements['mailbox-password'].value;
+  const adminToken = elements['mailbox-admin-token'].value.trim();
+  const body = {
+    host: elements['mailbox-host'].value.trim(),
+    port: Number(elements['mailbox-port'].value),
+    username: elements['mailbox-username'].value.trim(),
+    folder: elements['mailbox-folder'].value.trim(),
+    secure: elements['mailbox-secure'].checked,
+    ...(password ? { password } : {}),
+  };
+  if (submit) submit.disabled = true;
+  elements['mailbox-settings-status'].textContent = desiredEnabled ? '正在保存并测试连接...' : '正在保存...';
+  try {
+    state.settingsAdminToken = adminToken || state.settingsAdminToken;
+    let settings = await api('/api/settings/mailbox', {
+      method: 'PUT', headers: settingsHeaders(), body: JSON.stringify({ ...body, enabled: false }),
+    });
+    const tested = await api('/api/settings/mailbox/test', { method: 'POST', headers: settingsHeaders(), body: '{}' });
+    if (desiredEnabled) {
+      settings = await api('/api/settings/mailbox', {
+        method: 'PUT', headers: settingsHeaders(), body: JSON.stringify({ enabled: true }),
+      });
+      elements['mailbox-settings-status'].textContent = `连接成功，${tested.messages} 封邮件可读取；自动监控已开启`;
+      toast('阿里邮箱连接成功，收件监控已开启', 'success');
+    } else {
+      elements['mailbox-settings-status'].textContent = `连接成功，${tested.messages} 封邮件可读取；自动监控保持关闭`;
+      toast('邮箱配置已保存，连接测试成功', 'success');
+    }
+    renderMailboxSettings(settings);
+    await checkHealth();
+    await loadInbox();
+  } catch (error) {
+    elements['mailbox-enabled'].checked = false;
+    elements['mailbox-settings-status'].textContent = `${error.message}；监控未开启`;
+    toast(error.message, 'error');
+  } finally {
+    elements['mailbox-password'].value = '';
+    if (submit) submit.disabled = false;
+  }
 }
 
 function renderMarketingSettings(settings) {
@@ -1087,6 +1167,86 @@ async function loadDelivery() {
   }
 }
 
+function renderInbox() {
+  const summary = state.inbox.summary || {};
+  const mailbox = state.inbox.mailbox || {};
+  elements['inbox-inquiries'].textContent = String(summary.inquiries || 0);
+  elements['inbox-matched'].textContent = String(summary.matched || 0);
+  elements['inbox-auto-replies'].textContent = String(summary.autoReplies || 0);
+  elements['inbox-bounces'].textContent = String(summary.bounces || 0);
+  elements['inbox-unmatched'].textContent = String(summary.unmatched || 0);
+  elements['nav-inbox-count'].textContent = String(summary.inquiries || 0);
+  const stateError = mailbox.state?.lastError;
+  const monitoring = mailbox.enabled && mailbox.configured;
+  elements['inbox-monitor-state'].className = `connection-chip ${monitoring && !stateError ? 'ready' : 'waiting'}`;
+  elements['inbox-monitor-state'].textContent = !mailbox.configured
+    ? '邮箱待配置'
+    : !mailbox.enabled
+      ? '监控未开启'
+      : stateError
+        ? '最近检查异常'
+        : mailbox.state?.lastSuccessAt
+          ? `监控中 · ${formatEventTime(mailbox.state.lastSuccessAt)}`
+          : '监控中 · 等待首次检查';
+  elements['inbox-monitor-state'].title = stateError || '';
+  elements['poll-inbox'].disabled = !monitoring;
+
+  const items = state.inbox.items || [];
+  setHidden(elements['inbox-empty'], items.length > 0);
+  const records = items.map((item) => {
+    const classification = inboxClassifications[item.classification] || inboxClassifications.unmatched;
+    const details = document.createElement('details'); details.className = 'inbox-message';
+    const heading = document.createElement('summary');
+    const identity = document.createElement('span'); identity.className = 'inbox-message-identity';
+    const company = document.createElement('strong'); company.textContent = text(item.companyName, item.fromName || item.fromEmail || '未知发件人');
+    const sender = document.createElement('small'); sender.textContent = [item.contactName, item.fromEmail].filter(Boolean).join(' · ') || '发件人地址未知';
+    identity.append(company, sender);
+    const subject = document.createElement('span'); subject.className = 'inbox-message-subject'; subject.textContent = text(item.subject, '(无主题)');
+    const status = document.createElement('span'); status.className = `delivery-status ${classification.tone}`; status.textContent = classification.label;
+    const time = document.createElement('time'); time.dateTime = item.receivedAt || ''; time.textContent = formatEventTime(item.receivedAt);
+    const arrow = document.createElement('span'); arrow.className = 'inbox-message-arrow'; arrow.setAttribute('aria-hidden', 'true'); arrow.textContent = '⌄';
+    heading.append(identity, subject, status, time, arrow);
+
+    const body = document.createElement('div'); body.className = 'inbox-message-body';
+    const facts = document.createElement('div'); facts.className = 'inbox-message-facts';
+    const matched = document.createElement('span'); matched.textContent = '营销匹配'; const matchedValue = document.createElement('strong'); matchedValue.textContent = item.matched ? '已匹配' : '未匹配'; matched.append(matchedValue);
+    const method = document.createElement('span'); method.textContent = '匹配方式'; const methodValue = document.createElement('strong'); methodValue.textContent = item.matchMethod === 'reply_header' ? '邮件回复链' : item.matchMethod === 'sender_email' ? '发件邮箱' : '-'; method.append(methodValue);
+    const feishu = document.createElement('span'); feishu.textContent = '飞书回填'; const feishuValue = document.createElement('strong'); feishuValue.textContent = item.feishuSyncStatus === 'synced' ? '已同步' : item.feishuSyncStatus === 'failed' ? '同步失败' : item.feishuRecordId ? '待同步' : '无匹配记录'; feishu.append(feishuValue);
+    facts.append(matched, method, feishu);
+    const message = document.createElement('pre'); message.textContent = text(item.textBody, item.preview || '邮件正文为空');
+    body.append(facts, message);
+    details.append(heading, body);
+    return details;
+  });
+  elements['inbox-list'].replaceChildren(...records);
+}
+
+async function loadInbox() {
+  if (state.demoMode) { renderInbox(); return; }
+  const classification = elements['inbox-classification-filter'].value;
+  const query = new URLSearchParams({ limit: '200' });
+  if (classification !== 'all') query.set('classification', classification);
+  try {
+    state.inbox = await api(`/api/inbox?${query}`);
+    renderInbox();
+  } catch (error) {
+    toast(`询盘回复读取失败：${error.message}`, 'error');
+  }
+}
+
+async function pollInbox() {
+  elements['poll-inbox'].disabled = true;
+  elements['inbox-monitor-state'].textContent = '正在检查收件箱...';
+  try {
+    const result = await api('/api/inbox/poll', { method: 'POST', body: '{}' });
+    await loadInbox();
+    toast(`收件箱检查完成：新增 ${result.created || 0} 封，人工回复 ${result.inquiries || 0} 封`, 'success');
+  } catch (error) {
+    toast(error.message, 'error');
+    await loadInbox();
+  }
+}
+
 async function checkHealth() {
   state.health = state.demoMode ? { capabilities: { fumeng: true, apollo: true, fumengWriteback: true, openai: true, feishu: true, deliveryTracking: true, automation: true, signature: true, sending: false, webSearch: false }, model: 'synthetic-preview', dailySendLimit: 10, marketing: { dailyCompanyLimit: 10, companiesMarketedToday: 0, remainingCompaniesToday: 10, enabled: false, sendingEnabled: false } } : await api('/api/health');
   renderSystemStatus();
@@ -1111,7 +1271,7 @@ async function checkHealth() {
 
 async function refreshResults() {
   if (state.demoMode) return;
-  const results = await Promise.allSettled([checkHealth(), loadQueue(), loadDelivery()]);
+  const results = await Promise.allSettled([checkHealth(), loadQueue(), loadDelivery(), loadInbox()]);
   if (results.some((result) => result.status === 'rejected')) {
     elements['automation-refresh-status'].textContent = '结果更新失败 · 请稍后重试';
   }
@@ -1129,6 +1289,7 @@ async function init() {
   try {
     await checkHealth();
     await loadRelaySettings();
+    await loadMailboxSettings();
     await loadMarketingSettings();
     if (state.demoMode) state.signature = { teamName: 'MEAN WELL KULON TEAM', email: 'marketing@kulon.com', website: 'https://meanwell-led.com/', websiteLabel: 'meanwell-led.com' };
     else state.signature = (await api('/api/email/signature')).signature;
@@ -1137,6 +1298,7 @@ async function init() {
       loadCustomers({ reset: true }),
       loadQueue(),
       loadDelivery(),
+      loadInbox(),
     ]);
     window.setInterval(refreshResults, 60_000);
   } catch (error) { toast(error.message, 'error'); renderDashboard(); }
@@ -1157,6 +1319,7 @@ elements['global-search'].addEventListener('input', (event) => { elements['custo
 elements['start-pilot'].addEventListener('click', () => goTo('delivery'));
 elements['drawer-generate'].addEventListener('click', openReviewForCustomer);
 elements['generate-draft'].addEventListener('click', generateDraft); elements['email-subject'].addEventListener('input', updateEmailPreview); elements['email-body'].addEventListener('input', updateEmailPreview); elements['sync-feishu'].addEventListener('click', syncFeishu); elements['relay-settings-form'].addEventListener('submit', saveRelaySettings); elements['password-settings-form'].addEventListener('submit', savePassword); elements['logout-button'].addEventListener('click', logout); elements['daily-company-form'].addEventListener('submit', saveMarketingSettings); elements['marketing-toggle'].addEventListener('click', toggleMarketing); elements['apollo-research-toggle'].addEventListener('click', toggleApolloResearch); elements['email-sending-toggle'].addEventListener('click', toggleEmailSending);
+elements['mailbox-settings-form'].addEventListener('submit', saveMailboxSettings);
 elements['refresh-queue'].addEventListener('click', async () => { await loadQueue(); await loadDelivery(); });
 elements['refresh-delivery'].addEventListener('click', loadDelivery);
 elements['toggle-delivery-slots'].addEventListener('click', toggleAllDeliverySlots);
@@ -1165,7 +1328,10 @@ elements['delivery-period-filter'].addEventListener('change', loadDelivery);
 elements['delivery-status-filter'].addEventListener('change', loadDelivery);
 elements['delivery-sort'].addEventListener('change', loadDelivery);
 elements['screening-batch-select'].addEventListener('change', renderScreeningBatch);
-elements['check-integrations'].addEventListener('click', async () => { try { await checkHealth(); await loadRelaySettings(); await loadMarketingSettings(); await loadDelivery(); toast('连接状态已更新', 'success'); } catch (error) { toast(error.message, 'error'); } });
+elements['refresh-inbox'].addEventListener('click', loadInbox);
+elements['poll-inbox'].addEventListener('click', pollInbox);
+elements['inbox-classification-filter'].addEventListener('change', loadInbox);
+elements['check-integrations'].addEventListener('click', async () => { try { await checkHealth(); await loadRelaySettings(); await loadMailboxSettings(); await loadMarketingSettings(); await loadDelivery(); await loadInbox(); toast('连接状态已更新', 'success'); } catch (error) { toast(error.message, 'error'); } });
 window.addEventListener('hashchange', () => goTo(location.hash.replace('#', ''), { updateHash: false }));
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;

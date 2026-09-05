@@ -5,7 +5,11 @@ import path from 'node:path';
 const envPath = path.resolve('.env');
 const outputDirectory = path.resolve('.data/n8n-import');
 const workflowDirectory = path.resolve('workflows');
-const workflowFiles = ['kulon-candidate-preparation.json', 'kulon-send-dispatch.json'];
+const workflowFiles = [
+  'kulon-candidate-preparation.json',
+  'kulon-send-dispatch.json',
+  'kulon-inbox-monitoring.json',
+];
 
 function readValue(source, key) {
   const match = source.match(new RegExp(`^${key}=(.*)$`, 'm'));

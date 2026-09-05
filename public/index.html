@@ -145,10 +145,19 @@
               <div class="heading-actions"><span id="inbox-monitor-state" class="connection-chip waiting">待配置</span><button id="poll-inbox" class="button button-secondary" type="button"><span aria-hidden="true">↻</span>立即检查</button></div>
             </div>
             <div class="queue-summary inbox-summary"><div><span>人工回复</span><strong id="inbox-inquiries">0</strong></div><div><span>匹配营销记录</span><strong id="inbox-matched">0</strong></div><div><span>自动回复</span><strong id="inbox-auto-replies">0</strong></div><div><span>退信通知</span><strong id="inbox-bounces">0</strong></div><div><span>未匹配邮件</span><strong id="inbox-unmatched">0</strong></div></div>
-            <section class="inbox-panel">
-              <div class="section-heading compact inbox-section-heading"><div><p class="eyebrow">回复明细</p><h2>收件箱记录</h2></div><div class="inbox-tools"><select id="inbox-classification-filter" aria-label="筛选回复类型"><option value="all">全部邮件</option><option value="inquiry">客户询盘</option><option value="opt_out">拒绝 / 退订</option><option value="auto_reply">自动回复</option><option value="bounce">退信通知</option><option value="unmatched">未匹配</option></select><button id="refresh-inbox" class="button button-quiet" type="button"><span aria-hidden="true">↻</span>刷新</button></div></div>
-              <div id="inbox-list" class="inbox-list"></div>
-              <div id="inbox-empty" class="empty-inline"><strong>还没有收件记录</strong><p>配置并开启阿里邮箱监控后，客户回复会自动出现在这里。</p></div>
+            <div class="inbox-filter-bar">
+              <div><p class="eyebrow">分类查看</p><strong>按邮件性质筛选记录</strong></div>
+              <div class="inbox-tools"><select id="inbox-classification-filter" aria-label="筛选回复类型"><option value="all">全部邮件</option><option value="inquiry">客户询盘</option><option value="opt_out">拒绝 / 退订</option><option value="auto_reply">自动回复</option><option value="bounce">退信通知</option><option value="unmatched">未匹配</option></select><button id="refresh-inbox" class="button button-quiet" type="button"><span aria-hidden="true">↻</span>刷新</button></div>
+            </div>
+            <section class="inbox-panel inbox-priority-panel">
+              <div class="section-heading compact inbox-section-heading"><div><p class="eyebrow">优先处理</p><h2>客户询盘</h2><p>客户明确回复并表达采购或报价需求的邮件。</p></div><span id="inbox-inquiry-count" class="inbox-section-count">0 封</span></div>
+              <div id="inbox-inquiry-list" class="inbox-list"></div>
+              <div id="inbox-inquiry-empty" class="empty-inline"><strong>当前没有客户询盘</strong><p>识别到客户采购需求后，会优先出现在这里。</p></div>
+            </section>
+            <section class="inbox-panel inbox-secondary-panel">
+              <div class="section-heading compact inbox-section-heading"><div><p class="eyebrow">辅助记录</p><h2>其他收件记录</h2><p>自动回复、退信、拒绝联系及未匹配的系统邮件。</p></div><span id="inbox-other-count" class="inbox-section-count neutral">0 封</span></div>
+              <div id="inbox-other-list" class="inbox-list"></div>
+              <div id="inbox-other-empty" class="empty-inline"><strong>当前没有其他记录</strong><p>自动回复、退信及未匹配邮件会归档到这里。</p></div>
             </section>
           </section>
 

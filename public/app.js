@@ -17,6 +17,7 @@ const state = {
   relaySettings: null,
   marketingSettings: null,
   deliveryExpansion: new Map(),
+  inboxExpansion: new Set(),
   inbox: { summary: { total: 0, inquiries: 0, matched: 0, autoReplies: 0, bounces: 0, unmatched: 0 }, items: [], mailbox: {} },
   mailboxSettings: null,
 };
@@ -1213,8 +1214,42 @@ function renderInbox() {
     const feishu = document.createElement('span'); feishu.textContent = '飞书回填'; const feishuValue = document.createElement('strong'); feishuValue.textContent = item.feishuSyncStatus === 'synced' ? '已同步' : item.feishuSyncStatus === 'failed' ? '同步失败' : item.feishuRecordId ? '待同步' : '无匹配记录'; feishu.append(feishuValue);
     facts.append(matched, method, feishu);
     const message = document.createElement('pre'); message.textContent = text(item.textBody, item.preview || '邮件正文为空');
-    body.append(facts, message);
+    let emailContent = message;
+    let loadHtmlPreview = () => {};
+    if (item.htmlAvailable) {
+      const preview = document.createElement('div'); preview.className = 'inbox-html-preview';
+      const loading = document.createElement('span'); loading.className = 'inbox-html-loading'; loading.textContent = '正在加载邮件原始样式...';
+      const frame = document.createElement('iframe'); frame.className = 'inbox-html-frame';
+      frame.title = `邮件原始样式：${text(item.subject, '无主题')}`;
+      frame.loading = 'lazy'; frame.referrerPolicy = 'no-referrer'; frame.setAttribute('sandbox', 'allow-same-origin');
+      let loaded = false;
+      loadHtmlPreview = () => {
+        if (loaded) return;
+        loaded = true;
+        frame.src = `/api/inbox/${encodeURIComponent(item.id)}/html`;
+      };
+      frame.addEventListener('load', () => {
+        loading.classList.add('hidden');
+        try {
+          const height = frame.contentDocument?.documentElement?.scrollHeight || 0;
+          if (height) frame.style.height = `${Math.min(Math.max(height + 4, 480), 2800)}px`;
+        } catch {}
+      });
+      preview.append(loading, frame);
+      emailContent = preview;
+    }
+    body.append(facts, emailContent);
     details.append(heading, body);
+    details.open = state.inboxExpansion.has(item.id);
+    details.addEventListener('toggle', () => {
+      if (details.open) {
+        state.inboxExpansion.add(item.id);
+        loadHtmlPreview();
+      } else {
+        state.inboxExpansion.delete(item.id);
+      }
+    });
+    if (details.open) loadHtmlPreview();
     return details;
   };
   const inquiries = items.filter((item) => item.classification === 'inquiry');

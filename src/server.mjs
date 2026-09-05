@@ -12,6 +12,7 @@ import { BrevoClient } from './lib/brevo-client.mjs';
 import { FeishuClient } from './lib/feishu-client.mjs';
 import { FumengClient } from './lib/fumeng-client.mjs';
 import { InboxStore } from './lib/inbox-store.mjs';
+import { buildInboundEmailDocument } from './lib/inbound-email-html.mjs';
 import {
   getMailboxSettings,
   loadMailboxSettings,
@@ -453,6 +454,23 @@ async function handleApi(request, response, url) {
         state: inbox.getState(config.mailbox.username),
       },
     });
+  }
+
+  const inboxHtmlMatch = url.pathname.match(/^\/api\/inbox\/([^/]+)\/html$/);
+  if (request.method === 'GET' && inboxHtmlMatch) {
+    const message = inbox.get(decodeURIComponent(inboxHtmlMatch[1]));
+    if (!message) throw new AppError('收件记录不存在', { status: 404, code: 'NOT_FOUND' });
+    if (!message.htmlBody) throw new AppError('该邮件没有可显示的 HTML 内容', { status: 404, code: 'HTML_NOT_AVAILABLE' });
+    response.writeHead(200, {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'private, no-store',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+      'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+      'content-security-policy': "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src https: http: data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+    });
+    response.end(buildInboundEmailDocument(message.htmlBody));
+    return;
   }
 
   if (request.method === 'POST' && url.pathname === '/api/inbox/poll') {

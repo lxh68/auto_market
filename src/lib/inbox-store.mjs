@@ -17,8 +17,8 @@ function parseJson(value, fallback) {
   try { return value ? JSON.parse(value) : fallback; } catch { return fallback; }
 }
 
-function mapMessage(row) {
-  return {
+function mapMessage(row, { includeHtml = false } = {}) {
+  const message = {
     id: row.id,
     mailbox: row.mailbox,
     uid: Number(row.uid),
@@ -30,6 +30,7 @@ function mapMessage(row) {
     subject: row.subject,
     receivedAt: row.received_at,
     textBody: row.text_body,
+    htmlAvailable: Boolean(row.html_body),
     preview: row.preview,
     classification: row.classification,
     matched: Boolean(row.marketing_job_id),
@@ -43,6 +44,8 @@ function mapMessage(row) {
     feishuSyncError: row.feishu_sync_error,
     createdAt: row.created_at,
   };
+  if (includeHtml) message.htmlBody = row.html_body || '';
+  return message;
 }
 
 export class InboxStore {
@@ -55,7 +58,8 @@ export class InboxStore {
         id TEXT PRIMARY KEY, mailbox TEXT NOT NULL, uid_validity TEXT NOT NULL DEFAULT '', uid INTEGER NOT NULL,
         message_id TEXT NOT NULL DEFAULT '', in_reply_to TEXT NOT NULL DEFAULT '', references_json TEXT NOT NULL DEFAULT '[]',
         from_email TEXT NOT NULL DEFAULT '', from_name TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '',
-        received_at TEXT NOT NULL, text_body TEXT NOT NULL DEFAULT '', preview TEXT NOT NULL DEFAULT '',
+        received_at TEXT NOT NULL, text_body TEXT NOT NULL DEFAULT '', html_body TEXT NOT NULL DEFAULT '',
+        html_checked INTEGER NOT NULL DEFAULT 0, preview TEXT NOT NULL DEFAULT '',
         classification TEXT NOT NULL, match_method TEXT NOT NULL DEFAULT '', marketing_job_id TEXT NOT NULL DEFAULT '',
         customer_id TEXT NOT NULL DEFAULT '', company_name TEXT NOT NULL DEFAULT '', contact_name TEXT NOT NULL DEFAULT '',
         feishu_record_id TEXT NOT NULL DEFAULT '', feishu_sync_status TEXT NOT NULL DEFAULT '',
@@ -69,6 +73,9 @@ export class InboxStore {
         last_checked_at TEXT NOT NULL DEFAULT '', last_success_at TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT ''
       );
     `);
+    const columns = new Set(this.db.prepare('PRAGMA table_info(inbox_messages)').all().map((column) => column.name));
+    if (!columns.has('html_body')) this.db.exec("ALTER TABLE inbox_messages ADD COLUMN html_body TEXT NOT NULL DEFAULT ''");
+    if (!columns.has('html_checked')) this.db.exec('ALTER TABLE inbox_messages ADD COLUMN html_checked INTEGER NOT NULL DEFAULT 0');
   }
 
   getState(mailbox) {
@@ -105,28 +112,43 @@ export class InboxStore {
     const id = crypto.createHash('sha256')
       .update([mailbox, uidValidity, uid, messageId].join('|')).digest('hex');
     const classification = CLASSIFICATIONS.has(input.classification) ? input.classification : 'unmatched';
+    const htmlChecked = input.htmlChecked === true ? 1 : 0;
+    const htmlBody = htmlChecked ? clean(input.htmlBody) : '';
     const now = new Date().toISOString();
+    const existing = this.db.prepare('SELECT id FROM inbox_messages WHERE id = ?').get(id);
     const result = this.db.prepare(`
-      INSERT OR IGNORE INTO inbox_messages (
+      INSERT INTO inbox_messages (
         id, mailbox, uid_validity, uid, message_id, in_reply_to, references_json,
-        from_email, from_name, subject, received_at, text_body, preview, classification,
+        from_email, from_name, subject, received_at, text_body, html_body, html_checked, preview, classification,
         match_method, marketing_job_id, customer_id, company_name, contact_name,
         feishu_record_id, feishu_sync_status, feishu_sync_error, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        html_body = CASE WHEN excluded.html_checked = 1 THEN excluded.html_body ELSE inbox_messages.html_body END,
+        html_checked = CASE WHEN excluded.html_checked = 1 THEN 1 ELSE inbox_messages.html_checked END
     `).run(
       id, mailbox, uidValidity, uid, messageId, clean(input.inReplyTo), JSON.stringify(input.references || []),
       normalizeEmail(input.fromEmail), clean(input.fromName), clean(input.subject), clean(input.receivedAt) || now,
-      clean(input.textBody).slice(0, 20_000), clean(input.preview).slice(0, 600), classification,
+      clean(input.textBody).slice(0, 20_000), htmlBody, htmlChecked, clean(input.preview).slice(0, 600), classification,
       clean(input.matchMethod), clean(input.marketingJobId), clean(input.customerId), clean(input.companyName),
       clean(input.contactName), clean(input.feishuRecordId), clean(input.feishuSyncStatus),
       clean(input.feishuSyncError), now,
     );
-    return { created: Number(result.changes) > 0, item: this.get(id) };
+    return { created: !existing && Number(result.changes) > 0, item: this.get(id) };
   }
 
   get(id) {
     const row = this.db.prepare('SELECT * FROM inbox_messages WHERE id = ?').get(clean(id));
-    return row ? mapMessage(row) : null;
+    return row ? mapMessage(row, { includeHtml: true }) : null;
+  }
+
+  listMissingHtml({ mailbox, uidValidity, limit = 100 } = {}) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
+    return this.db.prepare(`
+      SELECT id, uid FROM inbox_messages
+      WHERE mailbox = ? AND uid_validity = ? AND html_checked = 0
+      ORDER BY received_at DESC LIMIT ?
+    `).all(normalizeEmail(mailbox), clean(uidValidity), safeLimit).map((row) => ({ id: row.id, uid: Number(row.uid) }));
   }
 
   markFeishuSync(id, { status, error = '' } = {}) {

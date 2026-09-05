@@ -1,6 +1,7 @@
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { AppError } from '../lib/errors.mjs';
+import { prepareInboundEmailHtml } from '../lib/inbound-email-html.mjs';
 
 function clean(value) {
   return value === undefined || value === null ? '' : String(value).trim();
@@ -132,9 +133,11 @@ export class MailboxMonitor {
         const since = new Date(Date.now() - Number(mailbox.initialLookbackDays || 30) * 86_400_000);
         uids = await client.search({ since }, { uid: true });
       }
-      uids = [...new Set((uids || []).map(Number).filter((uid) => uid > lastUid))]
-        .sort((left, right) => left - right)
-        .slice(0, Number(mailbox.maxMessagesPerPoll || 200));
+      const maxMessages = Number(mailbox.maxMessagesPerPoll || 200);
+      const newUids = [...new Set((uids || []).map(Number).filter((uid) => uid > lastUid))]
+        .sort((left, right) => left - right);
+      const missingHtml = this.inbox.listMissingHtml({ mailbox: mailboxKey, uidValidity, limit: maxMessages });
+      uids = [...new Set([...newUids, ...missingHtml.map((item) => item.uid)])].slice(0, maxMessages);
       if (!uids.length) {
         this.inbox.updateState(mailboxKey, { uidValidity, lastUid: Math.max(lastUid, highestUid), success: true });
         return result;
@@ -154,12 +157,13 @@ export class MailboxMonitor {
           const match = this.marketing.findSentJobForInbound({ messageIds: references, senderEmail: fromEmail });
           const classification = classifyMessage(parsed, fromEmail, Boolean(match));
           const textBody = clean(parsed.text).slice(0, 20_000);
+          const htmlBody = prepareInboundEmailHtml(parsed);
           const preview = textBody.replace(/\s+/g, ' ').slice(0, 600);
           const receivedAt = isoDate(parsed.date || message.envelope?.date);
           const stored = this.inbox.ingest({
             mailbox: mailboxKey, uidValidity, uid, messageId: parsed.messageId,
             inReplyTo: parsed.inReplyTo, references, fromEmail, fromName: from.name,
-            subject: parsed.subject, receivedAt, textBody, preview, classification,
+            subject: parsed.subject, receivedAt, textBody, htmlBody, htmlChecked: true, preview, classification,
             matchMethod: match?.method, marketingJobId: match?.job.id,
             customerId: match?.job.customerId, companyName: match?.job.companyName,
             contactName: match?.job.contactName, feishuRecordId: match?.job.feishuRecordId,
@@ -173,11 +177,13 @@ export class MailboxMonitor {
               else result.failed += 1;
             }
           }
-          if (stored.created) result.created += 1;
-          if (classification === 'inquiry' || classification === 'opt_out') result.inquiries += 1;
-          else if (classification === 'auto_reply') result.autoReplies += 1;
-          else if (classification === 'bounce') result.bounces += 1;
-          else result.unmatched += 1;
+          if (stored.created) {
+            result.created += 1;
+            if (classification === 'inquiry' || classification === 'opt_out') result.inquiries += 1;
+            else if (classification === 'auto_reply') result.autoReplies += 1;
+            else if (classification === 'bounce') result.bounces += 1;
+            else result.unmatched += 1;
+          }
           result.checked += 1;
           lastUid = Math.max(lastUid, uid);
           this.inbox.updateState(mailboxKey, { uidValidity, lastUid, success: true });

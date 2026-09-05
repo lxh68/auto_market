@@ -21,6 +21,14 @@ test('inbox store deduplicates messages and summarizes reply classifications', (
   store.ingest({ ...base, uid: 11, messageId: '<auto-1>', classification: 'auto_reply' });
   assert.equal(first.created, true);
   assert.equal(duplicate.created, false);
+  assert.equal(store.listMissingHtml({ mailbox: 'marketing@kulon.com', uidValidity: '1' }).length, 2);
+  const updated = store.ingest({
+    ...base, uid: 10, messageId: '<reply-1>', classification: 'inquiry',
+    htmlBody: '<p>Please quote.</p>', htmlChecked: true,
+  });
+  assert.equal(updated.created, false);
+  assert.equal(store.get(first.item.id).htmlBody, '<p>Please quote.</p>');
+  assert.equal(store.listMissingHtml({ mailbox: 'marketing@kulon.com', uidValidity: '1' }).length, 1);
   const dashboard = store.getDashboard({ from: '2026-09-05T00:00:00.000Z' });
   assert.deepEqual(dashboard.summary, {
     total: 2, inquiries: 1, matched: 1, autoReplies: 1, bounces: 0, unmatched: 0,

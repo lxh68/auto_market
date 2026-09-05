@@ -351,6 +351,9 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
 .inbox-message-facts { display: flex; flex-wrap: wrap; gap: 10px 22px; margin-bottom: 12px; color: var(--muted); font-size: 9px; }
 .inbox-message-facts strong { margin-left: 5px; color: var(--ink-soft); }
 .inbox-message-body pre { max-height: 420px; margin: 0; padding: 13px; overflow: auto; color: var(--ink-soft); background: var(--surface-soft); border: 1px solid var(--line); border-radius: 4px; font: 10px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.inbox-html-preview { position: relative; min-height: 480px; overflow: hidden; background: #fff; border: 1px solid var(--line); border-radius: 4px; }
+.inbox-html-frame { display: block; width: 100%; min-height: 480px; border: 0; background: #fff; }
+.inbox-html-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); background: var(--surface-soft); font-size: 10px; z-index: 1; }
 .mailbox-settings-panel { border-left: 3px solid var(--blue); }
 .delivery-section-heading { display: grid; grid-template-columns: minmax(135px,.3fr) minmax(0,1fr); align-items: end; gap: 12px; }
 .screening-batch-summary { min-width: 0; padding: 0; }
@@ -624,9 +627,13 @@ select { min-height: 38px; padding: 7px 30px 7px 10px; }
   .inbox-section-heading { align-items: stretch; flex-direction: column; }
   .inbox-tools { width: 100%; }
   .inbox-tools select { min-width: 0; flex: 1; }
-  .inbox-message > summary { grid-template-columns: minmax(0,1fr) auto 18px; gap: 8px; }
-  .inbox-message-subject { grid-column: 1; }
-  .inbox-message time { grid-column: 2; grid-row: 2; }
+  .inbox-message > summary { grid-template-columns: minmax(0,1fr) auto; gap: 7px 10px; }
+  .inbox-message-identity { grid-column: 1 / -1; }
+  .inbox-message-subject { grid-column: 1; grid-row: 2; }
+  .inbox-message > summary .delivery-status { grid-column: 2; grid-row: 2; }
+  .inbox-message time { grid-column: 1; grid-row: 3; text-align: left; }
+  .inbox-message-arrow { grid-column: 2; grid-row: 3; justify-self: end; }
+  .inbox-html-preview, .inbox-html-frame { min-height: 420px; }
   .delivery-panel .section-heading { align-items: stretch; flex-direction: column; }
   .delivery-section-heading { grid-template-columns: 1fr; }
   .delivery-section-heading .delivery-tools, .screening-batch-summary { grid-column: 1; grid-row: auto; }

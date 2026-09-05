@@ -94,6 +94,42 @@ test('mailbox connection can be tested before monitoring is enabled', async () =
   });
 });
 
+test('mailbox monitor backfills HTML for an existing stored message', async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kulon-mailbox-html-backfill-'));
+  const inbox = new InboxStore({ databasePath: path.join(directory, 'inbox.sqlite') });
+  t.after(() => { inbox.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+  const existing = inbox.ingest({
+    mailbox: 'marketing@kulon.com', uidValidity: '3', uid: 1, messageId: '<existing-html>',
+    fromEmail: 'buyer@example.com', receivedAt: '2026-09-04T08:00:00.000Z',
+    subject: 'Re: quotation', textBody: 'Please quote.', classification: 'unmatched',
+  });
+  inbox.updateState('marketing@kulon.com', { uidValidity: '3', lastUid: 1, success: true });
+  const source = Buffer.from([
+    'From: Buyer <buyer@example.com>', 'To: marketing@kulon.com',
+    'Date: Thu, 04 Sep 2026 16:00:00 +0800', 'Message-ID: <existing-html>',
+    'Subject: Re: quotation', 'Content-Type: text/html; charset=utf-8', '',
+    '<table style="color:#063"><tr><td>Please quote.</td></tr></table>',
+  ].join('\r\n'));
+  const imap = {
+    mailbox: { exists: 1, uidNext: 2, uidValidity: 3n },
+    async connect() {}, async mailboxOpen() { return this.mailbox; },
+    async *fetch() { yield { uid: 1, source }; }, async logout() {},
+  };
+  const monitor = new MailboxMonitor({
+    config: { mailbox: {
+      enabled: true, host: 'imap.qiye.aliyun.com', port: 993, secure: true,
+      username: 'marketing@kulon.com', password: 'secret', folder: 'INBOX',
+      initialLookbackDays: 30, maxMessagesPerPoll: 200,
+    } },
+    inbox, marketing: { findSentJobForInbound: () => null }, imapFactory: () => imap,
+  });
+  const result = await monitor.poll();
+  assert.equal(result.created, 0);
+  assert.equal(result.checked, 1);
+  assert.equal(inbox.get(existing.item.id).htmlBody.includes('<table style="color:#063">'), true);
+  assert.equal(inbox.listMissingHtml({ mailbox: 'marketing@kulon.com', uidValidity: '3' }).length, 0);
+});
+
 test('one malformed message does not block newer inbox messages', async (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kulon-mailbox-malformed-'));
   const inbox = new InboxStore({ databasePath: path.join(directory, 'inbox.sqlite') });

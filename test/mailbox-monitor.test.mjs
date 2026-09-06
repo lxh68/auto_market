@@ -81,6 +81,25 @@ test('unsubscribe text in an unmatched newsletter is left to MiMo', async () => 
   assert.equal(aiCalls, 1);
 });
 
+test('B2B platform lead alerts are unrelated even when they contain RFQ language', async () => {
+  let aiCalls = 0;
+  const monitor = new MailboxMonitor({
+    mimo: {
+      configured: true,
+      async classifyInboundEmail() { aiCalls += 1; throw new Error('should not run'); },
+    },
+  });
+  const result = await monitor.classify({
+    subject: 'You received a new purchase inquiry through B2Brazil',
+    text: 'Buyer requests a formal quotation, unit price and lead time.',
+    headers: new Map(),
+  }, 'b2brazil@b2blead.co', null);
+  assert.equal(result.classification, 'unrelated');
+  assert.equal(result.source, 'rule');
+  assert.match(result.reason, /第三方 B2B 平台/);
+  assert.equal(aiCalls, 0);
+});
+
 test('mailbox classification falls back conservatively when MiMo fails', async () => {
   const monitor = new MailboxMonitor({
     mimo: {

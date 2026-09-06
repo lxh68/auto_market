@@ -63,7 +63,7 @@ function deterministicClassification(parsed, fromEmail, matched) {
   const subject = clean(parsed.subject).toLowerCase();
   const newestText = extractNewestReply(parsed.text);
   const body = newestText.toLowerCase();
-  const localPart = normalizeEmail(fromEmail).split('@')[0];
+  const [localPart, senderDomain = ''] = normalizeEmail(fromEmail).split('@');
   const autoSubmitted = header(parsed, 'auto-submitted').toLowerCase();
   const precedence = header(parsed, 'precedence').toLowerCase();
   const bounce = ['mailer-daemon', 'postmaster'].includes(localPart)
@@ -76,6 +76,12 @@ function deterministicClassification(parsed, fromEmail, matched) {
     || /out of office|automatic reply|auto(?:matic)?[ -]?reply|autoreply|away from (?:the )?office|vacation reply/.test(subject);
   if (autoReply) return classificationResult('auto_reply', {
     confidence: 1, reason: '邮件头或主题表明这是自动回复。', summary: '',
+  });
+  const b2bPlatformDomains = /(?:^|\.)(?:b2blead\.co|b2brazil\.com|tradekey\.com|exporthub\.com|go4worldbusiness\.com)$/i;
+  if (b2bPlatformDomains.test(senderDomain)) return classificationResult('unrelated', {
+    confidence: 0.99,
+    reason: '这是第三方 B2B 平台的线索推广或采购信息通知，不是买家直接发来的询盘。',
+    summary: '',
   });
   const optOut = /\b(unsubscribe|remove me|stop (?:emailing|contacting)|do not contact|not interested|no interest)\b|退订|取消订阅|不要再(?:发|联系)|停止(?:发送|联系)|没(?:有)?兴趣/i.test(`${subject}\n${body}`);
   if (optOut && matched) return classificationResult('opt_out', {
@@ -137,7 +143,7 @@ export class MailboxMonitor {
   async classify(parsed, fromEmail, match) {
     const matched = Boolean(match);
     const fallback = deterministicClassification(parsed, fromEmail, matched);
-    if (['bounce', 'auto_reply', 'opt_out'].includes(fallback.classification)) return fallback;
+    if (fallback.source === 'rule') return fallback;
     if (!this.mimo?.configured) return fallback;
     try {
       return await this.mimo.classifyInboundEmail({

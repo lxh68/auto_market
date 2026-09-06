@@ -34,6 +34,7 @@ test('MiMo client sends a non-thinking structured classification request', async
   assert.equal(calls[0].body.response_format.type, 'json_object');
   assert.equal(calls[0].body.messages[1].content.includes('buyer@example.com'), false);
   assert.match(calls[0].body.messages[0].content, /changed\/deactivated email address/);
+  assert.match(calls[0].body.messages[0].content, /third-party B2B marketplace lead alert/);
 });
 
 test('MiMo client retries without response_format when the endpoint rejects it', async () => {

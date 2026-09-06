@@ -100,6 +100,29 @@ test('B2B platform lead alerts are unrelated even when they contain RFQ language
   assert.equal(aiCalls, 0);
 });
 
+test('KULON internal and explicitly tagged test mail never become sales leads', async () => {
+  let aiCalls = 0;
+  const monitor = new MailboxMonitor({
+    mimo: {
+      configured: true,
+      async classifyInboundEmail() { aiCalls += 1; throw new Error('should not run'); },
+    },
+  });
+  const internal = await monitor.classify({
+    subject: 'Hello', text: 'Please contact me.', headers: new Map(),
+  }, 'allen@kulon.com', null);
+  const testReply = await monitor.classify({
+    subject: 'Re: [TEST] MEAN WELL sender verification',
+    text: 'I hope we establish a good relationship.', headers: new Map(),
+  }, 'owner-account@gmail.com', null);
+  assert.equal(internal.classification, 'unrelated');
+  assert.equal(testReply.classification, 'unrelated');
+  assert.equal(internal.source, 'rule');
+  assert.equal(testReply.source, 'rule');
+  assert.match(testReply.reason, /测试邮件/);
+  assert.equal(aiCalls, 0);
+});
+
 test('mailbox classification falls back conservatively when MiMo fails', async () => {
   const monitor = new MailboxMonitor({
     mimo: {

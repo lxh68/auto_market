@@ -82,7 +82,7 @@ Definitions:
 - potential_interest: genuine interest that may lead to business but lacks enough detail for a concrete quotation, such as asking for a catalog, product information, distributor cooperation, or saying they may have a project.
 - ordinary_reply: human reply without a sales opportunity, such as only "thanks", "received", an acknowledgement, a conversational courtesy, or a notice that the sender has changed email address or contact details.
 - opt_out: explicit refusal, no interest, unsubscribe, or request to stop all contact in any language. A changed/deactivated email address with a replacement contact is ordinary_reply, not opt_out.
-- unrelated: newsletter, internal notice, promotion, spam, third-party B2B marketplace lead alert, or content unrelated to a possible MEAN WELL power supply purchase. A marketplace/platform notification that quotes or advertises a buyer request is unrelated because the platform, not the buyer, sent it.
+- unrelated: test message, internal KULON message, newsletter, internal notice, promotion, spam, third-party B2B marketplace lead alert, or content unrelated to a possible MEAN WELL power supply purchase. A marketplace/platform notification that quotes or advertises a buyer request is unrelated because the platform, not the buyer, sent it.
 
 Do not infer purchase intent from the quoted outbound email. The newest sender text is the primary evidence. A bare acknowledgement is not an inquiry.`;
 

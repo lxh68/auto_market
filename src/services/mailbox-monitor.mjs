@@ -77,6 +77,13 @@ function deterministicClassification(parsed, fromEmail, matched) {
   if (autoReply) return classificationResult('auto_reply', {
     confidence: 1, reason: '邮件头或主题表明这是自动回复。', summary: '',
   });
+  const internalOrTest = /(?:^|\.)kulon\.com$/i.test(senderDomain)
+    || /\[(?:test|测试)\]|【(?:test|测试)】|测试邮件/i.test(subject);
+  if (internalOrTest) return classificationResult('unrelated', {
+    confidence: 1,
+    reason: '这是 KULON 内部邮件或带有明确 TEST 标记的测试邮件，不属于客户询盘。',
+    summary: '',
+  });
   const b2bPlatformDomains = /(?:^|\.)(?:b2blead\.co|b2brazil\.com|tradekey\.com|exporthub\.com|go4worldbusiness\.com)$/i;
   if (b2bPlatformDomains.test(senderDomain)) return classificationResult('unrelated', {
     confidence: 0.99,

@@ -72,8 +72,53 @@ function validEmail(value) {
 
 const COMPANY_EMAIL_LIMIT = 5;
 const MIN_EMAIL_MODELS = 6;
-const ACCEPTED_PRODUCT_IMAGE_SOURCES = new Set(['exact_model_asset', 'base_model_asset']);
+const ACCEPTED_PRODUCT_IMAGE_SOURCES = new Set([
+  'exact_model_asset',
+  'exact_model_manifest',
+  'base_model_asset',
+]);
 const SECOND_TOUCH_CAMPAIGN = 'second_touch_v1';
+const imageReadyCatalogCache = new WeakMap();
+
+function withProductImages(products, emailAssets) {
+  return products.map((product) => ({
+    ...product,
+    ...getProductImage(product.model, emailAssets),
+  }));
+}
+
+function imageReadyCatalog(catalog, emailAssets) {
+  if (catalog && typeof catalog === 'object' && imageReadyCatalogCache.has(catalog)) {
+    return imageReadyCatalogCache.get(catalog);
+  }
+  const ready = {
+    ...catalog,
+    entries: (catalog?.entries || []).filter((entry) => {
+      const image = getProductImage(entry.model, emailAssets);
+      return image.imageAvailable && ACCEPTED_PRODUCT_IMAGE_SOURCES.has(image.imageSource);
+    }),
+  };
+  if (catalog && typeof catalog === 'object') imageReadyCatalogCache.set(catalog, ready);
+  return ready;
+}
+
+export function selectEmailProducts({ recommendedProducts, catalog, limit, emailAssets }) {
+  const selected = withProductImages(selectPricedModels({
+    recommendedProducts,
+    catalog,
+    limit,
+  }), emailAssets);
+  if (selected.every((product) => (
+    product.imageAvailable && ACCEPTED_PRODUCT_IMAGE_SOURCES.has(product.imageSource)
+  ))) return selected;
+
+  const alternatives = withProductImages(selectPricedModels({
+    recommendedProducts,
+    catalog: imageReadyCatalog(catalog, emailAssets),
+    limit,
+  }), emailAssets);
+  return alternatives.length >= MIN_EMAIL_MODELS ? alternatives : selected;
+}
 
 export function addBusinessDays(value, days) {
   const date = new Date(value);
@@ -721,17 +766,14 @@ export class MarketingService {
       };
     }
 
-    const pricedProducts = this.priceCatalog
-      ? selectPricedModels({
+    const productsWithImages = this.priceCatalog
+      ? selectEmailProducts({
           recommendedProducts: firstDraft?.recommendedProducts || [],
           catalog: this.priceCatalog,
           limit: this.config.pricing?.maxEmailModels || 8,
+          emailAssets: this.config.emailAssets,
         })
       : [];
-    const productsWithImages = pricedProducts.map((product) => ({
-      ...product,
-      ...getProductImage(product.model, this.config.emailAssets),
-    }));
     if (this.priceCatalog && !this.priceCatalog.entries?.length) {
       const reason = `未排除：客户业务精准且联系人可用，但报价目录不可用，暂不发送。${this.priceCatalog.error || '报价目录没有有效型号。'}`;
       recordExclusion(this.marketing, customer, null, 'price_catalog_unavailable', reason, {
@@ -761,7 +803,7 @@ export class MarketingService {
         queued: false,
         reason: 'product_images_missing',
         missingModels: missingProductImages.map((product) => product.model),
-        pricedProducts,
+        pricedProducts: productsWithImages,
         enrichment,
         decision,
         researchRecordId,
@@ -778,7 +820,15 @@ export class MarketingService {
         customer: assessedCustomer, contacts, enrichment, websiteEvidence, decision, draft: firstDraft,
         screeningResult: '营销目标·待补全', exclusionReason: reason,
       });
-      return { queued: false, reason: 'price_models_insufficient', enrichment, decision, researchRecordId, websiteEvidence, pricedProducts };
+      return {
+        queued: false,
+        reason: 'price_models_insufficient',
+        enrichment,
+        decision,
+        researchRecordId,
+        websiteEvidence,
+        pricedProducts: productsWithImages,
+      };
     }
     const queuedJobs = [];
     const excluded = [];
@@ -960,17 +1010,14 @@ export class MarketingService {
       endHour: this.config.marketing.sendWindowEndHour,
       jitterMinutes,
     });
-    const pricedProducts = this.priceCatalog
-      ? selectPricedModels({
+    const productsWithImages = this.priceCatalog
+      ? selectEmailProducts({
           recommendedProducts: draft.recommendedProducts || [],
           catalog: this.priceCatalog,
           limit: this.config.pricing?.maxEmailModels || 8,
+          emailAssets: this.config.emailAssets,
         })
       : [];
-    const productsWithImages = pricedProducts.map((product) => ({
-      ...product,
-      ...getProductImage(product.model, this.config.emailAssets),
-    }));
     if (this.priceCatalog && productsWithImages.some((product) => !product.imageAvailable)) {
       throw new AppError('邮件暂未排队：报价型号缺少对应的具体产品图，请先补充型号图片', {
         status: 422,

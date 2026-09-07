@@ -5,6 +5,7 @@ import {
   MarketingService,
   secondTouchEligibleAt,
   draftQuality,
+  selectEmailProducts,
   screeningOutcome,
   websiteDecision,
 } from '../src/services/marketing-service.mjs';
@@ -18,6 +19,30 @@ function goodDraft() {
     emailBody: Array.from({ length: 100 }, (_, index) => `word${index}`).join(' '),
   };
 }
+
+test('priced product selection replaces missing model images with relevant image-ready models', () => {
+  const entries = Array.from({ length: 7 }, (_, index) => ({
+    model: `AD-${index + 1}A`,
+    marketingPrice: 10 + index,
+    currency: 'USD',
+    quoteDate: `2026-07-0${index + 1}`,
+  }));
+  const availableImages = Object.fromEntries(entries.slice(0, 6).map((entry) => [
+    entry.model,
+    `https://assets.example/${entry.model}.png`,
+  ]));
+
+  const products = selectEmailProducts({
+    recommendedProducts: [{ name: 'AD series', reason: 'Backup power application' }],
+    catalog: { entries },
+    limit: 6,
+    emailAssets: { availableImages },
+  });
+
+  assert.equal(products.length, 6);
+  assert.ok(products.every((product) => product.imageAvailable));
+  assert.ok(products.every((product) => product.imageSource === 'exact_model_asset'));
+});
 
 test('automatic draft quality requires a valid recipient, applied write-back, and clean content', () => {
   const base = {

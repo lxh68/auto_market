@@ -42,6 +42,7 @@ test('draft service selects an emailed contact and excludes email from model inp
   assert.doesNotMatch(modelRequest.input, /aarav@example\.com/);
   assert.match(modelRequest.instructions, /MEAN WELL KULON TEAM/);
   assert.match(modelRequest.instructions, /Do not add a sender name/);
+  assert.match(modelRequest.instructions, /Do not require proof of an active sourcing project/);
   assert.doesNotMatch(modelRequest.instructions, /WhatsApp:/);
 });
 

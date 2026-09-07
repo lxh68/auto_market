@@ -6,6 +6,11 @@ import { DatabaseSync } from 'node:sqlite';
 const ACTIVE_STATUSES = ['queued', 'retry', 'processing', 'needs_attention', 'sent'];
 const EMAIL_STATUSES = ['queued', 'retry', 'processing', 'sent'];
 const EXPLICIT_EXCLUSION_CODE = 'not_precise';
+const ACCEPTED_PRODUCT_IMAGE_SOURCES = new Set([
+  'exact_model_asset',
+  'exact_model_manifest',
+  'base_model_asset',
+]);
 
 function clean(value) {
   return value === undefined || value === null ? '' : String(value).trim();
@@ -773,7 +778,7 @@ export class MarketingStore {
       const draft = parseJson(row.draft_json, {});
       const products = draft?.pricing?.products;
       return !Array.isArray(products) || !products.length || products.some((product) => (
-        !product.imageAvailable || !['exact_model_asset', 'base_model_asset'].includes(product.imageSource)
+        !product.imageAvailable || !ACCEPTED_PRODUCT_IMAGE_SOURCES.has(product.imageSource)
       ));
     }).map((row) => row.id);
     const now = new Date().toISOString();
@@ -784,6 +789,28 @@ export class MarketingStore {
       this.addEvent(id, 'cancelled', clean(reason));
     }
     return invalidIds.length;
+  }
+
+  recoverImageReadyCancelledJobs(reason = '邮件任务缺少具体型号产品图，已取消。') {
+    const rows = this.db.prepare(`
+      SELECT id, draft_json FROM marketing_jobs
+      WHERE status = 'cancelled' AND failure_reason = ?
+    `).all(clean(reason));
+    const validIds = rows.filter((row) => {
+      const products = parseJson(row.draft_json, {})?.pricing?.products;
+      return Array.isArray(products) && products.length && products.every((product) => (
+        product.imageAvailable && ACCEPTED_PRODUCT_IMAGE_SOURCES.has(product.imageSource)
+      ));
+    }).map((row) => row.id);
+    const now = new Date().toISOString();
+    for (const id of validIds) {
+      this.db.prepare(`
+        UPDATE marketing_jobs SET status = 'queued', failure_reason = '', updated_at = ?
+        WHERE id = ? AND status = 'cancelled'
+      `).run(now, id);
+      this.addEvent(id, 'restored', '产品图片来源已通过新版校验，恢复排队');
+    }
+    return validIds.length;
   }
 
   recordEnrichment(input) {

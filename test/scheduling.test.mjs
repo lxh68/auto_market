@@ -17,6 +17,13 @@ test('country scheduling resolves common markets and moves work to local busines
   assert.ok(next > fridayNightUtc);
 });
 
+test('country scheduling accepts common Apollo English country names', () => {
+  assert.equal(resolveCountryCode('United States'), 'US');
+  assert.equal(resolveTimeZone('United States'), 'America/New_York');
+  assert.equal(resolveCountryCode('Turkey'), 'TR');
+  assert.equal(resolveTimeZone('Turkey'), 'Europe/Istanbul');
+});
+
 test('country scheduling covers queued international markets without silently falling back to UTC', () => {
   const expected = new Map([
     ['厄瓜多尔', 'America/Guayaquil'], ['秘鲁', 'America/Lima'], ['菲律宾', 'Asia/Manila'],

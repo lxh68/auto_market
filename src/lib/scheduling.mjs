@@ -22,7 +22,8 @@ const COUNTRY_ALIASES = new Map(Object.entries({
   '哥伦比亚': 'CO', '委内瑞拉': 'VE', '玻利维亚': 'BO', '巴拉圭': 'PY',
   '乌拉圭': 'UY', '巴拿马': 'PA', '哥斯达黎加': 'CR', '尼加拉瓜': 'NI',
   '危地马拉': 'GT', '洪都拉斯': 'HN', '萨尔瓦多': 'SV', '多米尼加共和国': 'DO',
-  UAE: 'AE', USA: 'US', UK: 'GB', 'South Korea': 'KR', Türkiye: 'TR', Russia: 'RU',
+  UAE: 'AE', USA: 'US', US: 'US', 'United States': 'US', 'United States of America': 'US',
+  UK: 'GB', 'South Korea': 'KR', Turkey: 'TR', Türkiye: 'TR', Russia: 'RU',
 }));
 
 const PRIMARY_TIMEZONES = new Map(Object.entries({

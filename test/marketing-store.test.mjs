@@ -137,6 +137,11 @@ test('legacy jobs without exact model images are cancelled before delivery', (t)
     email: 'current@example.com',
     draft: { pricing: { products: [{ model: 'LRS-350-24', imageAvailable: true, imageSource: 'exact_model_asset' }] } },
   }));
+  const manifest = store.enqueue(input({
+    customerId: 'customer-2',
+    email: 'manifest@example.com',
+    draft: { pricing: { products: [{ model: 'HDR-60-24', imageAvailable: true, imageSource: 'exact_model_manifest' }] } },
+  }));
 
   const cancelled = store.cancelJobsMissingExactProductImages('missing exact model image');
 
@@ -144,6 +149,19 @@ test('legacy jobs without exact model images are cancelled before delivery', (t)
   assert.equal(store.getJob(legacy.job.id).status, 'cancelled');
   assert.equal(store.getJob(legacy.job.id).failureReason, 'missing exact model image');
   assert.equal(store.getJob(current.job.id).status, 'queued');
+  assert.equal(store.getJob(manifest.job.id).status, 'queued');
+});
+
+test('cancelled jobs with newly accepted image sources are restored', (t) => {
+  const store = makeStore(t);
+  const job = store.enqueue(input({
+    draft: { pricing: { products: [{ model: 'HDR-60-24', imageAvailable: true, imageSource: 'exact_model_manifest' }] } },
+  }));
+  store.markCancelled(job.job.id, '邮件任务缺少具体型号产品图，已取消。');
+
+  assert.equal(store.recoverImageReadyCancelledJobs(), 1);
+  assert.equal(store.getJob(job.job.id).status, 'queued');
+  assert.equal(store.getJob(job.job.id).failureReason, '');
 });
 
 test('recent enrichment attempts apply customer cooldown even when no job was queued', (t) => {

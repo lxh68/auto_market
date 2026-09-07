@@ -26,7 +26,8 @@
     "feishu:dedupe-companies": "node scripts/dedupe-feishu-companies.mjs",
     "feishu:remove-send-permission": "node scripts/remove-feishu-send-permission-field.mjs",
     "marketing:refresh-queued-html": "node scripts/refresh-queued-email-html.mjs",
-    "marketing:reschedule-timezones": "node scripts/reschedule-timezone-queue.mjs"
+    "marketing:reschedule-timezones": "node scripts/reschedule-timezone-queue.mjs",
+    "marketing:requeue-image-blocked": "node scripts/requeue-image-blocked-drafts.mjs"
   },
   "engines": {
     "node": ">=22.13"

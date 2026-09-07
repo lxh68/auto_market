@@ -60,6 +60,10 @@ const cancelledLegacyMarketingJobs = priceCatalog.entries.length
 if (cancelledLegacyMarketingJobs) {
   console.warn(`Cancelled ${cancelledLegacyMarketingJobs} legacy marketing jobs without exact model images.`);
 }
+const recoveredImageReadyJobs = marketingStore.recoverImageReadyCancelledJobs();
+if (recoveredImageReadyJobs) {
+  console.log(`Restored ${recoveredImageReadyJobs} marketing jobs with valid product images.`);
+}
 const enrichment = new EnrichmentService({ apollo, fumeng, marketing: marketingStore, config });
 const marketing = new MarketingService({
   fumeng, enrichment, drafts, marketing: marketingStore, brevo, delivery, feishu, config, priceCatalog,

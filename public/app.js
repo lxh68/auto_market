@@ -329,7 +329,10 @@ function renderMiMoSettings(settings) {
 async function loadMiMoSettings() {
   if (state.demoMode) return;
   try { renderMiMoSettings(await api('/api/settings/mimo', { headers: settingsHeaders() })); }
-  catch (error) { elements['mimo-settings-status'].textContent = error.message; }
+  catch (error) {
+    elements['mimo-connection-state'].textContent = '无法读取配置';
+    elements['mimo-settings-status'].textContent = error.message;
+  }
 }
 
 async function saveMiMoSettings(event) {
@@ -399,7 +402,10 @@ function renderMailboxSettings(settings) {
 async function loadMailboxSettings() {
   if (state.demoMode) return;
   try { renderMailboxSettings(await api('/api/settings/mailbox', { headers: settingsHeaders() })); }
-  catch (error) { elements['mailbox-settings-status'].textContent = error.message; }
+  catch (error) {
+    elements['mailbox-connection-state'].textContent = '无法读取配置';
+    elements['mailbox-settings-status'].textContent = error.message;
+  }
 }
 
 async function saveMailboxSettings(event) {
@@ -450,8 +456,11 @@ async function saveMailboxSettings(event) {
 function renderMarketingSettings(settings) {
   if (!settings) return;
   state.marketingSettings = settings;
+  const controlled = Boolean(state.health?.capabilities?.controlledSending);
+  const effectiveDailyLimit = controlled
+    ? state.health.controlledDailySendLimit : settings.dailySendLimit;
   elements['daily-company-limit'].value = String(settings.dailyCompanyLimit || 300);
-  elements['daily-email-limit'].textContent = String(settings.dailySendLimit || 300);
+  elements['daily-email-limit'].textContent = String(effectiveDailyLimit || 300);
   elements['companies-marketed-today'].textContent = String(settings.companiesMarketedToday || 0);
   elements['metric-marketed'].textContent = String(settings.companiesMarketedToday || 0);
   elements['emails-queued-today'].textContent = String(settings.emailsAllocatedToday || 0);
@@ -468,14 +477,17 @@ function renderMarketingSettings(settings) {
     ? `${missingResearchRecords} 条 Apollo 背调尚未完成飞书留痕，可能正在处理或等待中断恢复`
     : '今天所有 Apollo 背调均已写入飞书';
   elements['research-remaining-today'].textContent = String(settings.remainingResearchToday || 0);
-  elements['emails-remaining-today'].textContent = String(settings.remainingEmailsToday || 0);
+  elements['emails-remaining-today'].textContent = String(controlled
+    ? state.health.controlledRemainingEmailsToday : (settings.remainingEmailsToday || 0));
   const enabled = settings.enabled !== false;
   elements['marketing-toggle'].classList.toggle('is-active', enabled);
   elements['marketing-toggle'].classList.toggle('is-paused', !enabled);
   elements['marketing-toggle'].setAttribute('aria-pressed', String(enabled));
   elements['marketing-toggle'].setAttribute('aria-label', enabled ? '暂停自动营销' : '开启自动营销');
   elements['marketing-toggle-label'].textContent = enabled ? '暂停营销' : '开启营销';
-  elements['marketing-toggle-status'].textContent = enabled
+  elements['marketing-toggle-status'].textContent = controlled
+    ? '自动营销已暂停；仅审核批准的任务可由 n8n 调度'
+    : enabled
     ? settings.researchEnabled === false && settings.sendingEnabled === true
       ? '运行中：背调暂停，只发送现有队列'
       : '当前已开启，后台会继续运行'
@@ -497,14 +509,20 @@ function renderMarketingSettings(settings) {
   elements['email-sending-toggle'].setAttribute('aria-pressed', String(sendingEnabled));
   elements['email-sending-toggle'].setAttribute('aria-label', sendingEnabled ? '暂停邮箱发送' : '开启邮箱发送');
   elements['email-sending-toggle-label'].textContent = sendingEnabled ? '暂停发信' : '开启发信';
-  elements['email-sending-toggle-status'].textContent = sendingEnabled
+  elements['email-sending-toggle-status'].textContent = controlled
+    ? '受控发信：仅限已批准任务、白名单和当日硬上限'
+    : sendingEnabled
     ? (brevoBlocked
       ? text(state.health.brevo.message, 'Brevo 授权受阻，队列已保留')
       : enabled ? '已开启，排期到期后会调用 Brevo 发送' : '已开启，但营销总开关关闭，暂不会发送')
     : '当前已关闭，不会真正发信';
   document.querySelectorAll('[data-daily-limit]').forEach((element) => {
-    element.textContent = String(settings.dailySendLimit || 300);
+    element.textContent = String(effectiveDailyLimit || 300);
   });
+  const planDescription = document.querySelector('.daily-company-control > div > p:nth-child(3)');
+  if (controlled && planDescription) {
+    planDescription.textContent = '受控模式下仅调度人工审核批准的任务；实际发送还受收件人白名单和每日硬上限约束。';
+  }
 }
 
 async function saveMarketingSettings(event) {
@@ -617,7 +635,10 @@ async function toggleApolloResearch() {
 async function loadRelaySettings() {
   if (state.demoMode) return;
   try { renderRelaySettings(await api('/api/settings/relay', { headers: settingsHeaders() })); }
-  catch (error) { elements['relay-settings-status'].textContent = error.message; }
+  catch (error) {
+    elements['relay-key-status'].textContent = '无法读取配置';
+    elements['relay-settings-status'].textContent = error.message;
+  }
 }
 
 async function saveRelaySettings(event) {
@@ -885,7 +906,10 @@ function renderDraft(bundle) {
   if (!warnings.length) elements['draft-warnings'].innerHTML = '<p class="no-warning">自动质检未发现明显风险。</p>';
   else elements['draft-warnings'].replaceChildren(...warnings.map((warning) => { const item = document.createElement('p'); item.textContent = warning; return item; }));
   elements['email-subject'].value = draft.emailSubject || ''; elements['email-body'].value = draft.emailBody || ''; elements['model-name'].textContent = draft.debug?.model || '';
-  elements['sync-status'].textContent = state.demoMode ? '示例模式，不写入飞书' : '尚未写入飞书'; elements['sync-feishu'].disabled = state.demoMode || !state.health?.capabilities?.feishu;
+  const controlled = Boolean(state.health?.capabilities?.controlledSending);
+  elements['sync-status'].textContent = state.demoMode ? '示例模式' : controlled ? '审核后可加入待批准队列' : '尚未写入飞书';
+  elements['sync-feishu'].textContent = controlled ? '加入待批准队列' : '写入飞书并排队';
+  elements['sync-feishu'].disabled = state.demoMode || (!controlled && !state.health?.capabilities?.feishu);
   updateEmailPreview(); setHidden(elements['draft-result'], false); renderDashboard();
 }
 
@@ -904,10 +928,21 @@ async function generateDraft() {
 async function syncFeishu() {
   if (!state.draftBundle || state.demoMode) return;
   state.draftBundle.draft.emailSubject = elements['email-subject'].value.trim(); state.draftBundle.draft.emailBody = elements['email-body'].value.trim();
-  elements['sync-feishu'].disabled = true; elements['sync-status'].textContent = '正在写入飞书...';
+  const controlled = Boolean(state.health?.capabilities?.controlledSending);
+  elements['sync-feishu'].disabled = true; elements['sync-status'].textContent = controlled ? '正在加入待批准队列...' : '正在写入飞书...';
   try {
-    const result = await api('/api/feishu/drafts', { method: 'POST', body: JSON.stringify(state.draftBundle) });
-    elements['sync-status'].textContent = `已写入飞书并进入队列 ${result.record?.record_id || ''}`; toast('草稿已写入飞书并进入发送队列', 'success'); await loadQueue();
+    if (controlled) {
+      const contact = state.contacts.find((item) => item.id === elements['contact-select'].value);
+      const result = await api('/api/marketing/controlled-queue', { method: 'POST',
+        body: JSON.stringify({ customerId: state.selectedCustomer.id, contactId: contact?.id, draft: state.draftBundle.draft }) });
+      elements['sync-status'].textContent = `已加入待批准队列 ${result.job?.id || ''}`;
+      toast('草稿已排队，请在发送队列审核并批准', 'success');
+    } else {
+      const result = await api('/api/feishu/drafts', { method: 'POST', body: JSON.stringify(state.draftBundle) });
+      elements['sync-status'].textContent = `已写入飞书并进入队列 ${result.record?.record_id || ''}`;
+      toast('草稿已写入飞书并进入发送队列', 'success');
+    }
+    await loadQueue();
   } catch (error) { elements['sync-status'].textContent = '写入失败'; toast(error.message, 'error'); }
   finally { elements['sync-feishu'].disabled = false; }
 }
@@ -953,7 +988,26 @@ function renderQueue() {
     preview.target = '_blank';
     preview.rel = 'noopener';
     preview.textContent = '查看邮件';
-    row.append(company, subject, status, preview); return row;
+    row.append(company, subject, status, preview);
+    if (state.health?.capabilities?.controlledSending && item.status === 'queued') {
+      if (item.approvedAt) {
+        const approved = document.createElement('span'); approved.textContent = '已人工批准'; row.append(approved);
+      } else {
+        const approve = document.createElement('button');
+        approve.type = 'button'; approve.className = 'button button-secondary';
+        approve.textContent = '审核后批准';
+        approve.addEventListener('click', async () => {
+          if (!window.confirm(`已核对这封邮件的收件人、主题、正文及排期，批准发送给 ${item.email}？`)) return;
+          approve.disabled = true;
+          try {
+            await api(`/api/marketing/jobs/${encodeURIComponent(item.id)}/approve`, { method: 'POST' });
+            await loadQueue();
+          } catch (error) { window.alert(error.message); approve.disabled = false; }
+        });
+        row.append(approve);
+      }
+    }
+    return row;
   }));
   renderDashboard();
 }
@@ -1386,11 +1440,13 @@ async function checkHealth() {
   state.health = state.demoMode ? { capabilities: { fumeng: true, apollo: true, fumengWriteback: true, openai: true, inboxAi: true, feishu: true, deliveryTracking: true, automation: true, signature: true, sending: false, webSearch: false }, model: 'synthetic-preview', dailySendLimit: 10, marketing: { dailyCompanyLimit: 10, companiesMarketedToday: 0, remainingCompaniesToday: 10, enabled: false, sendingEnabled: false } } : await api('/api/health');
   renderSystemStatus();
   document.querySelectorAll('[data-daily-limit]').forEach((element) => {
-    element.textContent = String(state.health.dailySendLimit || 10);
+    element.textContent = String(state.health.controlledDailySendLimit || state.health.dailySendLimit || 10);
   });
   renderMarketingSettings(state.health.marketing);
   if (elements['automation-refresh-status']) {
-    elements['automation-refresh-status'].textContent = !state.health.capabilities.automation
+    elements['automation-refresh-status'].textContent = state.health.capabilities.controlledSending
+      ? '受控调度运行中 · 等待已批准且符合白名单的任务'
+      : !state.health.capabilities.automation
       ? '后台调度待配置'
       : !state.health.marketing?.enabled
         ? '自动营销已暂停 · 不会继续背调或发送'

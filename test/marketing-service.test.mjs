@@ -208,7 +208,7 @@ test('send dispatcher rechecks Fumeng state, sends once, then records follow-up'
       addEmailFollowup: async () => ({ id: 'followup-1' }),
     },
     enrichment: {}, drafts: {}, marketing,
-    brevo: { send: async () => ({ messageId: '<message-1>' }) },
+    brevo: { checkAccess: async () => ({ accountId: 'org-test' }), send: async () => ({ messageId: '<message-1>' }) },
     delivery: { recordSent: (input) => calls.push(['delivery', input.messageId, input.email, input.campaign]) },
     config: {
       brevo: { sendingEnabled: true },
@@ -222,6 +222,45 @@ test('send dispatcher rechecks Fumeng state, sends once, then records follow-up'
   assert.deepEqual(calls[1], ['delivery', '<message-1>', 'buyer@example.com', 'second_touch_v1']);
   assert.deepEqual(calls[2], ['event', 'job-1', 'delivery_status_recorded']);
   assert.deepEqual(calls[3], ['event', 'job-1', 'fumeng_followup_created']);
+});
+
+test('formal dispatcher stops the batch and never retries an uncertain provider result', async () => {
+  const attempts = [];
+  const statuses = [];
+  const jobs = ['one', 'two'].map((id) => ({
+    id, customerId: id, contactId: id, email: `${id}@example.com`,
+    subject: 'Power supplies', htmlContent: '<p>Hello</p>', textContent: 'Hello',
+  }));
+  const service = new MarketingService({
+    fumeng: {
+      getCustomer: async (id) => ({ id, customerStateId: '2' }),
+      listContacts: async (id) => [{ id, email: `${id}@example.com` }],
+    },
+    enrichment: {}, drafts: {}, feishu: {},
+    marketing: {
+      reserveDue: () => jobs,
+      isSuppressed: () => false,
+      markFailed: (id, error, options) => {
+        statuses.push([id, options.allowRetry]);
+        return { status: 'failed' };
+      },
+      deferJob: (id, reason, at, options) => statuses.push([id, options.restoreAttempt]),
+    },
+    brevo: {
+      checkAccess: async () => ({ accountId: 'org-test' }),
+      send: async ({ to }) => { attempts.push(to); throw new Error('Provider result unknown'); },
+    },
+    config: {
+      brevo: { sendingEnabled: true },
+      fumeng: { writebackEnabled: false },
+      marketing: { enabled: true, dailySendLimit: 300, secondTouchEnabled: false },
+    },
+  });
+  const result = await service.sendDue({ limit: 2 });
+  assert.deepEqual(attempts, ['one@example.com']);
+  assert.deepEqual(statuses, [['one', false], ['two', true]]);
+  assert.equal(result.sent, 0);
+  assert.equal(result.failed, 1);
 });
 
 test('send dispatcher keeps sending queued emails while Apollo research is paused', async () => {
@@ -244,7 +283,7 @@ test('send dispatcher keeps sending queued emails while Apollo research is pause
       markCancelled: () => {},
       addEvent: () => {},
     },
-    brevo: { send: async () => ({ messageId: '<message-queued>' }) },
+    brevo: { checkAccess: async () => ({ accountId: 'org-test' }), send: async () => ({ messageId: '<message-queued>' }) },
     config: {
       brevo: { sendingEnabled: true },
       fumeng: { writebackEnabled: false },
@@ -373,7 +412,7 @@ test('send dispatcher only reserves recipients currently inside their local busi
       recoverBrevoAuthFailures: () => 0,
       reserveDue: (options) => { eligibility = options.isEligible; return []; },
     },
-    brevo: { checkAccess: async () => ({ ok: true }) },
+    brevo: { checkAccess: async () => ({ ok: true, accountId: 'org-test' }) },
     config: {
       brevo: { sendingEnabled: true },
       marketing: { enabled: true, dailySendLimit: 300, sendWindowStartHour: 9, sendWindowEndHour: 16 },
@@ -755,7 +794,7 @@ test('send dispatcher sends a qualified queued email without Feishu approval', a
       addEvent: () => {},
     },
     feishu: { getDraftRecord: async () => { getDraftRecordCalled = true; throw new Error('approval must not be read'); } },
-    brevo: { send: async () => { sent = true; return { messageId: 'message' }; } },
+    brevo: { checkAccess: async () => ({ accountId: 'org-test' }), send: async () => { sent = true; return { messageId: 'message' }; } },
     config: { brevo: { sendingEnabled: true }, fumeng: { writebackEnabled: false }, marketing: { enabled: true, dailySendLimit: 10 } },
   });
   const result = await service.sendDue({ limit: 1 });
@@ -788,7 +827,7 @@ test('send dispatcher does not reserve jobs while Brevo account access is blocke
   assert.equal(reserved, false);
 });
 
-test('send dispatcher recovers Brevo auth failures only after access succeeds', async () => {
+test('send dispatcher does not replay previously failed Brevo jobs after access succeeds', async () => {
   let recovered = 0;
   const service = new MarketingService({
     fumeng: {
@@ -804,7 +843,7 @@ test('send dispatcher recovers Brevo auth failures only after access succeeds', 
       addEvent: () => {},
     },
     brevo: {
-      checkAccess: async () => ({ ok: true }),
+      checkAccess: async () => ({ ok: true, accountId: 'org-test' }),
       send: async () => ({ messageId: 'message' }),
     },
     config: {
@@ -815,6 +854,6 @@ test('send dispatcher recovers Brevo auth failures only after access succeeds', 
   });
   const result = await service.sendDue({ limit: 1 });
   assert.equal(result.sent, 1);
-  assert.equal(result.recovered, 933);
-  assert.equal(recovered, 1);
+  assert.equal(result.recovered, 0);
+  assert.equal(recovered, 0);
 });

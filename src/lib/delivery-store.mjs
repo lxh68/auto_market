@@ -69,7 +69,7 @@ function findTaggedValue(tags, prefix) {
   return tag ? tag.slice(prefix.length) : '';
 }
 
-export function normalizeBrevoEvent(payload) {
+export function normalizeBrevoEvent(payload, { accountId = 'legacy' } = {}) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
   const rawEvent = clean(payload.event || payload.Event || payload.type).toLowerCase().replace(/[\s-]+/g, '_');
   const eventType = EVENT_ALIASES.get(rawEvent) || EVENT_ALIASES.get(rawEvent.replace(/_/g, ''));
@@ -86,11 +86,16 @@ export function normalizeBrevoEvent(payload) {
   const customerId = clean(custom.customerId || custom.customer_id || custom.fumengCustomerId || findTaggedValue(tags, 'customer_'));
   const campaign = clean(custom.campaign || findTaggedValue(tags, 'campaign_'));
   const fallbackSeed = [email, subject, tags.join(','), occurredAt.slice(0, 16)].join('|');
-  const messageKey = messageId || `unmatched:${crypto.createHash('sha256').update(fallbackSeed).digest('hex').slice(0, 24)}`;
+  const rawKey = messageId || `unmatched:${crypto.createHash('sha256').update(fallbackSeed).digest('hex').slice(0, 24)}`;
+  const trustedAccountId = clean(accountId);
+  if (!trustedAccountId) throw new Error('Brevo account identity is required');
+  const messageKey = trustedAccountId === 'legacy'
+    ? rawKey
+    : `account:${crypto.createHash('sha256').update(trustedAccountId).digest('hex')}:${rawKey}`;
   const eventKey = crypto.createHash('sha256')
     .update([messageKey, eventType, occurredAt, clean(payload.link || payload.url)].join('|')).digest('hex');
   return {
-    eventKey, eventType, rawEvent, email, messageId, messageKey, subject, occurredAt,
+    eventKey, eventType, rawEvent, email, messageId, messageKey, accountId: trustedAccountId, subject, occurredAt,
     reason: clean(payload.reason || payload.error || payload.description),
     link: clean(payload.link || payload.url || payload.clickedUrl || payload.clicked_url),
     tags, recordId, customerId, campaign,
@@ -115,7 +120,7 @@ function mapEvent(row) {
   const meta = DELIVERY_STATUS[row.event_type] || DELIVERY_STATUS.accepted;
   return {
     id: row.event_key, event: row.event_type, rawEvent: row.raw_event, label: meta.label, tone: meta.tone,
-    email: row.email, messageId: row.message_id, subject: row.subject, occurredAt: row.occurred_at,
+    email: row.email, messageId: row.message_id, accountId: row.account_id, subject: row.subject, occurredAt: row.occurred_at,
     reason: row.reason, link: row.link, recordId: row.record_id, customerId: row.customer_id,
   };
 }
@@ -160,6 +165,7 @@ export class DeliveryStore {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS delivery_events (
         event_key TEXT PRIMARY KEY, message_key TEXT NOT NULL, message_id TEXT NOT NULL DEFAULT '',
+        account_id TEXT NOT NULL DEFAULT 'legacy',
         event_type TEXT NOT NULL, raw_event TEXT NOT NULL, email TEXT NOT NULL DEFAULT '',
         subject TEXT NOT NULL DEFAULT '', occurred_at TEXT NOT NULL, received_at TEXT NOT NULL,
         reason TEXT NOT NULL DEFAULT '', link TEXT NOT NULL DEFAULT '', tags_json TEXT NOT NULL DEFAULT '[]',
@@ -170,6 +176,7 @@ export class DeliveryStore {
       CREATE INDEX IF NOT EXISTS delivery_events_email_idx ON delivery_events(email, occurred_at);
       CREATE TABLE IF NOT EXISTS delivery_messages (
         message_key TEXT PRIMARY KEY, message_id TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
+        account_id TEXT NOT NULL DEFAULT 'legacy',
         subject TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, stopped INTEGER NOT NULL DEFAULT 0,
         record_id TEXT NOT NULL DEFAULT '', customer_id TEXT NOT NULL DEFAULT '', campaign TEXT NOT NULL DEFAULT '',
         first_event_at TEXT NOT NULL,
@@ -181,25 +188,32 @@ export class DeliveryStore {
     if (!messageColumns.some((column) => column.name === 'campaign')) {
       this.db.exec("ALTER TABLE delivery_messages ADD COLUMN campaign TEXT NOT NULL DEFAULT ''");
     }
+    if (!messageColumns.some((column) => column.name === 'account_id')) {
+      this.db.exec("ALTER TABLE delivery_messages ADD COLUMN account_id TEXT NOT NULL DEFAULT 'legacy'");
+    }
+    const eventColumns = this.db.prepare('PRAGMA table_info(delivery_events)').all();
+    if (!eventColumns.some((column) => column.name === 'account_id')) {
+      this.db.exec("ALTER TABLE delivery_events ADD COLUMN account_id TEXT NOT NULL DEFAULT 'legacy'");
+    }
     this.db.exec('CREATE INDEX IF NOT EXISTS delivery_messages_campaign_idx ON delivery_messages(campaign, first_event_at)');
     this.insertEvent = this.db.prepare(`
       INSERT OR IGNORE INTO delivery_events (
-        event_key, message_key, message_id, event_type, raw_event, email, subject, occurred_at,
+        event_key, message_key, message_id, account_id, event_type, raw_event, email, subject, occurred_at,
         received_at, reason, link, tags_json, record_id, customer_id, sender_email, payload_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
   }
 
-  ingest(payload) {
+  ingest(payload, { accountId = 'legacy' } = {}) {
     const incoming = Array.isArray(payload) ? payload : [payload];
-    const normalized = incoming.map(normalizeBrevoEvent).filter(Boolean);
+    const normalized = incoming.map((item) => normalizeBrevoEvent(item, { accountId })).filter(Boolean);
     const accepted = [];
     let duplicates = 0;
     this.db.exec('BEGIN IMMEDIATE');
     try {
       for (const event of normalized) {
         const result = this.insertEvent.run(
-          event.eventKey, event.messageKey, event.messageId, event.eventType, event.rawEvent, event.email,
+          event.eventKey, event.messageKey, event.messageId, event.accountId, event.eventType, event.rawEvent, event.email,
           event.subject, event.occurredAt, new Date().toISOString(), event.reason, event.link,
           JSON.stringify(event.tags), event.recordId, event.customerId, event.senderEmail, JSON.stringify(event.payload),
         );
@@ -219,10 +233,14 @@ export class DeliveryStore {
       }
       this.db.exec('COMMIT');
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
-    return { received: incoming.length, accepted: accepted.length, ignored: incoming.length - normalized.length, duplicates };
+    return {
+      received: incoming.length, accepted: accepted.length,
+      ignored: incoming.length - normalized.length, duplicates,
+      acceptedMessageKeys: [...new Set(accepted.map((event) => event.messageKey))],
+    };
   }
 
-  recordSent({ messageId, email, subject, occurredAt, recordId = '', customerId = '', campaign = '' } = {}) {
+  recordSent({ messageId, email, subject, occurredAt, recordId = '', customerId = '', campaign = '', accountId = 'legacy' } = {}) {
     return this.ingest({
       event: 'sent',
       email,
@@ -230,11 +248,19 @@ export class DeliveryStore {
       'message-id': messageId,
       timestamp: occurredAt,
       'X-Mailin-custom': { recordId, customerId, campaign },
-    });
+    }, { accountId });
   }
 
   recordSentJobs(jobs = []) {
-    const payloads = jobs.map((job) => ({
+    const byAccount = new Map();
+    for (const job of jobs) {
+      const accountId = clean(job.accountId) || 'legacy';
+      if (!byAccount.has(accountId)) byAccount.set(accountId, []);
+      byAccount.get(accountId).push(job);
+    }
+    const total = { received: 0, accepted: 0, ignored: 0, duplicates: 0, acceptedMessageKeys: [] };
+    for (const [accountId, accountJobs] of byAccount) {
+      const payloads = accountJobs.map((job) => ({
       event: 'sent',
       email: job.email,
       subject: job.subject,
@@ -245,8 +271,12 @@ export class DeliveryStore {
         customerId: job.customerId,
         campaign: job.campaign,
       },
-    }));
-    return this.ingest(payloads);
+      }));
+      const result = this.ingest(payloads, { accountId });
+      for (const key of ['received', 'accepted', 'ignored', 'duplicates']) total[key] += result[key];
+      total.acceptedMessageKeys.push(...result.acceptedMessageKeys);
+    }
+    return total;
   }
 
   rebuildMessage(messageKey) {
@@ -262,18 +292,19 @@ export class DeliveryStore {
     ).get(messageKey)?.campaign);
     this.db.prepare(`
       INSERT INTO delivery_messages (
-        message_key, message_id, email, subject, status, stopped, record_id, customer_id, campaign,
+        message_key, message_id, account_id, email, subject, status, stopped, record_id, customer_id, campaign,
         first_event_at, last_event_at, failure_reason, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(message_key) DO UPDATE SET
-        message_id = excluded.message_id, email = excluded.email, subject = excluded.subject,
+        message_id = excluded.message_id, account_id = excluded.account_id,
+        email = excluded.email, subject = excluded.subject,
         status = excluded.status, stopped = excluded.stopped, record_id = excluded.record_id,
         customer_id = excluded.customer_id,
         campaign = CASE WHEN delivery_messages.campaign <> '' THEN delivery_messages.campaign ELSE excluded.campaign END,
         first_event_at = excluded.first_event_at,
         last_event_at = excluded.last_event_at, failure_reason = excluded.failure_reason, updated_at = excluded.updated_at
     `).run(
-      messageKey, latestValue('message_id'), latestValue('email'), latestValue('subject'), status, stopped ? 1 : 0,
+      messageKey, latestValue('message_id'), first.account_id, latestValue('email'), latestValue('subject'), status, stopped ? 1 : 0,
       latestValue('record_id'), latestValue('customer_id'), knownCampaign, first.occurred_at, last.occurred_at,
       failureReason, new Date().toISOString(),
     );
@@ -347,7 +378,7 @@ export class DeliveryStore {
       items: messages.map((message) => {
         const meta = DELIVERY_STATUS[message.status] || DELIVERY_STATUS.accepted;
         return {
-          messageKey: message.message_key, messageId: message.message_id, email: message.email,
+          messageKey: message.message_key, messageId: message.message_id, accountId: message.account_id, email: message.email,
           subject: message.subject, status: message.status, statusLabel: meta.label, tone: meta.tone,
           stopped: Boolean(message.stopped), recordId: message.record_id, customerId: message.customer_id,
           campaign: message.campaign,
@@ -424,6 +455,7 @@ export class DeliveryStore {
     return this.db.prepare(`
       SELECT
         source.message_key,
+        MAX(source.account_id) AS account_id,
         MAX(source.message_id) AS message_id,
         MAX(source.email) AS email,
         MAX(source.customer_id) AS customer_id,
@@ -446,6 +478,7 @@ export class DeliveryStore {
     `).all(...negativeEvents, safeLimit).map((row) => ({
       messageKey: row.message_key,
       messageId: row.message_id,
+      accountId: row.account_id,
       email: row.email,
       customerId: row.customer_id,
       openCount: Number(row.open_count || 0),

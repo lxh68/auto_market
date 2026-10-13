@@ -82,7 +82,8 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
       senderEmail: env.BREVO_SENDER_EMAIL || env.FROM_EMAIL || 'marketing@kulon.com',
       senderName: env.BREVO_SENDER_NAME || 'MEAN WELL KULON TEAM',
       replyToEmail: env.BREVO_REPLY_TO_EMAIL || 'marketing@kulon.com',
-      webhookToken: env.BREVO_WEBHOOK_TOKEN || '',
+      // The old account token must never authenticate callbacks for the new account.
+      webhookToken: env.BREVO_NEW_WEBHOOK_TOKEN || '',
       webhookPublicUrl: env.BREVO_WEBHOOK_PUBLIC_URL || '',
       databasePath: env.DELIVERY_DATABASE_PATH || '.data/delivery.sqlite',
       sendingEnabled: parseBoolean(env.EMAIL_SENDING_ENABLED, false),
@@ -111,6 +112,17 @@ export function createConfig({ envFile = '.env', processEnv = process.env } = {}
     marketing: {
       databasePath: env.MARKETING_DATABASE_PATH || '.data/marketing.sqlite',
       automationToken: env.AUTOMATION_TOKEN || '',
+      pilotSendEnabled: parseBoolean(env.PILOT_SEND_ENABLED, false),
+      pilotApprovedJobIds: (env.PILOT_APPROVED_JOB_IDS || '').split(',').map((value) => value.trim()).filter(Boolean),
+      pilotTestRecipients: (env.PILOT_TEST_RECIPIENTS || '').split(',').map((value) => value.trim().toLowerCase()).filter(Boolean),
+      pilotStartAt: env.PILOT_START_AT || '',
+      pilotDailySendLimit: Math.min(Math.max(Number(env.PILOT_DAILY_SEND_LIMIT || 1), 1), 5),
+      controlledSendEnabled: parseBoolean(env.CONTROLLED_SEND_ENABLED, false),
+      controlledStartAt: env.CONTROLLED_START_AT || '',
+      controlledDailySendLimit: Math.min(Math.max(Number(env.CONTROLLED_DAILY_SEND_LIMIT || 1), 1), 20),
+      controlledAllowedRecipients: (env.CONTROLLED_ALLOWED_RECIPIENTS || '').split(',')
+        .map((value) => value.trim().toLowerCase()).filter(Boolean),
+      formalSendStartAt: env.FORMAL_SEND_START_AT || '',
       settingsAdminToken: env.SETTINGS_ADMIN_TOKEN || '',
       enabled: parseBoolean(env.MARKETING_AUTOMATION_ENABLED, false),
       dailyCompanyLimit: Math.min(Math.max(Number(env.DAILY_COMPANY_LIMIT || 300), 1), 300),
@@ -187,6 +199,21 @@ export function getCapabilityStatus(config, priceCatalog = null) {
         config.sales.signatureBackgroundUrl,
     ),
     sending: Boolean(config.brevo.apiKey && config.brevo.sendingEnabled && config.marketing.enabled !== false),
+    pilotSending: Boolean(
+      config.brevo.apiKey && config.brevo.sendingEnabled && config.marketing.pilotSendEnabled &&
+      config.marketing.enabled === false && config.marketing.pilotApprovedJobIds?.length === 1 &&
+      config.marketing.pilotTestRecipients?.length === 1 &&
+      config.marketing.pilotDailySendLimit === 1 &&
+      Number.isFinite(Date.parse(config.marketing.pilotStartAt)) &&
+      config.marketing.automationToken && config.fumeng.writebackEnabled === false,
+    ),
+    controlledSending: Boolean(
+      config.brevo.apiKey && config.brevo.sendingEnabled && config.marketing.controlledSendEnabled &&
+      !config.marketing.pilotSendEnabled && config.marketing.enabled === false &&
+      Number.isFinite(Date.parse(config.marketing.controlledStartAt)) &&
+      config.marketing.automationToken && config.fumeng.writebackEnabled === false &&
+      config.marketing.researchEnabled === false && config.mailbox.enabled === false,
+    ),
     automation: Boolean(config.marketing.automationToken),
     marketingAutomation: Boolean(config.marketing.automationToken && config.marketing.enabled !== false),
     pricing: Boolean(priceCatalog?.entries?.length),

@@ -20,6 +20,13 @@ function email(value) {
   return clean(value).replace(/^mailto:/i, '').toLowerCase();
 }
 
+function approvalHash(job) {
+  return crypto.createHash('sha256').update(JSON.stringify([
+    job.id, job.campaign, job.customerId, job.contactId, job.email,
+    job.subject, job.htmlContent, job.textContent, job.scheduledAt, job.feishuRecordId,
+  ])).digest('hex');
+}
+
 function parseJson(value, fallback) {
   try { return value ? JSON.parse(value) : fallback; } catch { return fallback; }
 }
@@ -44,6 +51,7 @@ function mapJob(row) {
     attempts: Number(row.attempts),
     maxAttempts: Number(row.max_attempts),
     messageId: row.message_id,
+    accountId: row.account_id || 'legacy',
     failureReason: row.failure_reason,
     apollo: parseJson(row.apollo_json, {}),
     draft: parseJson(row.draft_json, {}),
@@ -73,6 +81,7 @@ function mapPublicJob(row) {
     scheduledAt: job.scheduledAt,
     attempts: job.attempts,
     messageId: job.messageId,
+    accountId: job.accountId,
     failureReason: job.failureReason,
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
@@ -129,7 +138,8 @@ export class MarketingStore {
         time_zone TEXT NOT NULL DEFAULT 'UTC', subject TEXT NOT NULL, html_content TEXT NOT NULL,
         text_content TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, score INTEGER NOT NULL DEFAULT 0,
         scheduled_at TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 3,
-        message_id TEXT NOT NULL DEFAULT '', failure_reason TEXT NOT NULL DEFAULT '',
+        message_id TEXT NOT NULL DEFAULT '', account_id TEXT NOT NULL DEFAULT 'legacy',
+        failure_reason TEXT NOT NULL DEFAULT '',
         apollo_json TEXT NOT NULL DEFAULT '{}', draft_json TEXT NOT NULL DEFAULT '{}',
         writeback_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         sent_at TEXT NOT NULL DEFAULT ''
@@ -140,6 +150,10 @@ export class MarketingStore {
       CREATE INDEX IF NOT EXISTS marketing_jobs_message_idx ON marketing_jobs(message_id);
       CREATE TABLE IF NOT EXISTS marketing_suppressions (
         email TEXT PRIMARY KEY, reason TEXT NOT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS marketing_job_approvals (
+        job_id TEXT PRIMARY KEY, content_hash TEXT NOT NULL, approved_at TEXT NOT NULL,
+        FOREIGN KEY(job_id) REFERENCES marketing_jobs(id)
       );
       CREATE TABLE IF NOT EXISTS enrichment_runs (
         id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, company_name TEXT NOT NULL,
@@ -187,6 +201,7 @@ export class MarketingStore {
       "ALTER TABLE enrichment_runs ADD COLUMN feishu_sync_error TEXT NOT NULL DEFAULT ''",
       "ALTER TABLE marketing_exclusions ADD COLUMN resolved_at TEXT NOT NULL DEFAULT ''",
       "ALTER TABLE marketing_exclusions ADD COLUMN resolution TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE marketing_jobs ADD COLUMN account_id TEXT NOT NULL DEFAULT 'legacy'",
     ];
     for (const statement of migrations) {
       try { this.db.exec(statement); }
@@ -194,6 +209,7 @@ export class MarketingStore {
         if (!String(error.message).toLowerCase().includes('duplicate column')) throw error;
       }
     }
+    this.db.exec('CREATE INDEX IF NOT EXISTS marketing_jobs_account_message_idx ON marketing_jobs(account_id, message_id)');
     this.backfillTodayScreeningBatch();
   }
 
@@ -313,8 +329,7 @@ export class MarketingStore {
     if (!normalized) return;
     this.db.prepare(`
       INSERT INTO marketing_suppressions(email, reason, source, created_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT(email) DO UPDATE SET reason = excluded.reason, source = excluded.source,
-        created_at = excluded.created_at
+      ON CONFLICT(email) DO NOTHING
     `).run(normalized, clean(reason) || 'stopped', clean(source), new Date().toISOString());
     this.db.prepare(`
       UPDATE marketing_jobs SET status = 'cancelled', failure_reason = ?, updated_at = ?
@@ -376,14 +391,14 @@ export class MarketingStore {
       SELECT COUNT(*) AS count FROM (
         SELECT customer_id FROM enrichment_runs WHERE created_at >= ?
         UNION
-        SELECT customer_id FROM marketing_jobs WHERE created_at >= ?
+        SELECT customer_id FROM marketing_jobs WHERE created_at >= ? AND campaign <> 'pilot_internal_test'
       )
     `).get(start.toISOString(), start.toISOString());
     const researchedTotal = this.db.prepare(
       "SELECT COUNT(DISTINCT customer_id) AS count FROM enrichment_runs WHERE status <> 'failed'",
     ).get();
     const marketedTotal = this.db.prepare(
-      "SELECT COUNT(DISTINCT customer_id) AS count FROM marketing_jobs WHERE status = 'sent'",
+      "SELECT COUNT(DISTINCT customer_id) AS count FROM marketing_jobs WHERE status = 'sent' AND campaign <> 'pilot_internal_test'",
     ).get();
     const apolloAudit = this.db.prepare(`
       SELECT COUNT(*) AS total,
@@ -397,16 +412,18 @@ export class MarketingStore {
       SELECT COUNT(*) AS count FROM (
         SELECT customer_id FROM marketing_jobs
         WHERE created_at >= ? AND status IN ('queued', 'retry', 'processing', 'sent')
+          AND campaign <> 'pilot_internal_test'
         GROUP BY customer_id
       )
     `).get(start.toISOString());
     const emailsAllocated = this.db.prepare(`
       SELECT COUNT(*) AS count FROM marketing_jobs
       WHERE created_at >= ? AND status IN ('queued', 'retry', 'processing', 'sent')
+        AND campaign <> 'pilot_internal_test'
     `).get(start.toISOString());
     const emailsSent = this.db.prepare(`
       SELECT COUNT(*) AS count FROM marketing_jobs
-      WHERE sent_at >= ? AND status = 'sent'
+      WHERE sent_at >= ? AND status = 'sent' AND campaign <> 'pilot_internal_test'
     `).get(start.toISOString());
     const excluded = this.db.prepare(`
       SELECT COUNT(DISTINCT customer_id) AS companies, COUNT(*) AS records
@@ -554,29 +571,67 @@ export class MarketingStore {
     return row ? mapJob(row) : null;
   }
 
-  findJobByMessageId(messageId) {
+  approveControlledJob(id, { startAt, allowedRecipients = [], now = new Date() } = {}) {
+    const job = this.getJob(id);
+    if (!job || job.status !== 'queued' || job.attempts !== 0 ||
+      job.campaign !== 'initial_outreach_v1' ||
+      !job.customerId || !job.contactId || !job.email || !job.subject || !job.htmlContent ||
+      !Number.isFinite(Date.parse(startAt)) || Date.parse(job.createdAt) < Date.parse(startAt) ||
+      this.isSuppressed(job.email) || !allowedRecipients.includes(job.email)) return null;
+    const approvedAt = now.toISOString();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare('UPDATE marketing_jobs SET max_attempts = 1 WHERE id = ? AND status = ?').run(job.id, 'queued');
+      this.db.prepare(`
+        INSERT INTO marketing_job_approvals (job_id, content_hash, approved_at)
+        VALUES (?, ?, ?) ON CONFLICT(job_id) DO UPDATE SET
+          content_hash = excluded.content_hash, approved_at = excluded.approved_at
+      `).run(job.id, approvalHash(job), approvedAt);
+      this.addEvent(job.id, 'controlled_approved', 'Approved in Marketing console');
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return { job: this.getJob(job.id), approvedAt };
+  }
+
+  isControlledApproved(job, startAt) {
+    if (!job || job.status !== 'queued' || job.attempts !== 0 || job.maxAttempts !== 1 ||
+      job.campaign !== 'initial_outreach_v1' ||
+      !Number.isFinite(Date.parse(startAt)) || Date.parse(job.createdAt) < Date.parse(startAt)) return false;
+    const approval = this.db.prepare(
+      'SELECT content_hash FROM marketing_job_approvals WHERE job_id = ?',
+    ).get(job.id);
+    return Boolean(approval && approval.content_hash === approvalHash(job));
+  }
+
+  findJobByMessageId(messageId, accountId = 'legacy') {
     const normalizedMessageId = clean(messageId);
     if (!normalizedMessageId) return null;
     const row = this.db.prepare(`
       SELECT * FROM marketing_jobs
-      WHERE message_id = ?
+      WHERE message_id = ? AND account_id = ?
       ORDER BY sent_at DESC LIMIT 1
-    `).get(normalizedMessageId);
+    `).get(normalizedMessageId, clean(accountId));
     return row ? mapJob(row) : null;
   }
 
   findSentJobForInbound({ messageIds = [], senderEmail = '' } = {}) {
     const references = [...new Set(messageIds.map(clean).filter(Boolean))];
+    const normalizedEmail = email(senderEmail);
     if (references.length) {
       const placeholders = references.map(() => '?').join(',');
-      const row = this.db.prepare(`
+      const rows = this.db.prepare(`
         SELECT * FROM marketing_jobs
         WHERE message_id IN (${placeholders}) AND status = 'sent'
-        ORDER BY sent_at DESC LIMIT 1
-      `).get(...references);
-      if (row) return { job: mapJob(row), method: 'reply_header' };
+        ORDER BY sent_at DESC
+      `).all(...references);
+      if (rows.length === 1) return { job: mapJob(rows[0]), method: 'reply_header' };
+      const matchingSender = rows.filter((row) => row.email === normalizedEmail);
+      if (matchingSender.length === 1) return { job: mapJob(matchingSender[0]), method: 'reply_header' };
+      if (rows.length > 1) return null;
     }
-    const normalizedEmail = email(senderEmail);
     if (!normalizedEmail) return null;
     const row = this.db.prepare(`
       SELECT * FROM marketing_jobs
@@ -665,17 +720,17 @@ export class MarketingStore {
       .run(clean(jobId), clean(event), clean(detail), new Date().toISOString());
   }
 
-  reserveDue({ limit = 10, dailyLimit = 10, now = new Date(), isEligible = () => true } = {}) {
+  reserveDue({ limit = 10, dailyLimit = 10, now = new Date(), isEligible = () => true,
+    controlledStartAt = '', formalStartAt = '' } = {}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 10, 1), 50);
-    const start = new Date(now);
-    start.setHours(0, 0, 0, 0);
-    const sentToday = Number(this.db.prepare(
-      "SELECT COUNT(*) AS count FROM marketing_jobs WHERE status = 'sent' AND sent_at >= ?",
-    ).get(start.toISOString()).count);
-    const available = Math.max(Math.min(safeLimit, Number(dailyLimit) - sentToday), 0);
-    if (!available) return [];
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      const dispatchesToday = this.getDispatchCountToday(now);
+      const available = Math.max(Math.min(safeLimit, Number(dailyLimit) - dispatchesToday), 0);
+      if (!available) {
+        this.db.exec('COMMIT');
+        return [];
+      }
       const candidates = this.db.prepare(`
         SELECT j.* FROM marketing_jobs j
         LEFT JOIN marketing_suppressions s ON s.email = j.email
@@ -686,7 +741,12 @@ export class MarketingStore {
           j.created_at ASC
         LIMIT 10000
       `).all(now.toISOString());
-      const rows = candidates.filter((row) => isEligible(mapJob(row))).slice(0, available);
+      const rows = candidates.filter((row) => {
+        const job = mapJob(row);
+        return (!controlledStartAt || this.isControlledApproved(job, controlledStartAt)) &&
+          (!formalStartAt || (Number.isFinite(Date.parse(job.createdAt)) &&
+            Date.parse(job.createdAt) >= Date.parse(formalStartAt))) && isEligible(job);
+      }).slice(0, available);
       const update = this.db.prepare(
         "UPDATE marketing_jobs SET status = 'processing', attempts = attempts + 1, updated_at = ? WHERE id = ?",
       );
@@ -699,11 +759,29 @@ export class MarketingStore {
     }
   }
 
-  markSent(id, messageId, sentAt = new Date().toISOString()) {
+  getSentCountToday(now = new Date()) {
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    return Number(this.db.prepare(
+      "SELECT COUNT(*) AS count FROM marketing_jobs WHERE status = 'sent' AND sent_at >= ?",
+    ).get(start.toISOString()).count);
+  }
+
+  getDispatchCountToday(now = new Date()) {
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    return Number(this.db.prepare(`
+      SELECT COUNT(*) AS count FROM marketing_jobs
+      WHERE (status = 'sent' AND sent_at >= ?)
+         OR (status IN ('processing', 'failed', 'needs_attention') AND attempts > 0 AND updated_at >= ?)
+    `).get(start.toISOString(), start.toISOString()).count);
+  }
+
+  markSent(id, messageId, sentAt = new Date().toISOString(), accountId = 'legacy') {
     this.db.prepare(`
-      UPDATE marketing_jobs SET status = 'sent', message_id = ?, sent_at = ?, failure_reason = '', updated_at = ?
+      UPDATE marketing_jobs SET status = 'sent', message_id = ?, account_id = ?, sent_at = ?, failure_reason = '', updated_at = ?
       WHERE id = ?
-    `).run(clean(messageId), sentAt, sentAt, clean(id));
+    `).run(clean(messageId), clean(accountId), sentAt, sentAt, clean(id));
     this.addEvent(id, 'sent', messageId);
     return this.getJob(id);
   }
@@ -748,10 +826,10 @@ export class MarketingStore {
     return rows.length;
   }
 
-  markFailed(id, error, { retryDelayMinutes = 30 } = {}) {
+  markFailed(id, error, { retryDelayMinutes = 30, allowRetry = true } = {}) {
     const job = this.getJob(id);
     if (!job) return null;
-    const retry = job.attempts < job.maxAttempts;
+    const retry = allowRetry && job.attempts < job.maxAttempts;
     const scheduledAt = retry
       ? new Date(Date.now() + Number(retryDelayMinutes) * 60_000).toISOString()
       : job.scheduledAt;
@@ -889,8 +967,10 @@ export class MarketingStore {
   getDashboard({ limit = 100, status = '' } = {}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
     const rows = status
-      ? this.db.prepare('SELECT * FROM marketing_jobs WHERE status = ? ORDER BY updated_at DESC LIMIT ?').all(clean(status), safeLimit)
-      : this.db.prepare('SELECT * FROM marketing_jobs ORDER BY updated_at DESC LIMIT ?').all(safeLimit);
+      ? this.db.prepare(`SELECT j.*, a.approved_at FROM marketing_jobs j LEFT JOIN marketing_job_approvals a ON a.job_id = j.id
+          WHERE j.status = ? ORDER BY j.updated_at DESC LIMIT ?`).all(clean(status), safeLimit)
+      : this.db.prepare(`SELECT j.*, a.approved_at FROM marketing_jobs j LEFT JOIN marketing_job_approvals a ON a.job_id = j.id
+          ORDER BY j.updated_at DESC LIMIT ?`).all(safeLimit);
     const byStatus = Object.fromEntries(this.db.prepare(
       'SELECT status, COUNT(*) AS count FROM marketing_jobs GROUP BY status',
     ).all().map((row) => [row.status, Number(row.count)]));
@@ -933,7 +1013,7 @@ export class MarketingStore {
         pendingToday: Number(pendingToday.count || 0),
         byStatus,
       },
-      items: rows.map(mapPublicJob),
+      items: rows.map((row) => ({ ...mapPublicJob(row), approvedAt: row.approved_at || '' })),
       enrichments,
       exclusions,
       pending,

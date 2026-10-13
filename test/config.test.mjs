@@ -12,7 +12,8 @@ test('relay configuration defaults to chat completions', () => {
       OPENAI_API_KEY: 'key',
       OPENAI_MODEL: 'relay-model',
       BREVO_API_KEY: 'brevo-key',
-      BREVO_WEBHOOK_TOKEN: 'webhook-token',
+      BREVO_NEW_WEBHOOK_TOKEN: 'webhook-token',
+      BREVO_WEBHOOK_TOKEN: 'retired-account-token',
       APOLLO_API_KEY: 'apollo-key',
       AUTOMATION_TOKEN: 'automation-token',
       FUMENG_WRITEBACK_ENABLED: 'true',
@@ -33,6 +34,7 @@ test('relay configuration defaults to chat completions', () => {
   assert.equal(getCapabilityStatus(config).signature, true);
   assert.equal(getCapabilityStatus(config).brevo, true);
   assert.equal(getCapabilityStatus(config).deliveryTracking, true);
+  assert.equal(config.brevo.webhookToken, 'webhook-token');
   assert.equal(getCapabilityStatus(config).apollo, true);
   assert.equal(getCapabilityStatus(config).fumengWriteback, true);
   assert.equal(getCapabilityStatus(config).automation, true);

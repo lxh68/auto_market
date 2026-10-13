@@ -43,6 +43,22 @@ test('marketing queue is idempotent, enforces daily capacity, and suppresses sto
   assert.equal(store.getDashboard().items.find((item) => item.email === 'blocked@example.com').status, 'cancelled');
 });
 
+test('formal cutover excludes old jobs and failed provider attempts consume the daily cap', (t) => {
+  const store = makeStore(t);
+  const old = store.enqueue(input({ customerId: 'old', email: 'old@example.com' })).job;
+  const cutover = new Date(Date.now() + 1000).toISOString();
+  const fresh = store.enqueue(input({ customerId: 'fresh', email: 'fresh@example.com' })).job;
+  store.db.prepare('UPDATE marketing_jobs SET created_at = ? WHERE id = ?')
+    .run(new Date(Date.now() + 2000).toISOString(), fresh.id);
+
+  const [due] = store.reserveDue({ limit: 10, dailyLimit: 1, formalStartAt: cutover });
+  assert.equal(due.id, fresh.id);
+  store.markFailed(due.id, new Error('Provider result unknown'), { allowRetry: false });
+  assert.equal(store.reserveDue({ limit: 10, dailyLimit: 1, formalStartAt: cutover }).length, 0);
+  assert.equal(store.getJob(old.id).status, 'queued');
+  assert.equal(store.getJob(fresh.id).status, 'failed');
+});
+
 test('sent jobs can be resolved from a Brevo message id for email previews', (t) => {
   const store = makeStore(t);
   const created = store.enqueue(input());
@@ -54,6 +70,25 @@ test('sent jobs can be resolved from a Brevo message id for email previews', (t)
   assert.equal(found.htmlContent, '<p>Hello</p>');
   assert.equal(store.findJobByMessageId(''), null);
   assert.equal(store.findJobByMessageId('<missing@brevo>'), null);
+});
+
+test('message id lookup is scoped to Brevo account and suppressions remain global', (t) => {
+  const store = makeStore(t);
+  const old = store.enqueue(input({ customerId: 'old', email: 'old@example.com' })).job;
+  const current = store.enqueue(input({ customerId: 'new', email: 'new@example.com' })).job;
+  store.markSent(old.id, '<collision>', '2026-09-01T01:00:00.000Z');
+  store.markSent(current.id, '<collision>', '2026-09-02T01:00:00.000Z', 'org-new');
+  assert.equal(store.findJobByMessageId('<collision>').id, old.id);
+  assert.equal(store.findJobByMessageId('<collision>', 'org-new').id, current.id);
+  assert.equal(store.findJobByMessageId('<collision>', 'org-other'), null);
+  assert.equal(store.findSentJobForInbound({ messageIds: ['<collision>'], senderEmail: 'new@example.com' }).job.id, current.id);
+  assert.equal(store.findSentJobForInbound({ messageIds: ['<collision>'], senderEmail: 'unknown@example.com' }), null);
+  store.suppress('old@example.com', 'hard_bounce', 'brevo_webhook');
+  const first = store.db.prepare('SELECT * FROM marketing_suppressions WHERE email = ?').get('old@example.com');
+  store.suppress('old@example.com', 'unsubscribed', 'brevo_webhook');
+  const second = store.db.prepare('SELECT * FROM marketing_suppressions WHERE email = ?').get('old@example.com');
+  assert.deepEqual(second, first);
+  assert.equal(store.canContact({ customerId: 'another', recipient: 'old@example.com' }), false);
 });
 
 test('inbound replies match sent jobs by reply headers before sender email fallback', (t) => {

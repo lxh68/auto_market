@@ -996,6 +996,12 @@ export class MarketingService {
   }
 
   async queueManualDraft({ customer, contact, draft, feishuRecordId }) {
+    if (this.config.marketing.controlledSendEnabled &&
+      this.marketing.findLatestJob?.({ customerId: customer.id, recipient: contact.email })) {
+      throw new AppError('该联系人已有营销任务，请人工核对历史记录，不自动重排', {
+        status: 409, code: 'CONTROLLED_DUPLICATE_JOB',
+      });
+    }
     const timeZone = resolveTimeZone(customer.country, customer.countryCode);
     if (!timeZone) {
       throw new AppError('邮件暂未排队：客户国家无法匹配可靠时区，请先补充国家信息', {
@@ -1079,7 +1085,7 @@ export class MarketingService {
     const current = new Date(now);
     const candidates = [];
     for (const engagement of this.delivery.listOpenedRecipients({ limit: 10_000 })) {
-      const firstJob = this.marketing.findJobByMessageId(engagement.messageId);
+      const firstJob = this.marketing.findJobByMessageId(engagement.messageId, engagement.accountId);
       if (!firstJob || firstJob.campaign !== 'initial_outreach_v1' || firstJob.status !== 'sent') continue;
       if (this.marketing.isSuppressed?.(firstJob.email)) continue;
       const eligibleAt = secondTouchEligibleAt(firstJob.sentAt, engagement.openCount, this.config.marketing);
@@ -1274,20 +1280,44 @@ export class MarketingService {
   }
 
   async sendDue({ limit = 10, now = new Date() } = {}) {
-    if (this.config.marketing.enabled === false) {
+    const pilot = this.config.marketing.pilotSendEnabled === true;
+    const controlled = this.config.marketing.controlledSendEnabled === true;
+    if (controlled && (pilot || this.config.marketing.enabled !== false ||
+      this.config.fumeng.writebackEnabled !== false ||
+      this.config.marketing.researchEnabled !== false ||
+      this.config.mailbox?.enabled !== false ||
+      !Number.isFinite(Date.parse(this.config.marketing.controlledStartAt)) ||
+      !Number.isInteger(this.config.marketing.controlledDailySendLimit) ||
+      this.config.marketing.controlledDailySendLimit < 1 ||
+      this.config.marketing.controlledDailySendLimit > 20)) {
+      return { reserved: 0, sent: 0, failed: 0, cancelled: 0, skipped: 'controlled_safety_blocked', results: [] };
+    }
+    if (pilot && (this.config.marketing.enabled !== false ||
+      this.config.fumeng.writebackEnabled !== false ||
+      this.config.marketing.pilotApprovedJobIds?.length !== 1 ||
+      this.config.marketing.pilotTestRecipients?.length !== 1 ||
+      this.config.marketing.pilotDailySendLimit !== 1 ||
+      !Number.isFinite(Date.parse(this.config.marketing.pilotStartAt)))) {
+      return { reserved: 0, sent: 0, failed: 0, cancelled: 0, skipped: 'pilot_safety_blocked', results: [] };
+    }
+    if (this.config.marketing.enabled === false && !pilot && !controlled) {
       return { reserved: 0, sent: 0, failed: 0, cancelled: 0, skipped: 'marketing_disabled', results: [] };
     }
     if (!this.config.brevo.sendingEnabled) {
       return { reserved: 0, sent: 0, failed: 0, cancelled: 0, skipped: 'sending_disabled', results: [] };
     }
-    let secondTouch;
-    try {
-      secondTouch = this.queueSecondTouch({ now });
-    } catch (error) {
-      secondTouch = { created: 0, error: error.message };
+    let secondTouch = { created: 0, skipped: 'pilot_mode' };
+    if (!pilot && !controlled) {
+      try {
+        secondTouch = this.queueSecondTouch({ now });
+      } catch (error) {
+        secondTouch = { created: 0, error: error.message };
+      }
     }
+    let accountId;
     try {
-      await this.brevo.checkAccess?.();
+      accountId = (await this.brevo.checkAccess?.())?.accountId;
+      if (!accountId) throw new Error('Brevo 账户身份未验证');
     } catch (error) {
       return {
         reserved: 0,
@@ -1299,15 +1329,29 @@ export class MarketingService {
         results: [],
       };
     }
-    const recovered = this.marketing.recoverBrevoAuthFailures?.() || 0;
+    const recovered = 0;
     const jobs = this.marketing.reserveDue({
-      limit,
-      dailyLimit: this.config.marketing.dailySendLimit,
+      limit: pilot || controlled ? 1 : limit,
+      dailyLimit: pilot ? this.config.marketing.pilotDailySendLimit || 1
+        : controlled ? this.config.marketing.controlledDailySendLimit : this.config.marketing.dailySendLimit,
       now,
-      isEligible: (job) => isInsideSendWindow(now, job.timeZone, {
-        startHour: this.config.marketing.sendWindowStartHour,
-        endHour: this.config.marketing.sendWindowEndHour,
-      }),
+      controlledStartAt: controlled ? this.config.marketing.controlledStartAt : '',
+      formalStartAt: !pilot && !controlled ? this.config.marketing.formalSendStartAt : '',
+      isEligible: (job) => {
+        if (pilot && (job.id !== this.config.marketing.pilotApprovedJobIds[0] ||
+          !Number.isFinite(Date.parse(job.createdAt)) ||
+          Date.parse(job.createdAt) < Date.parse(this.config.marketing.pilotStartAt) ||
+          job.campaign !== 'pilot_internal_test' ||
+          job.email !== this.config.marketing.pilotTestRecipients[0])) return false;
+        if (controlled && !this.config.marketing.controlledAllowedRecipients?.includes(job.email)) return false;
+        if (pilot) {
+          return true;
+        }
+        return isInsideSendWindow(now, job.timeZone, {
+          startHour: this.config.marketing.sendWindowStartHour,
+          endHour: this.config.marketing.sendWindowEndHour,
+        });
+      },
     });
     const results = [];
     for (const [index, job] of jobs.entries()) {
@@ -1317,13 +1361,19 @@ export class MarketingService {
           this.marketing.markCancelled(job.id, 'Recipient is suppressed');
           continue;
         }
-        if (this.priceCatalog && !job.draft?.pricing?.products?.length) {
+        const internalPilot = pilot && job.campaign === 'pilot_internal_test';
+        if (pilot && !internalPilot && !job.feishuRecordId) {
+          this.marketing.markCancelled(job.id, '人工试运行要求先绑定审核记录');
+          results.push({ id: job.id, status: 'cancelled', reason: 'review_record_missing' });
+          continue;
+        }
+        if (!internalPilot && this.priceCatalog && !job.draft?.pricing?.products?.length) {
           const reason = '旧版邮件任务未使用当前报价模板，已取消，避免发送过期内容。';
           this.marketing.markCancelled(job.id, reason);
           results.push({ id: job.id, status: 'cancelled', reason: 'legacy_template' });
           continue;
         }
-        if (this.priceCatalog && job.draft?.pricing?.products?.some((product) => (
+        if (!internalPilot && this.priceCatalog && job.draft?.pricing?.products?.some((product) => (
           !product.imageAvailable || !ACCEPTED_PRODUCT_IMAGE_SOURCES.has(product.imageSource)
         ))) {
           const reason = '邮件任务缺少具体型号产品图，已取消，避免把系列横幅或分类图当作型号实物图发送。';
@@ -1331,26 +1381,28 @@ export class MarketingService {
           results.push({ id: job.id, status: 'cancelled', reason: 'product_images_missing' });
           continue;
         }
-        if (this.feishu?.getDraftRecord && !job.feishuRecordId) {
+        if (!internalPilot && !controlled && this.feishu?.getDraftRecord && !job.feishuRecordId) {
           this.marketing.deferJob(job.id, '等待绑定飞书记录', new Date(Date.now() + 15 * 60_000).toISOString());
           results.push({ id: job.id, status: 'deferred', reason: 'feishu_record_missing' });
           continue;
         }
-        const [customer, contacts] = await Promise.all([
-          this.fumeng.getCustomer(job.customerId),
-          this.fumeng.listContacts(job.customerId),
-        ]);
-        if (!isMarketableCustomerState(customer.customerStateId)) {
-          this.marketing.markCancelled(job.id, `Customer state changed to ${customer.customerState || customer.customerStateId}`);
-          results.push({ id: job.id, status: 'cancelled', reason: 'customer_not_eligible' });
-          continue;
-        }
-        const contact = contacts.find((item) => item.id === job.contactId) ||
-          contacts.find((item) => clean(item.email).toLowerCase() === job.email);
-        if (!contact) {
-          this.marketing.markCancelled(job.id, 'Recipient no longer exists in Fumeng');
-          results.push({ id: job.id, status: 'cancelled', reason: 'contact_missing' });
-          continue;
+        let customer;
+        let contact;
+        if (!internalPilot) {
+          const contacts = await this.fumeng.listContacts(job.customerId);
+          customer = await this.fumeng.getCustomer(job.customerId);
+          if (!isMarketableCustomerState(customer.customerStateId)) {
+            this.marketing.markCancelled(job.id, `Customer state changed to ${customer.customerState || customer.customerStateId}`);
+            results.push({ id: job.id, status: 'cancelled', reason: 'customer_not_eligible' });
+            continue;
+          }
+          contact = contacts.find((item) => item.id === job.contactId) ||
+            contacts.find((item) => clean(item.email).toLowerCase() === job.email);
+          if (!contact) {
+            this.marketing.markCancelled(job.id, 'Recipient no longer exists in Fumeng');
+            results.push({ id: job.id, status: 'cancelled', reason: 'contact_missing' });
+            continue;
+          }
         }
         const sent = await this.brevo.send({
           to: job.email,
@@ -1363,7 +1415,7 @@ export class MarketingService {
           campaign: job.campaign,
         });
         const sentAt = new Date();
-        this.marketing.markSent(job.id, sent.messageId, sentAt.toISOString());
+        this.marketing.markSent(job.id, sent.messageId, sentAt.toISOString(), accountId);
         if (this.delivery?.recordSent) {
           try {
             this.delivery.recordSent({
@@ -1374,6 +1426,7 @@ export class MarketingService {
               recordId: job.feishuRecordId,
               customerId: job.customerId,
               campaign: job.campaign,
+              accountId,
             });
             this.marketing.addEvent(job.id, 'delivery_status_recorded');
           } catch (error) {
@@ -1402,22 +1455,19 @@ export class MarketingService {
         }
         results.push({ id: job.id, status: 'sent', messageId: sent.messageId });
       } catch (error) {
-        const upstreamStatus = Number(error?.details?.httpStatus || 0);
-        if (error?.code === 'BREVO_ACCESS_BLOCKED' || [401, 403].includes(upstreamStatus)) {
-          const retryAt = new Date(Date.now() + 15 * 60_000).toISOString();
-          for (const reservedJob of jobs.slice(index)) {
-            this.marketing.deferJob(
-              reservedJob.id,
-              `Brevo 账户级授权异常：${error.message}`,
-              retryAt,
-              { restoreAttempt: true },
-            );
-            results.push({ id: reservedJob.id, status: 'deferred', error: error.message });
-          }
+        if (pilot || controlled) {
+          const updated = this.marketing.markFailed(job.id, error, { allowRetry: false });
+          results.push({ id: job.id, status: updated?.status || 'failed', error: error.message });
           break;
         }
-        const updated = this.marketing.markFailed(job.id, error);
+        const updated = this.marketing.markFailed(job.id, error, { allowRetry: false });
         results.push({ id: job.id, status: updated?.status || 'failed', error: error.message });
+        for (const reservedJob of jobs.slice(index + 1)) {
+          this.marketing.deferJob(reservedJob.id, '发送批次发生异常，等待人工核查',
+            new Date(Date.now() + 24 * 60 * 60_000).toISOString(), { restoreAttempt: true });
+          results.push({ id: reservedJob.id, status: 'deferred', reason: 'batch_stopped' });
+        }
+        break;
       }
     }
     return {

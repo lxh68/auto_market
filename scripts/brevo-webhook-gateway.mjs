@@ -21,7 +21,6 @@ const server = http.createServer((request, response) => {
     headers: {
       'content-type': request.headers['content-type'] || 'application/json',
       authorization: request.headers.authorization || '',
-      'x-brevo-webhook-token': request.headers['x-brevo-webhook-token'] || '',
     },
   }, (upstreamResponse) => {
     response.writeHead(upstreamResponse.statusCode || 502, {

@@ -30,7 +30,7 @@ import { getRelaySettings, updateRelaySettings } from './lib/relay-settings.mjs'
 import { getMarketingSettings, updateMarketingSettings } from './lib/marketing-settings.mjs';
 import { isPrivateNetworkAddress } from './lib/network-access.mjs';
 import { loadPriceCatalog } from './lib/price-catalog.mjs';
-import { listProductImageModels } from './lib/product-images.mjs';
+import { getProductImage, listProductImageModels } from './lib/product-images.mjs';
 import { WebAuth, isLoopbackAddress } from './lib/web-auth.mjs';
 
 const config = createConfig();
@@ -54,13 +54,16 @@ const deliveryBackfill = delivery.recordSentJobs(marketingStore.listSentJobs());
 if (deliveryBackfill.accepted) {
   console.log(`Added ${deliveryBackfill.accepted} sent marketing emails to delivery tracking.`);
 }
-const cancelledLegacyMarketingJobs = priceCatalog.entries.length
+const cancelledLegacyMarketingJobs = config.marketing.enabled && priceCatalog.entries.length
   ? marketingStore.cancelJobsMissingExactProductImages()
   : 0;
 if (cancelledLegacyMarketingJobs) {
   console.warn(`Cancelled ${cancelledLegacyMarketingJobs} legacy marketing jobs without exact model images.`);
 }
-const recoveredImageReadyJobs = marketingStore.recoverImageReadyCancelledJobs();
+const recoveredImageReadyJobs = config.marketing.enabled &&
+  process.env.RECOVER_IMAGE_READY_CANCELLED_JOBS !== 'false'
+  ? marketingStore.recoverImageReadyCancelledJobs()
+  : 0;
 if (recoveredImageReadyJobs) {
   console.log(`Restored ${recoveredImageReadyJobs} marketing jobs with valid product images.`);
 }
@@ -73,6 +76,7 @@ const marketing = new MarketingService({
   }),
 });
 let dailyMarketingRun = null;
+let sendDueRun = null;
 const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 const loginAttempts = new Map();
 const LOGIN_ATTEMPT_LIMIT = 5;
@@ -184,6 +188,9 @@ function requireAutomationAccess(request) {
 
 function requireSettingsAccess(request) {
   const expected = config.marketing.settingsAdminToken;
+  // A logged-in user on this Mac may edit settings without copying the
+  // machine's settings token into the browser. LAN clients still need it.
+  if (isLoopbackAddress(requestAddress(request)) && webAuth.readSession(request.headers.cookie)) return;
   if (!expected) {
     if (!isPrivateNetworkAddress(request.socket.remoteAddress)) {
       throw new AppError('网页配置接口仅允许本机或私有局域网访问', {
@@ -216,6 +223,77 @@ function runDailyMarketingSafely(options = {}) {
 function runMarketingBatchSafely() {
   return runDailyMarketingSafely({
     researchLimit: Math.min(config.marketing.dailyResearchLimit, 10),
+  });
+}
+
+function runSendDueSafely(options = {}) {
+  if (sendDueRun) return sendDueRun;
+  sendDueRun = marketing.sendDue(options).finally(() => { sendDueRun = null; });
+  return sendDueRun;
+}
+
+function clean(value) {
+  return value === undefined || value === null ? '' : String(value).trim();
+}
+
+function productFamilyLabel(model, family) {
+  const text = `${clean(model)} ${clean(family)}`.toUpperCase();
+  if (/\b(?:HDR|NDR|EDR|SDR|MDR|DDR|DRP|DRS|DRC|DRDN|DRH)\b/.test(text)) return 'DIN-rail / DC cabinet';
+  if (/\b(?:LRS|RSP|HRP|MSP|CSP|ERP|ERPF|SE)\b/.test(text)) return 'Enclosed AC/DC';
+  if (/\b(?:ELG|HLG|XLG|HBG|NPF|LPF|LPV|LCM|PLC|PLN)\b/.test(text)) return 'LED driver';
+  if (/\b(?:GST|GSM|AD|APC|APV|GS)\b/.test(text)) return 'Adapter';
+  if (/\b(?:IRM|MPM|MFM|EPP|EPS|MPS|PMP)\b/.test(text)) return 'PCB / open-frame';
+  if (/\b(?:DUPS|DR-UPS|DBU|DBUF|DPU)\b/.test(text)) return 'UPS / backup';
+  return 'Power supply';
+}
+
+function publicProductEntry(entry) {
+  const image = getProductImage(entry.model, config.emailAssets);
+  return {
+    model: entry.model,
+    family: entry.family,
+    category: productFamilyLabel(entry.model, entry.family),
+    price: Number.isFinite(entry.emailPrice) ? entry.emailPrice : entry.marketingPrice,
+    currency: entry.emailCurrency || entry.currency || priceCatalog.emailCurrency || 'USD',
+    availability: entry.availability || 'In Stock',
+    quoteDate: entry.quoteDate,
+    imageUrl: image.imageUrl,
+    imageAvailable: image.imageAvailable,
+    imageSource: image.imageSource,
+  };
+}
+
+function handlePublicProducts(request, response, url) {
+  const query = clean(url.searchParams.get('q')).toUpperCase();
+  const limit = Math.min(Math.max(Number(url.searchParams.get('limit') || 80), 1), 200);
+  const imageOnly = url.searchParams.get('imageOnly') !== 'false';
+  const terms = query.split(/\s+/).filter(Boolean);
+  const entries = (priceCatalog.entries || [])
+    .map(publicProductEntry)
+    .filter((entry) => !imageOnly || entry.imageAvailable)
+    .filter((entry) => {
+      if (!terms.length) return true;
+      const haystack = `${entry.model} ${entry.family} ${entry.category}`.toUpperCase();
+      return terms.every((term) => haystack.includes(term));
+    })
+    .sort((left, right) => {
+      const leftExact = query && left.model.toUpperCase() === query ? 0 : 1;
+      const rightExact = query && right.model.toUpperCase() === query ? 0 : 1;
+      return leftExact - rightExact
+        || right.quoteDate.localeCompare(left.quoteDate)
+        || left.model.localeCompare(right.model);
+    })
+    .slice(0, limit);
+
+  return sendJson(response, 200, {
+    products: entries,
+    pricing: {
+      available: Boolean(priceCatalog.entries.length),
+      entryCount: priceCatalog.entries.length,
+      generatedDate: priceCatalog.generatedDate,
+      emailCurrency: priceCatalog.emailCurrency,
+      error: priceCatalog.error,
+    },
   });
 }
 
@@ -304,6 +382,9 @@ async function handleApi(request, response, url) {
       },
       model: config.openai.model,
       dailySendLimit: config.marketing.dailySendLimit,
+      controlledDailySendLimit: config.marketing.controlledSendEnabled ? config.marketing.controlledDailySendLimit : null,
+      controlledRemainingEmailsToday: config.marketing.controlledSendEnabled
+        ? Math.max(0, config.marketing.controlledDailySendLimit - marketingStore.getSentCountToday()) : null,
       marketing: getMarketingSettings(config, dailyStats),
       pricing: {
         available: Boolean(priceCatalog.entries.length),
@@ -326,6 +407,10 @@ async function handleApi(request, response, url) {
     });
   }
 
+  if (request.method === 'GET' && url.pathname === '/api/public/email-products') {
+    return handlePublicProducts(request, response, url);
+  }
+
   if (request.method === 'GET' && url.pathname === '/api/settings/relay') {
     requireSettingsAccess(request);
     return sendJson(response, 200, getRelaySettings(config));
@@ -334,7 +419,9 @@ async function handleApi(request, response, url) {
   if (request.method === 'PUT' && url.pathname === '/api/settings/relay') {
     requireSettingsAccess(request);
     const body = await readBody(request);
-    const settings = await updateRelaySettings(config, body);
+    const settings = await updateRelaySettings(config, body, {
+      envPath: process.env.RELAY_SETTINGS_PATH || '.env',
+    });
     return sendJson(response, 200, settings);
   }
 
@@ -385,6 +472,11 @@ async function handleApi(request, response, url) {
 
   if (request.method === 'PUT' && url.pathname === '/api/settings/marketing') {
     requireMarketingSettingsAccess(request);
+    if (config.marketing.pilotSendEnabled || config.marketing.controlledSendEnabled) {
+      throw new AppError('受控试运行期间禁止从网页修改营销与发信开关', {
+        status: 423, code: 'PILOT_SETTINGS_LOCKED',
+      });
+    }
     const body = await readBody(request);
     const settings = await updateMarketingSettings(config, body);
     const requestedMarketingEnabled = body.enabled === true || ['1', 'true', 'yes', 'on'].includes(String(body.enabled || '').toLowerCase());
@@ -398,7 +490,7 @@ async function handleApi(request, response, url) {
     );
     const startingTasks = [];
     if (startingResearch) startingTasks.push(runMarketingBatchSafely());
-    if (startingSending) startingTasks.push(marketing.sendDue({ limit: config.marketing.dailySendLimit }));
+    if (startingSending) startingTasks.push(runSendDueSafely({ limit: config.marketing.dailySendLimit }));
     if (startingTasks.length) {
       void Promise.all(startingTasks).catch((error) => console.error('Marketing start failed:', error));
     }
@@ -438,7 +530,7 @@ async function handleApi(request, response, url) {
     });
     const sentSummary = marketingStore.getSentSummary({ from: period.from, to: period.to, campaign });
     const items = result.items.map((item) => {
-      const job = marketingStore.findJobByMessageId(item.messageId);
+      const job = marketingStore.findJobByMessageId(item.messageId, item.accountId);
       return {
         ...item,
         jobId: job?.id || '',
@@ -469,6 +561,47 @@ async function handleApi(request, response, url) {
       limit: url.searchParams.get('limit'),
       status: url.searchParams.get('status'),
     }));
+  }
+
+  const controlledApprovalMatch = url.pathname.match(/^\/api\/marketing\/jobs\/([^/]+)\/approve$/);
+  if (request.method === 'POST' && controlledApprovalMatch) {
+    if (!config.marketing.controlledSendEnabled || config.marketing.enabled !== false ||
+      config.fumeng.writebackEnabled !== false) {
+      throw new AppError('受控审批模式未就绪', { status: 423, code: 'CONTROLLED_MODE_NOT_READY' });
+    }
+    const result = marketingStore.approveControlledJob(decodeURIComponent(controlledApprovalMatch[1]), {
+      startAt: config.marketing.controlledStartAt,
+      allowedRecipients: config.marketing.controlledAllowedRecipients,
+    });
+    if (!result) throw new AppError('任务不符合审批条件，请核对新建时间、审核记录及收件人', {
+      status: 409, code: 'JOB_NOT_APPROVABLE',
+    });
+    return sendJson(response, 200, { ok: true, jobId: result.job.id, approvedAt: result.approvedAt });
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/marketing/controlled-queue') {
+    if (!config.marketing.controlledSendEnabled || config.marketing.enabled !== false) {
+      throw new AppError('受控排队模式未就绪', { status: 423, code: 'CONTROLLED_MODE_NOT_READY' });
+    }
+    const body = await readBody(request);
+    const customerId = String(body.customerId || '').trim();
+    const contactId = String(body.contactId || '').trim();
+    const draft = body.draft;
+    if (!customerId || !contactId || !draft?.qualified || !draft?.compliance?.approved ||
+      !String(draft.emailSubject || '').trim() || !String(draft.emailBody || '').trim()) {
+      throw new AppError('客户、联系人或邮件草稿未通过检查', { status: 422, code: 'DRAFT_NOT_READY' });
+    }
+    const [customer, contacts] = await Promise.all([
+      fumeng.getCustomer(customerId), fumeng.listContacts(customerId),
+    ]);
+    const contact = contacts.find((item) => item.id === contactId);
+    if (!contact?.email || marketingStore.isSuppressed(contact.email)) {
+      throw new AppError('联系人不存在、缺少邮箱或处于禁止营销名单', {
+        status: 409, code: 'RECIPIENT_BLOCKED',
+      });
+    }
+    const result = await marketing.queueManualDraft({ customer, contact, draft, feishuRecordId: '' });
+    return sendJson(response, 201, result);
   }
 
   if (request.method === 'GET' && url.pathname === '/api/inbox') {
@@ -550,21 +683,40 @@ async function handleApi(request, response, url) {
     const bearer = authorization.toLowerCase().startsWith('bearer ')
       ? authorization.slice(7).trim()
       : '';
-    const candidate = bearer || String(request.headers['x-brevo-webhook-token'] || '').trim();
-    if (!tokenMatches(candidate, config.brevo.webhookToken)) {
+    if (!tokenMatches(bearer, config.brevo.webhookToken)) {
       throw new AppError('Brevo Webhook 鉴权失败', { status: 401, code: 'UNAUTHORIZED' });
     }
+    const accountId = await brevo.getVerifiedAccountId();
     const body = await readBody(request);
-    const events = (Array.isArray(body) ? body : [body]).map(normalizeBrevoEvent).filter(Boolean);
-    const result = delivery.ingest(body);
-    for (const payload of Array.isArray(body) ? body : [body]) {
-      const event = normalizeBrevoEvent(payload);
+    const payloads = Array.isArray(body) ? body : [body];
+    const events = payloads.map((payload) => normalizeBrevoEvent(payload, { accountId })).filter(Boolean);
+    const attributedPayloads = payloads.map((payload) => {
+      const event = normalizeBrevoEvent(payload, { accountId });
+      const job = event?.messageId
+        ? marketingStore.findJobByMessageId(event.messageId, accountId)
+        : null;
+      if (job && event.email && job.email !== event.email) {
+        throw new AppError('Brevo 回执收件人与本地发送记录不一致', {
+          status: 409, code: 'BREVO_RECIPIENT_MISMATCH',
+        });
+      }
+      const matches = job && event.email && job.email === event.email;
+      return {
+        ...payload,
+        tags: [],
+        'X-Mailin-custom': matches
+          ? { recordId: job.feishuRecordId, customerId: job.customerId, campaign: job.campaign }
+          : {},
+      };
+    });
+    const { acceptedMessageKeys, ...result } = delivery.ingest(attributedPayloads, { accountId });
+    for (const event of events) {
       if (event && DELIVERY_STATUS[event.eventType]?.stop && event.email) {
         marketingStore.suppress(event.email, event.eventType, 'brevo_webhook');
       }
     }
     const trackingSummaries = delivery.getFeishuTrackingSummariesForMessages(
-      events.map((event) => event.messageKey),
+      acceptedMessageKeys,
     );
     if (getCapabilityStatus(config, priceCatalog).feishu) {
       for (const summary of trackingSummaries) {
@@ -653,7 +805,7 @@ async function handleApi(request, response, url) {
 
   if (request.method === 'POST' && url.pathname === '/api/automation/send-due') {
     const body = await readBody(request);
-    const result = await marketing.sendDue({ limit: body.limit });
+    const result = await runSendDueSafely({ limit: body.limit });
     return sendJson(response, 200, result);
   }
 
@@ -726,11 +878,14 @@ async function serveStatic(response, pathname) {
   }
   try {
     const body = await fs.readFile(target);
+    const allowsInlineEmailStyles = pathname === '/newlord-meanwell-email.html'
+      || pathname === '/marketing-email-builder.html';
+    const styleSrc = allowsInlineEmailStyles ? "style-src 'self' 'unsafe-inline'" : "style-src 'self'";
     response.writeHead(200, {
       'content-type': MIME_TYPES[path.extname(target)] || 'application/octet-stream',
       'cache-control': 'no-cache',
       'x-content-type-options': 'nosniff',
-      'content-security-policy': "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data: https:; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+      'content-security-policy': `default-src 'self'; ${styleSrc}; script-src 'self'; connect-src 'self'; img-src 'self' data: https:; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'`,
     });
     response.end(body);
   } catch (error) {
@@ -751,6 +906,7 @@ const server = http.createServer(async (request, response) => {
         || url.pathname === '/api/auth/login'
         || url.pathname === '/api/auth/logout'
         || url.pathname === '/api/webhooks/brevo'
+        || url.pathname === '/api/public/email-products'
         || url.pathname.startsWith('/api/automation/');
       if (!publicApi) requireWebSession(request);
       await handleApi(request, response, url);
@@ -758,6 +914,11 @@ const server = http.createServer(async (request, response) => {
       const publicStatic = url.pathname === '/login.html'
         || url.pathname === '/login.js'
         || url.pathname === '/login.css'
+        || url.pathname === '/newlord-meanwell-email.html'
+        || url.pathname === '/newlord-meanwell-email.js'
+        || url.pathname === '/marketing-email-builder.html'
+        || url.pathname === '/marketing-email-builder.css'
+        || url.pathname === '/marketing-email-builder.js'
         || url.pathname === '/assets/kulon-logo.png';
       if (!publicStatic && !webAuth.readSession(request.headers.cookie)) {
         response.writeHead(302, { location: '/login.html', 'cache-control': 'no-store' });
@@ -785,12 +946,14 @@ server.listen(config.server.port, config.server.host, () => {
   console.log(`Email sending: ${config.brevo.sendingEnabled ? 'enabled' : 'disabled'}`);
   console.log(`Mailbox monitoring: ${config.mailbox.enabled ? 'enabled' : 'disabled'}`);
   console.log(`MiMo inbox classification: ${mimo.configured ? 'enabled' : 'disabled'}`);
-  setTimeout(() => {
-    const ensureInboundFields = getCapabilityStatus(config, priceCatalog).feishu
+  if (process.env.STARTUP_MARKETING_BATCH_ENABLED !== 'false') setTimeout(() => {
+    const ensureInboundFields = config.marketing.enabled && getCapabilityStatus(config, priceCatalog).feishu
       ? feishu.ensureInboundTrackingFields()
       : Promise.resolve({ created: [] });
     void Promise.all([
-      marketing.recoverIncompleteFeishuResearchAudits(),
+      config.marketing.enabled
+        ? marketing.recoverIncompleteFeishuResearchAudits()
+        : Promise.resolve({ recovered: 0, failed: 0 }),
       ensureInboundFields,
     ])
       .then(([summary, inboundFields]) => {

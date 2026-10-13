@@ -36,13 +36,22 @@ test('Brevo client sends tagged transactional email with reply-to identity', asy
 
 test('Brevo access check exposes an authorised account without returning account data', async () => {
   const client = new BrevoClient({ apiKey: 'key' }, {
-    fetchImpl: async () => new Response(JSON.stringify({ email: 'private@example.com' }), { status: 200 }),
+    fetchImpl: async () => new Response(JSON.stringify({ organization_id: 'org-test', email: 'private@example.com' }), { status: 200 }),
   });
   const status = await client.checkAccess();
   assert.equal(status.ok, true);
   assert.equal(status.httpStatus, 200);
+  assert.equal(status.accountId, 'org-test');
   assert.equal('email' in status, false);
   assert.equal(client.getAccessStatus().ok, true);
+  assert.equal('accountId' in client.getAccessStatus(), false);
+});
+
+test('Brevo account verification fails closed when the organisation id is missing', async () => {
+  const client = new BrevoClient({ apiKey: 'key' }, {
+    fetchImpl: async () => new Response(JSON.stringify({ email: 'private@example.com' }), { status: 200 }),
+  });
+  await assert.rejects(() => client.getVerifiedAccountId(), { code: 'BREVO_ACCESS_BLOCKED' });
 });
 
 test('Brevo access check reports an IP allowlist block clearly', async () => {

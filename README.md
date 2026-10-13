@@ -170,7 +170,7 @@ marketing@kulon.com
 在 `.env` 中填写：
 
 ```dotenv
-BREVO_WEBHOOK_TOKEN=随机长字符串
+BREVO_NEW_WEBHOOK_TOKEN=新账号独立随机长字符串
 BREVO_WEBHOOK_PUBLIC_URL=https://brevo-webhook.example.com/api/webhooks/brevo
 DELIVERY_DATABASE_PATH=.data/delivery.sqlite
 BREVO_TUNNEL_ID=Cloudflare-Tunnel-ID

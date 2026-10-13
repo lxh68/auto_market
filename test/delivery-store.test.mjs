@@ -139,6 +139,33 @@ test('delivery store records sent marketing jobs idempotently before provider ev
   assert.equal(store.getDashboard().summary.eventTotal, 2);
 });
 
+test('same Brevo message id is isolated by authenticated account and legacy history survives restart', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kulon-delivery-accounts-'));
+  const databasePath = path.join(directory, 'delivery.sqlite');
+  let store = new DeliveryStore({ databasePath });
+  t.after(() => { store.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+  const sentAt = '2026-09-01T08:00:00.000Z';
+  const payload = { event: 'delivered', email: 'new@example.com', 'message-id': '<collision>',
+    timestamp: '2026-09-01T09:00:00.000Z', accountId: 'legacy' };
+  store.recordSent({ messageId: '<collision>', email: 'old@example.com', occurredAt: sentAt });
+  store.recordSent({ messageId: '<collision>', email: 'new@example.com', occurredAt: sentAt,
+    accountId: 'org-new' });
+  assert.equal(store.ingest(payload, { accountId: 'org-new' }).accepted, 1);
+  assert.equal(store.ingest(payload, { accountId: 'org-new' }).duplicates, 1);
+  const before = store.getDashboard();
+  assert.equal(before.summary.total, 2);
+  assert.equal(before.items.find((item) => item.accountId === 'legacy').status, 'sent');
+  assert.equal(before.items.find((item) => item.accountId === 'org-new').status, 'delivered');
+  assert.notEqual(before.items[0].messageKey, before.items[1].messageKey);
+  store.close();
+  store = new DeliveryStore({ databasePath });
+  assert.equal(store.recordSentJobs([
+    { messageId: '<collision>', email: 'old@example.com', sentAt },
+    { messageId: '<collision>', email: 'new@example.com', sentAt, accountId: 'org-new' },
+  ]).duplicates, 2);
+  assert.equal(store.getDashboard().summary.total, 2);
+});
+
 test('delivery dashboard filters lists and summaries by campaign, status, and period', (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kulon-delivery-campaign-'));
   const store = new DeliveryStore({ databasePath: path.join(directory, 'delivery.sqlite') });

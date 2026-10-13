@@ -9,6 +9,7 @@ export class BrevoClient {
     this.config = config;
     this.fetch = fetchImpl;
     this.accessStatus = { ok: null, checkedAt: '', httpStatus: 0, message: '' };
+    this.verifiedAccountId = '';
   }
 
   getAccessStatus() {
@@ -22,15 +23,21 @@ export class BrevoClient {
         headers: { accept: 'application/json', 'api-key': this.config.apiKey },
         signal: AbortSignal.timeout(15_000),
       });
-      await readJsonResponse(response, 'Brevo');
+      const account = await readJsonResponse(response, 'Brevo');
+      const accountId = clean(account?.organization_id);
+      if (!accountId) throw new AppError('Brevo 账户接口未返回 organization_id，无法安全关联回执', {
+        status: 503, code: 'BREVO_ACCOUNT_ID_MISSING',
+      });
+      this.verifiedAccountId = accountId;
       this.accessStatus = {
         ok: true,
         checkedAt: new Date().toISOString(),
         httpStatus: response.status,
         message: '',
       };
-      return this.getAccessStatus();
+      return { ...this.getAccessStatus(), accountId };
     } catch (error) {
+      this.verifiedAccountId = '';
       const upstreamMessage = clean(error?.details?.message);
       const httpStatus = Number(error?.details?.httpStatus || 0);
       const message = upstreamMessage
@@ -48,6 +55,12 @@ export class BrevoClient {
         details: { httpStatus, message: upstreamMessage },
       });
     }
+  }
+
+  async getVerifiedAccountId() {
+    if (this.verifiedAccountId) return this.verifiedAccountId;
+    const access = await this.checkAccess();
+    return access.accountId;
   }
 
   async send({ to, toName = '', subject, htmlContent, textContent = '', customerId = '', jobId = '', campaign = '' }) {

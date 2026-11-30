@@ -59,7 +59,40 @@ export function extractNewestReply(value) {
   return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 6000);
 }
 
-function deterministicClassification(parsed, fromEmail, matched) {
+const SERVICE_SENDER_DOMAINS = [
+  'brevo.com', 'sendinblue.com', 'apollo.io', 'tryapollo.io',
+  'stripe.com', 'paypal.com', 'cloudflare.com', 'aliyun.com', 'zendesk.com',
+  'google.com', 'microsoft.com', 'linkedin.com', 'facebook.com',
+  'mailchimp.com', 'sendgrid.com', 'hubspot.com', 'constantcontact.com',
+  'campaignmonitor.com', 'mailerlite.com', 'activecampaign.com', 'getresponse.com',
+  'benchmarkemail.com', 'klaviyo.com', 'customer.io',
+  'zoominfo.com', 'salesforce.com', 'clearbit.com', 'hunter.io', 'upwork.com', 'fiverr.com',
+  'ec21.com', 'ecvv.com', 'globalsources.com',
+  'mcsv.net', 'rsgsv.net', 'mcdlv.net', 'mailchimpapp.net', 'mailchimpapp.com',
+  'sendgrid.net', 'mailgun.com', 'mailjet.com', 'sparkpost.com', 'postmarkapp.com', 'convertkit.com',
+];
+
+const serviceSenderDomainPattern = new RegExp(
+  `(?:^|\\.)(?:${SERVICE_SENDER_DOMAINS.map((domain) => domain.replace(/\./g, '\\.')).join('|')})$`,
+  'i',
+);
+
+const SYSTEM_LOCAL_PART_PATTERN = /^(?:noreply|no-reply|donotreply|postmaster|mailer-daemon|auto-reply|notifications|bounce|newsletter)/i;
+
+const NOISE_SUBDOMAIN_PATTERN = /^(?:bounce|newsletter)\./i;
+
+const INQUIRY_SIGNAL_GROUPS = [
+  /\b(?:rfq|quotation|quote|pricing|price list|proforma|offers?)\b|询价|报价|价格/i,
+  /\b(?:purchase order|moq|minimum order)\b|\d+\s*(?:pcs|pieces|units)\b|数量|采购|下单/i,
+  /\b(?:lead time|delivery time|delivery cost|shipping cost|payment terms)\b|交期|运费|付款/i,
+  /\b(?:sample|datasheet|specification|certificate|availability)\b|样品|规格|认证/i,
+];
+
+// B2B 平台转介信里的「买家需求」特征：区别于平台自我推销（如"询价数量增加5倍"）。
+// 注意：不收裸 rfq——平台促销信常把 RFQ 当自家功能宣传（"无限回复采购询价（RFQ）"）。
+const B2B_LEAD_REQUEST_PATTERN = /采购信息|求购|looking\s+for|seeking\s+(?:a\s+)?(?:\d+|supplier|vendor|manufactur)|\bneeds?\b|purchase\s+(?:order|request|inquir)|inquir(?:y|ies)\s+(?:from|for|about)|quote\s+for|\d+\s*(?:pcs|pieces|units)/i;
+
+export function deterministicClassification(parsed, fromEmail, matched) {
   const subject = clean(parsed.subject).toLowerCase();
   const newestText = extractNewestReply(parsed.text);
   const body = newestText.toLowerCase();
@@ -85,9 +118,26 @@ function deterministicClassification(parsed, fromEmail, matched) {
     summary: '',
   });
   const b2bPlatformDomains = /(?:^|\.)(?:b2blead\.co|b2brazil\.com|tradekey\.com|exporthub\.com|go4worldbusiness\.com)$/i;
-  if (b2bPlatformDomains.test(senderDomain)) return classificationResult('unrelated', {
+  if (b2bPlatformDomains.test(senderDomain)) {
+    // 2026-10-29 放宽：平台转介信先看内容——含买家采购需求进 B 级询盘线索，纯平台推广仍归无关。
+    if (B2B_LEAD_REQUEST_PATTERN.test(`${subject}\n${body}`)) return classificationResult('inquiry', {
+      confidence: 0.75,
+      reason: '【B级线索】第三方 B2B 平台转介的买家采购需求（非买家直邮，产品可能不对口，待确认）。',
+      summary: newestText.slice(0, 500),
+      details: { tier: 'B', relayed: true },
+    });
+    return classificationResult('unrelated', {
+      confidence: 0.99,
+      reason: '这是第三方 B2B 平台的推广或通知邮件，未包含具体买家采购需求。',
+      summary: '',
+    });
+  }
+  const serviceSender = serviceSenderDomainPattern.test(senderDomain)
+    || SYSTEM_LOCAL_PART_PATTERN.test(localPart)
+    || NOISE_SUBDOMAIN_PATTERN.test(senderDomain);
+  if (serviceSender) return classificationResult('unrelated', {
     confidence: 0.99,
-    reason: '这是第三方 B2B 平台的线索推广或采购信息通知，不是买家直接发来的询盘。',
+    reason: '发件方是服务商/平台的官方或系统发信地址（营销通知、交易提醒、自动群发），不是买家来信。',
     summary: '',
   });
   const optOut = /\b(unsubscribe|remove me|stop (?:emailing|contacting)|do not contact|not interested|no interest)\b|退订|取消订阅|不要再(?:发|联系)|停止(?:发送|联系)|没(?:有)?兴趣/i.test(`${subject}\n${body}`);
@@ -95,16 +145,40 @@ function deterministicClassification(parsed, fromEmail, matched) {
     confidence: 0.99, reason: '发件人明确拒绝、退订或要求停止联系。', summary: '客户要求停止联系。',
   });
 
-  const inquirySignals = /\b(?:rfq|quotation|quote|pricing|price list|proforma|purchase order|lead time|delivery time|shipping cost|payment terms|sample|availability|moq|minimum order|datasheet|specification|certificate|discount|\d+\s*(?:pcs|pieces|units))\b|询价|报价|价格|交期|样品|运费|付款|数量|采购|下单|规格|认证/i;
-  if (inquirySignals.test(`${subject}\n${body}`)) return classificationResult('inquiry', {
-    confidence: 0.82, reason: '正文包含明确的报价、产品、数量、交期或采购需求信号。',
+  const signalText = `${subject}\n${body}`;
+  const signalHits = INQUIRY_SIGNAL_GROUPS.filter((pattern) => pattern.test(signalText)).length;
+  if (signalHits >= 2) return classificationResult('inquiry', {
+    confidence: 0.85,
+    reason: '正文包含两组以上明确的报价、数量、交期或规格采购信号。',
     summary: newestText.slice(0, 500), source: 'fallback', error: 'mimo_not_used',
+  });
+  if (signalHits === 1 && matched) return classificationResult('inquiry', {
+    confidence: 0.82,
+    reason: '这是对我方营销邮件的回信，且包含明确的采购信号（报价/数量/交期/规格）。',
+    summary: newestText.slice(0, 500), source: 'fallback', error: 'mimo_not_used',
+  });
+  if (signalHits === 1) return classificationResult('inquiry', {
+    confidence: 0.6,
+    reason: '【B级线索】陌生来信命中单一采购信号（报价/数量/交期/规格之一），待确认具体需求。',
+    summary: newestText.slice(0, 500),
+    details: { tier: 'B' },
+    source: 'fallback', error: 'mimo_not_used',
   });
   const interestSignals = /\b(?:interested|catalog(?:ue)?|more information|send (?:me |us )?(?:details|information)|distributor|cooperation|project)\b|感兴趣|产品目录|更多资料|合作|项目/i;
-  if (interestSignals.test(`${subject}\n${body}`)) return classificationResult('potential_interest', {
-    confidence: 0.72, reason: '正文表达了产品或合作兴趣，但还没有形成明确询价条件。',
-    summary: newestText.slice(0, 500), source: 'fallback', error: 'mimo_not_used',
-  });
+  if (interestSignals.test(signalText)) {
+    if (matched) return classificationResult('potential_interest', {
+      confidence: 0.72,
+      reason: '正文表达了产品或合作兴趣，但还没有形成明确询价条件。',
+      summary: newestText.slice(0, 500), source: 'fallback', error: 'mimo_not_used',
+    });
+    return classificationResult('potential_interest', {
+      confidence: 0.6,
+      reason: '【B级线索】陌生来信表达询问/兴趣意向（索取资料/询品/合作），待确认。',
+      summary: newestText.slice(0, 500),
+      details: { tier: 'B' },
+      source: 'fallback', error: 'mimo_not_used',
+    });
+  }
   const compact = body.replace(/[\s.!?,;:'"’”“，。！？；：-]/g, '');
   const courtesy = /^(?:thanks?(?:you)?|thankyou|received|noted|ok(?:ay)?|gotit|谢谢|感谢|收到|好的|知悉)$/i.test(compact);
   if (matched || courtesy) return classificationResult('ordinary_reply', {
@@ -145,6 +219,10 @@ export class MailboxMonitor {
     this.imapFactory = imapFactory || ((options) => new ImapFlow(options));
     this.parseMessage = parseMessage || simpleParser;
     this.pollPromise = null;
+    this.aiFailStreakPolls = 0;
+    this.aiFailStreakAttempts = 0;
+    this.aiWarned = false;
+    this.aiLastWarnAt = 0;
   }
 
   async classify(parsed, fromEmail, match) {
@@ -203,7 +281,7 @@ export class MailboxMonitor {
   }
 
   async reclassifyPending({ limit = 50, includeFallback = false } = {}) {
-    const result = { checked: 0, updated: 0, aiClassified: 0, failed: 0 };
+    const result = { checked: 0, updated: 0, aiClassified: 0, failed: 0, aiFailed: 0 };
     if (!this.mimo?.configured || !this.inbox?.listPendingClassification) return result;
     const retryBefore = new Date(Date.now() - 30 * 60 * 1000).toISOString();
     for (const item of this.inbox.listPendingClassification({ limit, includeFallback, retryBefore })) {
@@ -231,6 +309,7 @@ export class MailboxMonitor {
       if (analysis.source === 'mimo') result.aiClassified += 1;
       else if (analysis.error && analysis.error !== 'mimo_not_used') {
         result.failed += 1;
+        result.aiFailed += 1;
         break;
       }
     }
@@ -245,6 +324,32 @@ export class MailboxMonitor {
       else result.failed += 1;
     }
     return result;
+  }
+
+  maybeWarnAiFallback(aiClassified, aiFailures) {
+    const aiAttempts = aiClassified + aiFailures;
+    if (!aiAttempts) return;
+    const now = Date.now();
+    if (aiClassified > 0) {
+      if (this.aiWarned) {
+        console.log('inbox classification recovered (mimo ok again)');
+        this.aiWarned = false;
+      }
+      this.aiFailStreakPolls = 0;
+      this.aiFailStreakAttempts = 0;
+      this.aiLastWarnAt = 0;
+    } else {
+      this.aiFailStreakPolls += 1;
+      this.aiFailStreakAttempts += aiAttempts;
+    }
+    const aiMisses = aiAttempts - aiClassified;
+    const burst = (aiAttempts >= 2 && aiClassified === 0) || (aiAttempts >= 5 && aiMisses / aiAttempts >= 0.5);
+    const streak = aiClassified === 0 && this.aiFailStreakPolls >= 3;
+    if ((burst || streak) && (!this.aiLastWarnAt || now - this.aiLastWarnAt >= 3_600_000)) {
+      console.warn(`inbox classification fallback rate high (${aiMisses}/${aiAttempts}${streak ? `, ${this.aiFailStreakPolls} consecutive polls zero-success/${this.aiFailStreakAttempts} attempts` : ''}), mimo may be unavailable`);
+      this.aiLastWarnAt = now;
+      this.aiWarned = true;
+    }
   }
 
   async poll() {
@@ -270,6 +375,7 @@ export class MailboxMonitor {
       result.aiClassified += historical.aiClassified;
       result.reclassified += historical.updated;
       result.failed += historical.failed;
+      let aiFailures = historical.aiFailed;
       const feishuSync = await this.syncPendingFeishu({ limit: 100 });
       result.synced += feishuSync.synced;
       result.failed += feishuSync.failed;
@@ -293,6 +399,7 @@ export class MailboxMonitor {
       uids = [...new Set([...newUids, ...missingHtml.map((item) => item.uid)])].slice(0, maxMessages);
       if (!uids.length) {
         this.inbox.updateState(mailboxKey, { uidValidity, lastUid: Math.max(lastUid, highestUid), success: true });
+        this.maybeWarnAiFallback(result.aiClassified, aiFailures);
         return result;
       }
 
@@ -347,6 +454,7 @@ export class MailboxMonitor {
             if (analysis.source === 'mimo') result.aiClassified += 1;
           }
           result.checked += 1;
+          if (analysis.source === 'fallback' && analysis.error && analysis.error !== 'mimo_not_used') aiFailures += 1;
           lastUid = Math.max(lastUid, uid);
           this.inbox.updateState(mailboxKey, { uidValidity, lastUid, success: true });
         } catch (error) {
@@ -356,6 +464,7 @@ export class MailboxMonitor {
           continue;
         }
       }
+      this.maybeWarnAiFallback(result.aiClassified, aiFailures);
       return result;
     } catch (error) {
       this.inbox.updateState(mailboxKey, { uidValidity, lastUid, success: false, error: error.message });

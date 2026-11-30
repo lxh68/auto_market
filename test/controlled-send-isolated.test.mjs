@@ -7,11 +7,15 @@ import { createConfig, getCapabilityStatus } from '../src/config.mjs';
 import { MarketingStore } from '../src/lib/marketing-store.mjs';
 import { MarketingService } from '../src/services/marketing-service.mjs';
 
+// 固定在工作日（周三）时间，避免「周末不发信」判定让用例随运行日期失效。
+// 生产发送仍按 isInsideSendWindow 的工作日窗口执行，这里只是让测试时间确定。
+const NOW = new Date('2026-10-28T10:00:00.000Z');
+
 function fixture(t, { allowedRecipients = ['buyer@example.com'], dailyLimit = 20 } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kulon-controlled-'));
   const store = new MarketingStore({ databasePath: path.join(directory, 'marketing.sqlite') });
   t.after(() => { store.close(); fs.rmSync(directory, { recursive: true, force: true }); });
-  const startAt = new Date(Date.now() - 60_000).toISOString();
+  const startAt = new Date(NOW.getTime() - 60_000).toISOString();
   let sends = 0;
   const config = {
     brevo: { sendingEnabled: true }, fumeng: { writebackEnabled: false }, mailbox: { enabled: false },
@@ -41,7 +45,7 @@ function job(store, { email = 'buyer@example.com', customerId = 'customer-1',
   return store.enqueue({
     customerId, contactId: 'contact-1', companyName: 'Test company', email,
     campaign, feishuRecordId, subject: 'Reviewed subject', htmlContent: '<p>Reviewed body</p>',
-    scheduledAt: new Date(Date.now() - 10_000).toISOString(), maxAttempts: 3,
+    scheduledAt: new Date(NOW.getTime() - 10_000).toISOString(), maxAttempts: 3,
   }).job;
 }
 
@@ -71,12 +75,12 @@ test('approved and allowlisted task sends once; old, unapproved and changed cont
   assert.ok(store.approveControlledJob(approved.id, { startAt, allowedRecipients: ['buyer@example.com'] }));
   assert.ok(store.approveControlledJob(changed.id, { startAt, allowedRecipients: ['buyer@example.com'] }));
   store.db.prepare('UPDATE marketing_jobs SET subject = ? WHERE id = ?').run('Changed after approval', changed.id);
-  const result = await service.sendDue({ limit: 300 });
+  const result = await service.sendDue({ limit: 300, now: NOW });
   assert.equal(result.sent, 1);
   assert.equal(sends(), 1);
   assert.equal(store.getJob(approved.id).status, 'sent');
   for (const item of [unapproved, changed, old]) assert.equal(store.getJob(item.id).status, 'queued');
-  assert.equal((await service.sendDue()).sent, 0);
+  assert.equal((await service.sendDue({ now: NOW })).sent, 0);
   assert.equal(sends(), 1);
 });
 
@@ -89,7 +93,7 @@ test('recipient allowlist, suppression and wrong campaign fail closed', async (t
   for (const item of [external, wrongCampaign, suppressed]) {
     assert.equal(store.approveControlledJob(item.id, { startAt, allowedRecipients: ['buyer@example.com'] }), null);
   }
-  assert.equal((await service.sendDue()).reserved, 0);
+  assert.equal((await service.sendDue({ now: NOW })).reserved, 0);
   assert.equal(sends(), 0);
 });
 
@@ -98,10 +102,10 @@ test('ambiguous provider failure is terminal and unsafe configuration blocks dis
   const approved = job(store);
   store.approveControlledJob(approved.id, { startAt, allowedRecipients: ['buyer@example.com'] });
   service.brevo.send = async () => { throw new Error('provider timeout'); };
-  const first = await service.sendDue();
+  const first = await service.sendDue({ now: NOW });
   assert.equal(first.failed, 1);
   assert.equal(store.getJob(approved.id).status, 'failed');
-  assert.equal((await service.sendDue()).reserved, 0);
+  assert.equal((await service.sendDue({ now: NOW })).reserved, 0);
   config.marketing.enabled = true;
-  assert.equal((await service.sendDue()).skipped, 'controlled_safety_blocked');
+  assert.equal((await service.sendDue({ now: NOW })).skipped, 'controlled_safety_blocked');
 });

@@ -416,3 +416,76 @@ test('incomplete Feishu audit query only returns reusable unsynced records', (t)
   assert.equal(runs[0].customerId, 'customer-incomplete');
   assert.equal(runs[0].feishuRecordId, 'rec-incomplete');
 });
+
+test('failed jobs can be requeued manually and pending Feishu archives are listed for backfill', (t) => {
+  const store = makeStore(t);
+  const created = store.enqueue(input({ customerId: 'customer-requeue', email: 'buyer@example.com' }));
+  assert.equal(created.created, true);
+  store.markFailed(created.job.id, new Error('fetch failed'), { allowRetry: false });
+  assert.equal(store.getJob(created.job.id).status, 'failed');
+
+  const result = store.requeueFailedJobs([created.job.id]);
+  assert.equal(result.updated, 1);
+  const requeued = store.getJob(created.job.id);
+  assert.equal(requeued.status, 'queued');
+  assert.equal(requeued.failureReason, '');
+  assert.equal(requeued.attempts, 0);
+
+  // 只有 failed 能重发：已 sent 的任务不受影响
+  store.markSent(created.job.id, 'message-1', new Date().toISOString(), 'org');
+  assert.equal(store.requeueFailedJobs([created.job.id]).updated, 0);
+  // 不存在的 id 不应写事件（marketing_events.job_id 外键），也不报错
+  assert.equal(store.requeueFailedJobs(['no-such-job']).updated, 0);
+
+  const run = store.recordEnrichment({ customerId: 'customer-pending', companyName: 'Pending Power', status: 'enriched' });
+  store.attachEnrichmentFeishuRecord(run.id, { recordId: '', status: 'archive_pending', error: 'fetch failed' });
+  const pendingRuns = store.listPendingFeishuArchives();
+  assert.equal(pendingRuns.length, 1);
+  assert.equal(pendingRuns[0].customerId, 'customer-pending');
+  assert.equal(pendingRuns[0].feishuSyncStatus, 'archive_pending');
+});
+
+test('发送配额按源分账：孚盟与 AI 获客各自封顶互不挤占（拍板 50:250）', (t) => {
+  const store = makeStore(t);
+  for (let i = 1; i <= 3; i += 1) {
+    store.enqueue(input({
+      customerId: `customer-${i}`, contactId: `contact-${i}`, email: `buyer${i}@fumeng.example`,
+    }));
+  }
+  for (let i = 1; i <= 3; i += 1) {
+    store.enqueue(input({
+      customerId: `ai:lead-${i}`, contactId: `ai-contact-${i}`, email: `lead${i}@ai.example`,
+    }));
+  }
+  const due = store.reserveDue({
+    limit: 10, dailyLimit: 10, sourceLimits: { fumeng: 1, aiLead: 2 },
+  });
+  assert.equal(due.length, 3);
+  assert.equal(due.filter((job) => String(job.customerId).startsWith('ai:')).length, 2);
+  assert.equal(due.filter((job) => !String(job.customerId).startsWith('ai:')).length, 1);
+  // 当日分账计数口径与 getDispatchCountToday 一致（processing/已尝试也占额）
+  assert.deepEqual(store.getDispatchCountBySourceToday(), { aiLead: 2, fumeng: 1 });
+  // 两源都到顶后一个都不放
+  assert.equal(store.reserveDue({ limit: 10, dailyLimit: 10, sourceLimits: { fumeng: 1, aiLead: 2 } }).length, 0);
+  // 互不挤占：孚盟已到顶（1/1）时，AI 还有余额（2/3）仍能继续发 AI 的
+  const due2 = store.reserveDue({ limit: 10, dailyLimit: 10, sourceLimits: { fumeng: 1, aiLead: 3 } });
+  assert.equal(due2.length, 1);
+  assert.equal(String(due2[0].customerId).startsWith('ai:'), true);
+});
+
+test('按源分账计数含已发送与已尝试任务，且与源前缀口径一致', (t) => {
+  const store = makeStore(t);
+  const sent = store.enqueue(input({ customerId: 'ai:lead-s1', email: 'sent@ai.example' })).job;
+  store.enqueue(input({ customerId: 'customer-s1', email: 'sent@fumeng.example' }));
+  const [dueAi] = store.reserveDue({ limit: 1, dailyLimit: 10 });
+  store.markSent(dueAi.id, '<msg-s1>');
+  const counts = store.getDispatchCountBySourceToday();
+  assert.equal(counts.aiLead + counts.fumeng, store.getDispatchCountToday());
+  assert.equal(counts.aiLead, 1);
+  assert.equal(counts.fumeng, 0);
+  assert.equal(String(sent.customerId).startsWith('ai:'), true);
+  // 不传 sourceLimits 时行为不变（全局限额照旧），剩下那封孚盟的照常可领
+  const due = store.reserveDue({ limit: 10, dailyLimit: 10 });
+  assert.equal(due.length, 1);
+  assert.equal(String(due[0].customerId).startsWith('ai:'), false);
+});

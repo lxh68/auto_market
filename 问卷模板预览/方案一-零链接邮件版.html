@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>方案一 · 零链接邮件版</title>
+<style>
+  body { margin: 0; padding: 28px 12px 48px; background: #d6d1c5; font-family: Arial, "Helvetica Neue", sans-serif; }
+  .pv-label { max-width: 660px; margin: 0 auto 14px; }
+  .pv-tag { display: inline-block; background: #16324f; color: #e9d9b8; font-size: 12px; letter-spacing: .18em; padding: 6px 16px; border-radius: 4px; text-transform: uppercase; }
+  .pv-desc { margin: 8px 0 0; color: #4a4536; font-size: 13px; line-height: 1.8; }
+  .pv-desc b { color: #7d5a17; }
+
+  /* ===== 以下为邮件正文版式（预览即邮件内容） ===== */
+  .mail { max-width: 660px; margin: 0 auto; background: #f6f1e7; border: 1px solid #c9c2b1; border-radius: 10px; overflow: hidden; }
+  .banner { background: #16324f; padding: 38px 20px 30px; text-align: center; border-bottom: 3px solid #b07d2b; }
+  .banner .mark { font-family: Georgia, "Times New Roman", serif; font-size: 32px; font-weight: 700; color: #ffffff; letter-spacing: .26em; text-indent: .26em; }
+  .banner .sub { margin-top: 12px; font-size: 11px; color: #e9d9b8; letter-spacing: .3em; text-indent: .3em; text-transform: uppercase; border-top: 1px solid rgba(233,217,184,.4); padding-top: 10px; }
+
+  .greet { background: #fdfaf3; border: 1px solid #ddd2bd; border-radius: 10px; margin: 22px 18px 18px; padding: 28px 30px; text-align: center; }
+  .greet h1 { font-family: Georgia, serif; font-size: 25px; color: #16324f; margin: 0 0 14px; font-weight: 600; }
+  .greet p { font-size: 14px; line-height: 1.95; color: #2c3a47; margin: 0; }
+  .greet .rule { width: 44px; height: 2px; background: #b07d2b; margin: 18px auto 0; }
+
+  .q-card { background: #fdfaf3; border: 1px solid #ddd2bd; border-radius: 10px; margin: 0 18px 16px; padding: 24px 26px 20px; }
+  .q-no { display: inline-block; background: #16324f; color: #e9d9b8; font-family: Georgia, serif; font-weight: 700; font-size: 14px; width: 30px; height: 30px; line-height: 30px; text-align: center; border-radius: 50%; margin-bottom: 10px; }
+  .q-title { font-family: Georgia, serif; font-size: 18px; color: #16324f; font-weight: 600; line-height: 1.5; margin: 0 0 18px; }
+
+  .scale { width: 100%; border-collapse: separate; border-spacing: 4px 0; }
+  .scale td { width: 10%; text-align: center; }
+  .dot { display: inline-block; width: 26px; height: 26px; line-height: 26px; border: 2px solid #c8bd9f; border-radius: 50%; background: #ffffff; color: #8a8168; font-size: 11px; font-weight: bold; }
+  .scale-tips { width: 100%; margin-top: 8px; }
+  .scale-tips td { font-size: 11px; color: #b3a988; letter-spacing: .04em; padding: 0 2px; }
+  .scale-tips td.r { text-align: right; }
+  .scale-tips td.l { text-align: left; }
+
+  .followup { background: #fbf3e6; border: 1px solid #e6c98f; border-left: 4px solid #b07d2b; border-radius: 6px; padding: 12px 14px; margin-top: 16px; }
+  .followup p { margin: 0; font-size: 13px; color: #7d5a17; font-weight: bold; line-height: 1.7; }
+
+  .howto { background: #16324f; border-radius: 10px; margin: 6px 18px 18px; padding: 26px 30px; text-align: center; }
+  .howto .label { display: inline-block; background: #b07d2b; color: #fff; font-size: 11px; letter-spacing: .22em; padding: 4px 14px; border-radius: 3px; text-transform: uppercase; }
+  .howto p { color: #e9d9b8; font-size: 13.5px; line-height: 1.95; margin: 14px 0 0; }
+  .howto .fill { background: #0d2238; border: 1px dashed rgba(233,217,184,.5); border-radius: 6px; padding: 12px; margin: 14px auto 0; color: #ffffff; font-size: 14px; letter-spacing: .06em; }
+  .howto .note { color: rgba(255,255,255,.62); font-size: 12px; margin-top: 12px; }
+
+  footer { text-align: center; padding: 18px 20px 26px; font-size: 12px; color: #a99e7f; line-height: 2; }
+  footer .co { font-family: Georgia, serif; font-size: 15px; color: #16324f; letter-spacing: .16em; }
+</style>
+</head>
+<body>
+
+<div class="pv-label">
+  <span class="pv-tag">方案一 · 零链接邮件版</span>
+  <p class="pv-desc">问卷 5 道题<b>全部直接排在邮件正文</b>，客户不用点任何链接。打分方式 = <b>直接回复本邮件</b>按格式写分数；低于 6 分的追问提示为静态文字（邮件内无法弹窗）。<b>全程零链接，钓鱼风险为零。</b>以下整块即客户收到的邮件。</p>
+</div>
+
+<!-- ================= 邮件正文开始 ================= -->
+<div class="mail">
+
+  <!-- 1. 公司横幅（纯文字，图片被拦截也不影响） -->
+  <div class="banner">
+    <div class="mark">KULON</div>
+    <div class="sub">Mean Well Authorized Distributor &middot; Customer Service Review</div>
+  </div>
+
+  <!-- 2. 称呼 -->
+  <div class="greet">
+    <h1>Dear Valued Customer,</h1>
+    <p>
+      Thank you for the trust and support you have placed in us. To serve you better,<br>
+      we would genuinely like to hear your thoughts &mdash; five quick ratings, about 2 minutes.<br>
+      Everything is right here in this email; just reply with your scores.
+    </p>
+    <div class="rule"></div>
+  </div>
+
+  <!-- 3. 五道评分题（静态排版） -->
+  <div class="q-card">
+    <div class="q-no">1</div>
+    <p class="q-title">How would you rate our account manager&rsquo;s responsiveness?</p>
+    <table class="scale" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td><span class="dot">1</span></td><td><span class="dot">2</span></td><td><span class="dot">3</span></td><td><span class="dot">4</span></td><td><span class="dot">5</span></td><td><span class="dot">6</span></td><td><span class="dot">7</span></td><td><span class="dot">8</span></td><td><span class="dot">9</span></td><td><span class="dot">10</span></td>
+    </tr></table>
+    <table class="scale-tips" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td class="l">1 = Very dissatisfied</td><td class="r">10 = Very satisfied</td>
+    </tr></table>
+    <div class="followup">
+      <p>Scored 5 or below? Please add a short note about what went wrong &mdash; include it in your reply and we will follow up personally.</p>
+    </div>
+  </div>
+
+  <div class="q-card">
+    <div class="q-no">2</div>
+    <p class="q-title">How would you rate our account manager&rsquo;s product expertise?</p>
+    <table class="scale" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td><span class="dot">1</span></td><td><span class="dot">2</span></td><td><span class="dot">3</span></td><td><span class="dot">4</span></td><td><span class="dot">5</span></td><td><span class="dot">6</span></td><td><span class="dot">7</span></td><td><span class="dot">8</span></td><td><span class="dot">9</span></td><td><span class="dot">10</span></td>
+    </tr></table>
+    <table class="scale-tips" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td class="l">1 = Very dissatisfied</td><td class="r">10 = Very satisfied</td>
+    </tr></table>
+    <div class="followup">
+      <p>Scored 5 or below? Please add a short note about what went wrong &mdash; include it in your reply and we will follow up personally.</p>
+    </div>
+  </div>
+
+  <div class="q-card">
+    <div class="q-no">3</div>
+    <p class="q-title">How would you rate our account manager&rsquo;s communication and friendliness?</p>
+    <table class="scale" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td><span class="dot">1</span></td><td><span class="dot">2</span></td><td><span class="dot">3</span></td><td><span class="dot">4</span></td><td><span class="dot">5</span></td><td><span class="dot">6</span></td><td><span class="dot">7</span></td><td><span class="dot">8</span></td><td><span class="dot">9</span></td><td><span class="dot">10</span></td>
+    </tr></table>
+    <table class="scale-tips" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td class="l">1 = Very dissatisfied</td><td class="r">10 = Very satisfied</td>
+    </tr></table>
+    <div class="followup">
+      <p>Scored 5 or below? Please add a short note about what went wrong &mdash; include it in your reply and we will follow up personally.</p>
+    </div>
+  </div>
+
+  <div class="q-card">
+    <div class="q-no">4</div>
+    <p class="q-title">How would you rate our delivery speed and logistics service?</p>
+    <table class="scale" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td><span class="dot">1</span></td><td><span class="dot">2</span></td><td><span class="dot">3</span></td><td><span class="dot">4</span></td><td><span class="dot">5</span></td><td><span class="dot">6</span></td><td><span class="dot">7</span></td><td><span class="dot">8</span></td><td><span class="dot">9</span></td><td><span class="dot">10</span></td>
+    </tr></table>
+    <table class="scale-tips" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td class="l">1 = Very dissatisfied</td><td class="r">10 = Very satisfied</td>
+    </tr></table>
+    <div class="followup">
+      <p>Scored 5 or below? Please add a short note about what went wrong &mdash; include it in your reply and we will follow up personally.</p>
+    </div>
+  </div>
+
+  <div class="q-card">
+    <div class="q-no">5</div>
+    <p class="q-title">How would you rate our product quality and technical support?</p>
+    <table class="scale" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td><span class="dot">1</span></td><td><span class="dot">2</span></td><td><span class="dot">3</span></td><td><span class="dot">4</span></td><td><span class="dot">5</span></td><td><span class="dot">6</span></td><td><span class="dot">7</span></td><td><span class="dot">8</span></td><td><span class="dot">9</span></td><td><span class="dot">10</span></td>
+    </tr></table>
+    <table class="scale-tips" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td class="l">1 = Very dissatisfied</td><td class="r">10 = Very satisfied</td>
+    </tr></table>
+    <div class="followup">
+      <p>Scored 5 or below? Please add a short note about what went wrong &mdash; include it in your reply and we will follow up personally.</p>
+    </div>
+  </div>
+
+  <!-- 4. 回复收分区（唯一提交方式） -->
+  <div class="howto">
+    <span class="label">How to submit</span>
+    <p>Simply <b style="color:#ffffff;">hit &ldquo;Reply&rdquo;</b> and send us your five scores, like this:</p>
+    <div class="fill">1)&nbsp;&nbsp;____&nbsp;&nbsp;&nbsp;&nbsp;2)&nbsp;&nbsp;____&nbsp;&nbsp;&nbsp;&nbsp;3)&nbsp;&nbsp;____&nbsp;&nbsp;&nbsp;&nbsp;4)&nbsp;&nbsp;____&nbsp;&nbsp;&nbsp;&nbsp;5)&nbsp;&nbsp;____</div>
+    <p>Low-score notes and any suggestions &mdash; just write them below your scores.</p>
+    <p class="note">No links, no login, no forms. Your reply goes straight to our team.</p>
+  </div>
+
+  <!-- 5. 页脚 -->
+  <footer>
+    <span class="co">KULON &mdash; MEAN WELL AUTHORIZED DISTRIBUTOR</span><br>
+    Hangzhou KULON Electronics Co., Ltd. &middot; marketing@kulon.com<br>
+    You are receiving this email because you are our customer.<br>
+    To stop these emails, simply reply with &ldquo;unsubscribe&rdquo;.
+  </footer>
+
+</div>
+<!-- ================= 邮件正文结束 ================= -->
+
+</body>
+</html>

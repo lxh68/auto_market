@@ -44,6 +44,7 @@ test('relay configuration defaults to chat completions', () => {
   assert.equal(config.mimo.model, 'mimo-v2.5-pro');
   assert.equal(config.mimo.baseUrl, 'https://token-plan-cn.xiaomimimo.com/v1');
   assert.equal(config.marketing.dailySendLimit, 300);
+  assert.equal(config.marketing.dailyCandidateLimit, 50);
 });
 
 test('signature configuration uses the approved team identity and supports overrides', () => {

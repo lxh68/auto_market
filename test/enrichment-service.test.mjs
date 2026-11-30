@@ -153,7 +153,9 @@ test('one Fumeng contact write-back failure does not discard company research', 
 
   const result = await service.enrich(customer, [
     { id: 'contact-1', name: '', email: 'first@apex.example', remarks: '' },
-    { id: 'contact-2', name: 'Raj Shah', email: 'second@apex.example', remarks: '' },
+    // 措施三后只有主联系人花 match 分，第二条走孚盟回退；名字留空使其仍有真实写回（补 contName），
+    // 保住"单条写回失败不丢公司背调、其余写回照常生效"的验证意图。
+    { id: 'contact-2', name: '', email: 'second@apex.example', remarks: '' },
   ]);
 
   assert.equal(result.status, 'enriched');

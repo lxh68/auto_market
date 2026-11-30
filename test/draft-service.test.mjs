@@ -87,3 +87,26 @@ test('company analysis does not require an email recipient', async () => {
   assert.match(modelRequest.input, /Unknown Company/);
   assert.doesNotMatch(modelRequest.input, /"email"/);
 });
+
+test('draft instructions force 2-8 recommendedProducts and never allow an empty list', async () => {
+  let modelRequest;
+  const service = new DraftService({
+    fumeng: {},
+    openai: { createOutboundDraft: async (request) => { modelRequest = request; return { qualified: true }; } },
+    sales: { teamName: 'KULON', email: 'sales@kulon.com', companyName: 'Seller', website: 'https://seller.example' },
+  });
+
+  await service.analyzeCompanyFromData({
+    customer: { id: 'cust-4', companyName: 'Led Lighting Co', website: '', industry: 'LED lighting' },
+    contact: { name: 'Buyer', jobRole: 'Purchasing' },
+    websiteEvidence: { status: 'missing', text: '', signals: { directFit: false } },
+  });
+
+  // 2026-11-14 型号匹配四步第 1 步：提示词硬约束——必选 2-8 个、禁止空推荐、有报价库兜底。
+  assert.match(modelRequest.instructions, /HARD REQUIREMENT/);
+  assert.match(modelRequest.instructions, /2-8 entries/);
+  assert.match(modelRequest.instructions, /Never return an empty list/);
+  assert.match(modelRequest.instructions, /fills any shortfall from the priced catalog/);
+  // 旧行为守卫：不得再出现「只推荐你确信有报价的」这句导致模型保守留空的话术。
+  assert.doesNotMatch(modelRequest.instructions, /Only put series you genuinely expect/);
+});

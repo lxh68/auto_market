@@ -1,5 +1,6 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
+import { getDomain } from 'tldts';
 import { normalizeDomain } from './apollo-client.mjs';
 
 const MAX_HTML_LENGTH = 750_000;
@@ -109,47 +110,78 @@ async function assertPublicHost(hostname, lookupImpl) {
   }
 }
 
-export async function researchWebsite(
-  website,
-  { fetchImpl = fetch, lookupImpl = dns.lookup, timeoutMs = 20_000 } = {},
-) {
-  const domain = normalizeDomain(website);
-  if (!domain) return { status: 'missing', finalUrl: '', title: '', description: '', keywords: '', text: '', signals: { meanWellMentioned: false, matchedTerms: [], directFit: false } };
+async function readPage(url, { fetchImpl, lookupImpl, timeoutMs, siteDomain = '' }) {
+  let current = new URL(url);
+  for (let redirect = 0; redirect < 4; redirect += 1) {
+    if (!['http:', 'https:'].includes(current.protocol) || current.username || current.password) throw new Error('官网地址协议无效');
+    if (siteDomain && getDomain(current.hostname) !== siteDomain) throw new Error('官网补证据不跟随外部网站');
+    await assertPublicHost(current.hostname, lookupImpl);
+    const response = await fetchImpl(current, {
+      redirect: 'manual', headers: { accept: 'text/html,application/xhtml+xml;q=0.9,text/plain;q=0.8',
+        'user-agent': 'KULON-B2B-Research/1.0' }, signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (response.status >= 300 && response.status < 400 && response.headers.get('location')) {
+      current = new URL(response.headers.get('location'), current); continue;
+    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const type = response.headers.get('content-type') || '';
+    if (type && !/text\/html|application\/xhtml\+xml|text\/plain/i.test(type)) throw new Error(`不支持的官网内容类型：${type}`);
+    const html = (await response.text()).slice(0, MAX_HTML_LENGTH);
+    return { html, evidence: extractWebsiteEvidence(html, current.toString()) };
+  }
+  throw new Error('官网重定向次数过多');
+}
 
+function evidenceLinks(html, root) {
+  const links = [];
+  for (const match of html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    try {
+      const url = new URL(decodeEntities(match[1]), root);
+      if (!['http:', 'https:'].includes(url.protocol) || getDomain(url.hostname) !== getDomain(new URL(root).hostname)) continue;
+      if (!/product|about|company|contact|solution|automation|power|电源|产品|关于|联系/i.test(url.pathname + match[2])) continue;
+      url.hash = ''; if (url.search || /\.(pdf|jpg|png|zip)$/i.test(url.pathname)) continue;
+      if (url.href !== root) links.push(url.href);
+    } catch {}
+  }
+  return [...new Set(links)].slice(0, 3);
+}
+
+export async function researchWebsite(website, {
+  fetchImpl = fetch, lookupImpl = dns.lookup, timeoutMs = 20_000, deep = false,
+} = {}) {
+  const domain = normalizeDomain(website);
+  const empty = { finalUrl: '', title: '', description: '', keywords: '', text: '',
+    signals: { meanWellMentioned: false, matchedTerms: [], directFit: false } };
+  if (!domain) return { ...empty, status: 'missing' };
   let lastError = '';
   for (const protocol of ['https:', 'http:']) {
-    let current = new URL(`${protocol}//${domain}/`);
     try {
-      for (let redirect = 0; redirect < 4; redirect += 1) {
-        await assertPublicHost(current.hostname, lookupImpl);
-        const response = await fetchImpl(current, {
-          redirect: 'manual',
-          headers: {
-            accept: 'text/html,application/xhtml+xml;q=0.9,text/plain;q=0.8',
-            'user-agent': 'KULON-B2B-Research/1.0',
-          },
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        if (response.status >= 300 && response.status < 400 && response.headers.get('location')) {
-          current = new URL(response.headers.get('location'), current);
-          continue;
-        }
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const contentType = response.headers.get('content-type') || '';
-        if (contentType && !/text\/html|application\/xhtml\+xml|text\/plain/i.test(contentType)) {
-          throw new Error(`不支持的官网内容类型：${contentType}`);
-        }
-        const html = (await response.text()).slice(0, MAX_HTML_LENGTH);
-        return extractWebsiteEvidence(html, current.toString());
+      const options = { fetchImpl, lookupImpl, timeoutMs };
+      const first = await readPage(`${protocol}//${domain}/`, options);
+      if (!deep) return first.evidence;
+      const root = first.evidence.finalUrl;
+      const urls = evidenceLinks(first.html, root);
+      if (!urls.length) urls.push(...['products', 'about-us', 'contact-us'].map((p) => new URL(p, root).href));
+      const pages = [first]; const failures = [];
+      for (const url of urls.slice(0, 3)) {
+        try { pages.push(await readPage(url, { ...options, siteDomain: getDomain(new URL(root).hostname) })); }
+        catch (error) { failures.push({ url, error: error.message }); }
       }
-      throw new Error('官网重定向次数过多');
-    } catch (error) {
-      lastError = error.message;
-    }
+      const evidence = extractWebsiteEvidence(pages.map((page) => page.evidence.text.slice(0, 3000)).join(' '), root);
+      const publicContacts = new Map();
+      for (const page of pages) {
+        const visible = page.html.replace(/<(script|style|noscript|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ');
+        for (const found of visible.matchAll(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi)) {
+          const email = found[0].toLowerCase();
+          if (getDomain(email.split('@')[1]) === getDomain(new URL(root).hostname)) {
+            publicContacts.set(email, { email, sourceUrl: page.evidence.finalUrl });
+          }
+        }
+      }
+      return { ...first.evidence, ...evidence, title: first.evidence.title, description: first.evidence.description,
+        pages: pages.map((page) => ({ url: page.evidence.finalUrl, title: page.evidence.title })),
+        publicContacts: [...publicContacts.values()].slice(0, 5), pageFailures: failures };
+    } catch (error) { lastError = error.message; }
   }
-  return {
-    status: 'failed', finalUrl: '', title: '', description: '', keywords: '', text: '',
-    signals: { meanWellMentioned: false, matchedTerms: [], directFit: false },
-    error: lastError || '官网读取失败',
-  };
+  return { ...empty, status: 'failed', error: lastError || '官网读取失败' };
 }

@@ -1,7 +1,41 @@
 import { AppError } from '../lib/errors.mjs';
+import { subjectStyleInstruction } from '../lib/subject-variant.mjs';
+import { classifyIndustry } from '../lib/industry-map.mjs';
+import { productFocusInstruction } from '../lib/industry-products.mjs';
+import { messagingInstruction } from '../lib/industry-messaging.mjs';
 import { researchWebsite as fetchWebsiteEvidence } from '../lib/website-research.mjs';
 
-function buildInstructions(sales) {
+/**
+ * @param {Object} owner                   卖方信息
+ * @param {Object} options
+ * @param {string} options.subjectVariant  B4 标题变体
+ * @param {string} options.industryKey     第 1 层判定的行业
+ * @param {boolean} options.industryConfident 归类是否可信
+ * @param {boolean} options.productFocusEnabled 第 2 层开关
+ */
+function buildInstructions(owner, options = {}) {
+  const {
+    subjectVariant = '',
+    industryKey = '',
+    industryConfident = false,
+    productFocusEnabled = true,
+    messagingEnabled = true,
+    customerCountry = '',
+  } = options;
+  const sales = owner;
+  // B4：非对照组变体追加一段主题风格指令；对照组返回空串，行为与改版前完全一致。
+  const styleInstruction = subjectStyleInstruction(subjectVariant);
+  // A2/A4 第 2 层：按行业给 AI 一份更准的候选系列清单。
+  // 关闭开关时返回空串，下面的提示词会退回改版前那句 8 个系列的泛泛引导。
+  const productInstruction = productFocusEnabled
+    ? productFocusInstruction(industryKey, { confident: industryConfident })
+    : '';
+  // A2/A4 第 3 层：按行业给 AI 一个说话的角度。
+  // 同样只在归类可信时注入，且关闭开关后返回空串，行为退回改版前。
+  // 注意：角色话术（下面 factory/contractor/trader 三句）**保留**，行业与角色是两件事。
+  const angleInstruction = messagingEnabled
+    ? messagingInstruction(industryKey, { confident: industryConfident })
+    : '';
   return `You are a B2B outbound research and email drafting agent for a long-term MEAN WELL power supply distributor.
 
 Business facts you may use:
@@ -26,17 +60,20 @@ Hard requirements:
 - Contact quality may appear in recipient risk flags, but it must never change the company-fit conclusion.
 - Set reviewRequired based on uncertain company identity or weak factual support, not merely because a recipient has a generic role or mailbox.
 - Every returned string must contain only the requested final audit or email content. Never include hidden reasoning, channel names, drafting instructions, self-talk, or phrases such as "final answer".
+- customerProfile must be a concise Chinese customer overview in 2-4 factual sentences. Cover the company's main business, typical applications or products, likely role in the supply chain, and the evidence limitation when applicable.
 - If evidence is weak, say so in personalizationNotes/riskFlags and use careful language in the email.
-- Recommend 2-8 relevant MEAN WELL series or product categories based on the company evidence. Prefer recognizable family names such as LRS, RSP, HDR, EDR, ELG, HLG, GST, or IRM when the evidence supports them; do not invent exact model numbers when voltage, wattage, enclosure, dimming, certifications, and application details are unknown. The application will map these recommendations to current priced models.
+- HARD REQUIREMENT — recommendedProducts must contain 2-8 entries. Never return an empty list and never return fewer than 2. Choose series names from the product selection guidance below${productInstruction ? '' : ', preferring recognizable family names such as LRS, RSP, HDR, EDR, ELG, HLG, GST, or IRM'}; when the evidence is thin, name the series that best fit the company's apparent business instead of leaving the list empty. Do not invent exact model numbers when voltage, wattage, enclosure, dimming, certifications, and application details are unknown. The application maps these recommendations to current priced models and fills any shortfall from the priced catalog, so a well-intentioned guess is always more useful than an empty list. Put anything we merely trade in without current pricing into the email prose only, never into recommendedProducts.${productInstruction ? ` ${productInstruction}` : ''}
 - The email must be professional English, 120-190 words, without Markdown.
+- HARD RULE — the subject line and body must never contain the customer's country, city, or ANY country name or nationality adjective (for example "Poland", "Polish", "Germany", "German", "Spain", "Spanish"). Refer to the market only at the sales-region level (for example "the European market", "the Asian market") or not at all. The application runs an automatic country-word gate on every draft; a single hit anywhere — greetings, market descriptions, or examples — makes the email fail quality checks and get discarded. This rule has no exceptions.${customerCountry ? ` The customer's country is "${customerCountry}" — never write that country or its nationality adjective in the email.` : ''}
+- Do not mention prices, price lists, currency symbols, discounts, or unit costs anywhere in the email. The application attaches current model information separately.
 - Start the email with "Dear <company name> Team," or "Dear <contact name>," when a real contact name is supplied.
 - emailBody must contain only the greeting and message body. Do not add a sender name, sign-off block, email address, WhatsApp number, website, or any other signature. The application appends the approved HTML signature separately.
 - End the message body with one concise, low-pressure call to action.
 - For a factory, emphasize cost control, technical support, and customization.
 - For a contractor/system integrator, emphasize technical support, project fit, and after-sales support.
-- For a trader/distributor, emphasize cost, lead time, customs support, and selected-country duty-free channels, without promising availability.
+- For a trader/distributor, emphasize cost, lead time, customs support, and selected duty-free channels in your region, without promising availability.${angleInstruction ? `\n- ${angleInstruction}` : ''}
 - Set reviewRequired to true only when customer identity or factual support is uncertain.
-- compliance.approved must be false if the draft contains an unsupported factual claim or a guaranteed commercial outcome.`;
+- compliance.approved must be false if the draft contains an unsupported factual claim or a guaranteed commercial outcome.${styleInstruction ? `\n- ${styleInstruction}` : ''}`;
 }
 
 function buildInput(customer, contact, researchWebsite, websiteEvidence, qualificationDecision, organizationEvidence) {
@@ -67,6 +104,7 @@ function buildInput(customer, contact, researchWebsite, websiteEvidence, qualifi
         directMeanWellEvidence: Boolean(websiteEvidence.signals?.meanWellMentioned),
         matchedTerms: websiteEvidence.signals?.matchedTerms || [],
         extractedText: websiteEvidence.text,
+        evidencePages: websiteEvidence.pages || [],
       } : {
         status: websiteEvidence?.status || 'not_requested',
         error: websiteEvidence?.error || '',
@@ -92,11 +130,20 @@ function buildInput(customer, contact, researchWebsite, websiteEvidence, qualifi
 }
 
 export class DraftService {
-  constructor({ fumeng, openai, sales, websiteResearch = fetchWebsiteEvidence }) {
+  constructor({
+    fumeng, openai, sales,
+    websiteResearch = fetchWebsiteEvidence,
+    productFocus,
+    messaging,
+  } = {}) {
     this.fumeng = fumeng;
     this.openai = openai;
     this.sales = sales;
     this.websiteResearch = websiteResearch;
+    // A2/A4 第 2 层开关：关掉后 AI 收到的提示词与改版前逐字一致。
+    this.productFocusEnabled = productFocus?.enabled !== false;
+    // A2/A4 第 3 层开关：独立于第 2 层，可以只做选品不做话术，也可以反过来。
+    this.messagingEnabled = messaging?.enabled !== false;
   }
 
   async generate({ customerId, contactId, researchWebsite = false }) {
@@ -130,8 +177,8 @@ export class DraftService {
     return this.generateFromData({ customer, contact, researchWebsite });
   }
 
-  async researchCompany(customer) {
-    return this.websiteResearch(customer?.website || '');
+  async researchCompany(customer, options = {}) {
+    return this.websiteResearch(customer?.website || '', options);
   }
 
   async generateFromData({
@@ -141,6 +188,7 @@ export class DraftService {
     websiteEvidence,
     qualificationDecision,
     organizationEvidence,
+    subjectVariant = '',
   }) {
     if (!customer?.id || !contact?.email) {
       throw new AppError('生成草稿缺少客户或联系人邮箱', {
@@ -155,6 +203,7 @@ export class DraftService {
       websiteEvidence,
       qualificationDecision,
       organizationEvidence,
+      subjectVariant,
     });
   }
 
@@ -165,6 +214,7 @@ export class DraftService {
     websiteEvidence,
     qualificationDecision,
     organizationEvidence,
+    subjectVariant = '',
   }) {
     if (!customer?.id) {
       throw new AppError('公司分析缺少客户信息', {
@@ -175,8 +225,21 @@ export class DraftService {
     const evidence = websiteEvidence === undefined && researchWebsite
       ? await this.researchCompany(customer)
       : websiteEvidence;
+    // 选品侧重依赖"事前"判定：这里用 CRM 自己的字段归类，而不是等 AI 输出草稿，
+    // 因为推荐什么货必须写进提示词里，事后归类来不及。
+    const classification = classifyIndustry({
+      industry: customer.industry,
+      productRange: customer.productRange,
+    });
     const draft = await this.openai.createOutboundDraft({
-      instructions: buildInstructions(this.sales),
+      instructions: buildInstructions(this.sales, {
+        subjectVariant,
+        industryKey: classification.key,
+        industryConfident: classification.confident,
+        productFocusEnabled: this.productFocusEnabled,
+        messagingEnabled: this.messagingEnabled,
+        customerCountry: customer.country,
+      }),
       input: buildInput(customer, contact, researchWebsite, evidence, qualificationDecision, organizationEvidence),
       customerId: customer.id,
       researchWebsite,

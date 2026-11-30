@@ -30,11 +30,13 @@ test('MiMo client sends a non-thinking structured classification request', async
   assert.equal(result.source, 'mimo');
   assert.equal(calls[0].url, 'https://token-plan-cn.xiaomimimo.com/v1/chat/completions');
   assert.equal(calls[0].options.headers['api-key'], 'mimo-secret');
+  assert.equal(calls[0].options.headers.authorization, 'Bearer mimo-secret');
   assert.equal(calls[0].body.thinking.type, 'disabled');
   assert.equal(calls[0].body.response_format.type, 'json_object');
   assert.equal(calls[0].body.messages[1].content.includes('buyer@example.com'), false);
   assert.match(calls[0].body.messages[0].content, /changed\/deactivated email address/);
-  assert.match(calls[0].body.messages[0].content, /third-party B2B marketplace lead alert/);
+  assert.match(calls[0].body.messages[0].content, /relayed by a third-party B2B marketplace\/platform/);
+  assert.doesNotMatch(calls[0].body.messages[0].content, /marketplace lead alert/);
   assert.match(calls[0].body.messages[0].content, /test message/);
 });
 
@@ -69,5 +71,5 @@ test('MiMo connection test lists the configured model without exposing the key',
     ok: true, model: 'mimo-v2.5-pro', modelAvailable: true,
     availableModels: ['mimo-v2.5', 'mimo-v2.5-pro'],
   });
-  assert.deepEqual(headers, { 'api-key': 'private-key' });
+  assert.deepEqual(headers, { 'api-key': 'private-key', authorization: 'Bearer private-key' });
 });

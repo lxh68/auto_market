@@ -39,7 +39,7 @@ export async function readJsonResponse(response, service) {
     const providerMessage = typeof body?.error === 'string'
       ? body.error
       : body?.error?.message || body?.msg || body?.message || '';
-    throw new AppError(`${service} 请求失败（HTTP ${response.status}）`, {
+    throw new AppError(`${service} 请求失败（HTTP ${response.status}）${providerMessage ? `：${providerMessage.slice(0, 300)}` : ''}`, {
       status: 502,
       code: 'UPSTREAM_HTTP_ERROR',
       details: {

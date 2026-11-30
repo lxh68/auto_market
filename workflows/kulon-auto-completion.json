@@ -1,0 +1,175 @@
+{
+  "id": "e726f2bf-27a4-47f4-89a1-8e83fdbf9d04",
+  "name": "KULON 04 - 自动补全待补全客户",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "aa66595e-3eaf-4094-bb7f-f7e6b3d07677",
+      "name": "手动检查补全队列",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "id": "1df0f6c3-4293-47bf-999f-83f32696bb05",
+      "name": "每30分钟",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -560,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ ($vars.KULON_API_BASE_URL || \"http://host.docker.internal:8787\") + \"/api/health\" }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "999748a0-125f-4de6-9160-9adebcf6bbee",
+      "name": "检查自动补全设置",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -320,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "eeb5dbc3-c560-4fe1-9c1f-5cfd19ade856",
+              "leftValue": "={{ Boolean($json.marketing.enabled && $json.marketing.completionEnabled && Number($json.marketing.completionRemainingToday || 0) > 0 && $json.capabilities.openai && $json.capabilities.fumengWriteback && $json.capabilities.feishu && $json.capabilities.automation) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4521e51b-bea7-40e4-b18c-d216f725f3dd",
+      "name": "允许自动补全？",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -80,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($vars.KULON_API_BASE_URL || \"http://host.docker.internal:8787\") + \"/api/automation/completion/run\" }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ \"Bearer \" + $vars.AUTOMATION_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {} }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "3f7740ac-2a5f-44eb-b468-7dd59db12544",
+      "name": "启动独立补全队列",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        180,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "手动检查补全队列": {
+      "main": [
+        [
+          {
+            "node": "检查自动补全设置",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "每30分钟": {
+      "main": [
+        [
+          {
+            "node": "检查自动补全设置",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "检查自动补全设置": {
+      "main": [
+        [
+          {
+            "node": "允许自动补全？",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "允许自动补全？": {
+      "main": [
+        [
+          {
+            "node": "启动独立补全队列",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Shanghai",
+    "saveManualExecutions": true,
+    "binaryMode": "separate"
+  },
+  "active": false,
+  "versionId": "fff8575c-81d7-4b08-9259-fc7dc039258b",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

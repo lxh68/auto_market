@@ -63,7 +63,7 @@ export class BrevoClient {
     return access.accountId;
   }
 
-  async send({ to, toName = '', subject, htmlContent, textContent = '', customerId = '', jobId = '', campaign = '' }) {
+  async send({ to, toName = '', subject, htmlContent, textContent = '', customerId = '', jobId = '', campaign = '', unsubscribeHeaders = {} }) {
     requireConfiguration({ BREVO_API_KEY: this.config.apiKey }, 'Brevo');
     if (!this.config.sendingEnabled) {
       throw new AppError('邮件发送开关尚未开启', { status: 409, code: 'SENDING_DISABLED' });
@@ -87,7 +87,7 @@ export class BrevoClient {
         subject: clean(subject),
         htmlContent,
         ...(textContent ? { textContent } : {}),
-        headers: { 'X-Mailin-custom': custom },
+        headers: { 'X-Mailin-custom': custom, ...(unsubscribeHeaders || {}) },
         tags: [
           'kulon-automation',
           customerId ? `customer_${customerId}` : '',

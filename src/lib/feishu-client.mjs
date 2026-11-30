@@ -21,6 +21,8 @@ export const FOLLOWUP_FIELDS = [
 export const RESEARCH_AUDIT_FIELDS = [
   { field_name: '筛选结果', type: 1 },
   { field_name: '排除原因', type: 1 },
+  { field_name: '客户概要', type: 1 },
+  { field_name: '概要更新时间', type: 5 },
 ];
 
 export const DELIVERY_TRACKING_FIELDS = [
@@ -78,6 +80,70 @@ function compactList(values) {
   const items = (values || []).flatMap((value) =>
     fieldText(value).split(/[;；\n]+/).map((item) => item.trim()).filter(Boolean));
   return [...new Set(items)].join('; ');
+}
+
+function compactText(value, maxLength = 1200) {
+  return fieldText(value).replace(/\s+/g, ' ').trim().slice(0, maxLength);
+}
+
+export function buildCustomerSummary({
+  customer,
+  enrichment,
+  websiteEvidence,
+  decision,
+  draft,
+  contacts = [],
+  screeningResult = '',
+} = {}) {
+  const organization = enrichment?.organization || {};
+  const people = researchContacts(enrichment, contacts);
+  const companyName = compactText(customer?.companyName || organization.name || '未知公司', 200);
+  const country = compactText(draft?.country || customer?.country || organization.country || '', 120);
+  const region = compactText(draft?.region || '', 80);
+  const industry = compactText(draft?.industry || customer?.industry || organization.industry || '', 200);
+  const customerType = compactText(draft?.customerType || '', 120);
+  const website = compactText(
+    websiteEvidence?.finalUrl || customer?.website || organization.website || organization.domain || '',
+    500,
+  );
+  const profile = compactText(draft?.customerProfile || organization.description || '', 1600);
+  const matchLabel = decision?.qualified === true
+    ? '匹配'
+    : decision?.qualified === false
+      ? '不匹配'
+      : '待确认';
+  const matchReason = compactText(decision?.reason || '', 1200);
+  const products = (draft?.recommendedProducts || []).slice(0, 8)
+    .map((item) => compactText(item?.name, 160))
+    .filter(Boolean);
+  const painPoints = (draft?.painPoints || []).slice(0, 8)
+    .map((item) => compactText(item, 240))
+    .filter(Boolean);
+  const contactSummary = people.slice(0, 5).map((person) => [
+    compactText(person.name, 100),
+    compactText(person.jobRole, 160),
+    compactText(person.email, 200),
+  ].filter(Boolean).join(' / ')).filter(Boolean);
+  const evidence = [
+    organization.id ? 'Apollo' : '',
+    websiteEvidence?.status === 'fetched' ? '官网' : '',
+    customer?.id ? '孚盟CRM' : '',
+  ].filter(Boolean);
+  const lines = [
+    `公司：${companyName}`,
+    country || region ? `所在地：${[country, region].filter(Boolean).join(' / ')}` : '',
+    industry || customerType ? `行业/类型：${[industry, customerType].filter(Boolean).join(' / ')}` : '',
+    organization.employeeCount ? `规模：约 ${organization.employeeCount} 名员工` : '',
+    website ? `官网：${website}` : '',
+    profile ? `业务概要：${profile}` : '业务概要：本轮背调未获得足够的公司业务资料。',
+    `客户匹配：${matchLabel}${matchReason ? `，${matchReason}` : ''}`,
+    painPoints.length ? `需求/痛点：${painPoints.join('；')}` : '',
+    products.length ? `建议产品：${products.join('、')}` : '',
+    contactSummary.length ? `关键联系人：${contactSummary.join('；')}` : '关键联系人：本轮未找到可用联系人',
+    screeningResult ? `处理结果：${compactText(screeningResult, 300)}` : '',
+    evidence.length ? `资料来源：${evidence.join('、')}` : '',
+  ].filter(Boolean);
+  return lines.join('\n').slice(0, 5000);
 }
 
 function researchContacts(enrichment, fallback = []) {
@@ -178,12 +244,21 @@ function buildResearchNotes({
     `${item.email || '-'}: ${item.status || '-'}${item.reason ? ` (${item.reason})` : ''}`);
   return [
     '记录类型: Apollo背调审计',
+    ...(enrichment?.completionContext ? [
+      '处理来源: 自动补全',
+      `补全轮次: ${enrichment.completionContext.round}/3`,
+      `补全任务ID: ${enrichment.completionContext.attemptId}`,
+      `背调资料: ${enrichment.completionContext.reusedApolloData ? '复用已有资料，未重复调用Apollo' : '本轮重新查询'}`,
+      `本轮新增回填字段: ${enrichment.completionContext.changedFields}`,
+      `孚盟读回核验: ${enrichment.completionContext.writebackVerified ? '已通过' : '未通过'}`,
+    ] : []),
     `孚盟客户编号: ${customer?.billCode || '-'}`,
     `Apollo状态: ${enrichment?.status || 'researching'}`,
     ...organizationLines,
     ...peopleLines,
     `孚盟回填: ${changes}`,
     ...evidence,
+    ...(websiteEvidence?.pages || []).map((page) => `官网证据页面: ${page.url}`),
     `AI公司判断: ${decision ? `${decision.qualified === true ? '精准' : decision.qualified === false ? '不精准' : '证据不足'} - ${decision.reason || '-'}` : '待判断'}`,
     `筛选结果: ${screeningResult || '背调中'}`,
     `排除原因: ${exclusionReason || '未排除'}`,
@@ -265,6 +340,8 @@ export function normalizeDraftRecord(record) {
     customerType: fieldText(fields['客户类型']),
     website: fieldLink(fields['官网']),
     customerProfile: fieldText(fields['客户画像']),
+    customerSummary: fieldText(fields['客户概要']),
+    customerSummaryUpdatedAt: normalizeTimestamp(fields['概要更新时间']),
     recommendedProducts: fieldText(fields['AI推荐产品']),
     emailSubject: fieldText(fields['AI邮件主题']),
     emailBody: fieldText(fields['AI邮件正文']),
@@ -639,6 +716,16 @@ export class FeishuClient {
       organization.employeeCount ? `${organization.employeeCount} employees` : '',
       organization.country,
     ].filter(Boolean).join(' | ') || `Apollo状态：${enrichment?.status || 'unknown'}`;
+    const summaryUpdatedAt = Date.now();
+    const customerSummary = buildCustomerSummary({
+      customer,
+      enrichment,
+      websiteEvidence,
+      decision,
+      draft,
+      contacts,
+      screeningResult: screeningResult || state.label,
+    });
     const recordFields = {
       公司名: customer.companyName,
       孚盟客户ID: customer.id,
@@ -649,6 +736,8 @@ export class FeishuClient {
       客户类型: draft?.customerType || organization.industry || '',
       ...(website ? { 官网: { link: website, text: normalizeDomain(customer.website || organization.website || organization.domain) } } : {}),
       客户画像: profile,
+      客户概要: customerSummary,
+      概要更新时间: summaryUpdatedAt,
       AI推荐产品: (draft?.recommendedProducts || []).map((item) => `${item.name}: ${item.reason}`).join('\n'),
       AI邮件主题: draft?.emailSubject || '',
       AI邮件正文: draft?.emailBody || '',

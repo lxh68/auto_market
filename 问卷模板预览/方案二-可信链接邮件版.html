@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>方案二 · 可信链接邮件版</title>
+<style>
+  body { margin: 0; padding: 28px 12px 48px; background: #d6d1c5; font-family: Arial, "Helvetica Neue", sans-serif; }
+  .pv-label { max-width: 660px; margin: 0 auto 14px; }
+  .pv-tag { display: inline-block; background: #16324f; color: #e9d9b8; font-size: 12px; letter-spacing: .18em; padding: 6px 16px; border-radius: 4px; text-transform: uppercase; }
+  .pv-desc { margin: 8px 0 0; color: #4a4536; font-size: 13px; line-height: 1.8; }
+  .pv-desc b { color: #7d5a17; }
+  .pv-sep { max-width: 660px; margin: 34px auto 14px; border-top: 2px dashed #a89f8a; padding-top: 12px; }
+  .pv-sep .pv-tag2 { display: inline-block; background: #7d5a17; color: #fff; font-size: 12px; letter-spacing: .14em; padding: 5px 14px; border-radius: 4px; text-transform: uppercase; }
+  .pv-sep p { margin: 8px 0 0; color: #4a4536; font-size: 13px; line-height: 1.8; }
+
+  /* ===== 邮件正文版式 ===== */
+  .mail { max-width: 660px; margin: 0 auto; background: #f6f1e7; border: 1px solid #c9c2b1; border-radius: 10px; overflow: hidden; }
+  .banner { background: #16324f; padding: 38px 20px 30px; text-align: center; border-bottom: 3px solid #b07d2b; }
+  .banner .mark { font-family: Georgia, "Times New Roman", serif; font-size: 32px; font-weight: 700; color: #ffffff; letter-spacing: .26em; text-indent: .26em; }
+  .banner .sub { margin-top: 12px; font-size: 11px; color: #e9d9b8; letter-spacing: .3em; text-indent: .3em; text-transform: uppercase; border-top: 1px solid rgba(233,217,184,.4); padding-top: 10px; }
+
+  .greet { background: #fdfaf3; border: 1px solid #ddd2bd; border-radius: 10px; margin: 22px 18px 18px; padding: 28px 30px; text-align: center; }
+  .greet h1 { font-family: Georgia, serif; font-size: 25px; color: #16324f; margin: 0 0 14px; font-weight: 600; }
+  .greet p { font-size: 14px; line-height: 1.95; color: #2c3a47; margin: 0; }
+  .greet .rule { width: 44px; height: 2px; background: #b07d2b; margin: 18px auto 0; }
+
+  .cta { background: #fdfaf3; border: 1px solid #ddd2bd; border-radius: 10px; margin: 0 18px 18px; padding: 30px 24px 26px; text-align: center; }
+  .btn { display: inline-block; background: #16324f; color: #ffffff; font-size: 14px; font-weight: bold; letter-spacing: .16em; text-indent: .16em; text-transform: uppercase; padding: 17px 52px; border-radius: 8px; text-decoration: none; }
+  .url-line { margin: 16px 0 0; font-size: 13.5px; color: #7d5a17; font-weight: bold; letter-spacing: .04em; }
+  .url-hint { margin: 6px 0 0; font-size: 11.5px; color: #a2977c; }
+
+  .trust { background: #f0e9d8; border: 1px solid #ddd2bd; border-radius: 10px; margin: 0 18px 18px; padding: 18px 24px; }
+  .trust table { width: 100%; }
+  .trust td { font-size: 12px; color: #6c6248; line-height: 2; }
+  .trust td.k { color: #16324f; font-weight: bold; width: 110px; letter-spacing: .08em; text-transform: uppercase; font-size: 11px; }
+
+  .fallback { background: #fdfaf3; border: 1px solid #ddd2bd; border-left: 4px solid #b07d2b; border-radius: 8px; margin: 0 18px 18px; padding: 16px 22px; }
+  .fallback p { margin: 0; font-size: 13.5px; color: #2c3a47; line-height: 1.9; }
+
+  footer { text-align: center; padding: 18px 20px 26px; font-size: 12px; color: #a99e7f; line-height: 2; }
+  footer .co { font-family: Georgia, serif; font-size: 15px; color: #16324f; letter-spacing: .16em; }
+  footer a { color: #a99e7f; }
+
+  /* ===== 落地页示意 ===== */
+  .lp { max-width: 660px; margin: 0 auto; background: #f6f1e7; border: 1px solid #c9c2b1; border-radius: 10px; overflow: hidden; }
+  .lp .banner { padding: 26px 20px 22px; }
+  .lp .banner .mark { font-size: 26px; }
+  .lp .q-card { background: #fdfaf3; border: 1px solid #ddd2bd; border-radius: 10px; margin: 18px; padding: 24px 26px 20px; }
+  .lp .q-title { font-family: Georgia, serif; font-size: 18px; color: #16324f; font-weight: 600; line-height: 1.5; margin: 0 0 18px; }
+  .scale { width: 100%; border-collapse: separate; border-spacing: 4px 0; }
+  .scale td { width: 10%; text-align: center; }
+  .dot { display: inline-block; width: 26px; height: 26px; line-height: 26px; border: 2px solid #c8bd9f; border-radius: 50%; background: #ffffff; color: #8a8168; font-size: 11px; font-weight: bold; }
+  .dot.on { background: #b07d2b; border-color: #b07d2b; color: #fff; }
+  .scale-tips { width: 100%; margin-top: 8px; }
+  .scale-tips td { font-size: 11px; color: #b3a988; padding: 0 2px; }
+  .scale-tips td.r { text-align: right; }
+  .fu-demo { background: #fbf3e6; border: 1px solid #e6c98f; border-left: 4px solid #b07d2b; border-radius: 6px; padding: 12px 14px; margin-top: 16px; }
+  .fu-demo p { margin: 0 0 8px; font-size: 13px; color: #7d5a17; font-weight: bold; line-height: 1.7; }
+  .fu-demo .ta { border: 1px solid #e6c98f; border-radius: 6px; background: #fff; padding: 9px 11px; font-size: 13px; color: #b3a988; }
+  .lp-btn { display: block; width: 220px; margin: 20px auto 8px; background: #16324f; color: #fff; text-align: center; font-size: 13px; font-weight: bold; letter-spacing: .16em; text-indent: .16em; text-transform: uppercase; padding: 15px 0; border-radius: 8px; text-decoration: none; }
+  .lp-note { text-align: center; font-size: 11.5px; color: #a2977c; margin: 0 0 18px; }
+</style>
+</head>
+<body>
+
+<div class="pv-label">
+  <span class="pv-tag">方案二 · 可信链接邮件版</span>
+  <p class="pv-desc">邮件只放<b>一个按钮 + 明文公司域名网址</b>，题目在落地页里。防怀疑四件套：<b>①链接挂 kulon.com 自家域名 ②按钮下明文显示真实网址 ③落地页与邮件同品牌 ④保留"直接回复邮件"兜底</b>。下方上半是客户收到的邮件，下半是点按钮后打开的落地页示意。</p>
+</div>
+
+<!-- ================= 邮件正文开始 ================= -->
+<div class="mail">
+
+  <div class="banner">
+    <div class="mark">KULON</div>
+    <div class="sub">Mean Well Authorized Distributor &middot; Customer Service Review</div>
+  </div>
+
+  <div class="greet">
+    <h1>Dear Valued Customer,</h1>
+    <p>
+      Thank you for the trust and support you have placed in us. To serve you better,<br>
+      we would genuinely like to hear your thoughts &mdash; a quick 2-minute review.<br>
+      Five short ratings about your recent experience with us.
+    </p>
+    <div class="rule"></div>
+  </div>
+
+  <!-- 主行动区：一个按钮 + 明文网址 -->
+  <div class="cta">
+    <a class="btn" href="https://kulon.com/survey">Share your feedback &middot; 2 min</a>
+    <p class="url-line">https://kulon.com/survey &mdash; Kulon Customer Service Review</p>
+    <p class="url-hint">You can also copy this address into your browser. It is hosted on our official company domain.</p>
+  </div>
+
+  <!-- 信任条：公司完整信息 -->
+  <div class="trust">
+    <table cellpadding="0" cellspacing="0" border="0">
+      <tr><td class="k">Company</td><td>Hangzhou KULON Electronics Co., Ltd. (MEAN WELL Authorized Distributor)</td></tr>
+      <tr><td class="k">Contact</td><td>marketing@kulon.com</td></tr>
+      <tr><td class="k">Website</td><td>www.kulon.com</td></tr>
+    </table>
+  </div>
+
+  <!-- 回复兜底 -->
+  <div class="fallback">
+    <p>Prefer not to click any link? Absolutely fine &mdash; <b>just reply to this email</b> with your scores (1&ndash;10) and comments, and we will read them all the same.</p>
+  </div>
+
+  <footer>
+    <span class="co">KULON &mdash; MEAN WELL AUTHORIZED DISTRIBUTOR</span><br>
+    Hangzhou KULON Electronics Co., Ltd. &middot; marketing@kulon.com<br>
+    You are receiving this email because you are our customer. <a href="#">Unsubscribe</a>
+  </footer>
+
+</div>
+<!-- ================= 邮件正文结束 ================= -->
+
+
+<!-- ============ 分隔：落地页示意 ============ -->
+<div class="pv-sep">
+  <span class="pv-tag2">客户点击按钮后打开的落地页（示意）</span>
+  <p>落地页与邮件同一套品牌视觉，客户点过来一眼确认"就是刚才那家公司"。<b>低于 6 分自动弹出追问框、必填校验、提交后自动回我们邮箱</b>——这些交互在这里完整运行（本示意为静态展示；正式版即您给的模板改品牌 + 接表单回收）。</p>
+</div>
+
+<div class="lp">
+  <div class="banner">
+    <div class="mark">KULON</div>
+    <div class="sub">Customer Service Review</div>
+  </div>
+
+  <div class="q-card">
+    <p class="q-title">How would you rate our account manager&rsquo;s responsiveness?</p>
+    <table class="scale" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td><span class="dot">1</span></td><td><span class="dot">2</span></td><td><span class="dot">3</span></td><td><span class="dot">4</span></td><td><span class="dot on">5</span></td><td><span class="dot">6</span></td><td><span class="dot">7</span></td><td><span class="dot">8</span></td><td><span class="dot">9</span></td><td><span class="dot">10</span></td>
+    </tr></table>
+    <table class="scale-tips" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td>1 = Very dissatisfied</td><td class="r">10 = Very satisfied</td>
+    </tr></table>
+    <!-- 示意：选了 5 分（低于 6）后自动弹出追问框 -->
+    <div class="fu-demo">
+      <p>This seems to be a serious issue &mdash; please briefly describe what went wrong.</p>
+      <div class="ta">[ 客户在这里输入具体问题&hellip; ]</div>
+    </div>
+    <p class="lp-note" style="margin-top:10px;">▲ 示意：选择 6 分以下时，此框自动展开（选 6 分及以上则不出现）</p>
+  </div>
+
+  <a class="lp-btn" href="#">Submit review</a>
+  <p class="lp-note">About 2 minutes &middot; Your feedback matters to us &middot; 提交后内容自动发送到我们邮箱</p>
+</div>
+
+</body>
+</html>

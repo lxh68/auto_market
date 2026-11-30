@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { customerSourceOf } from './customer-source.mjs';
 
 const CLASSIFICATIONS = new Set([
   'inquiry',
@@ -13,6 +14,7 @@ const CLASSIFICATIONS = new Set([
   'unrelated',
   'unmatched',
 ]);
+const HANDLING_STATUSES = new Set(['pending', 'following', 'done']);
 
 function clean(value) {
   return value === undefined || value === null ? '' : String(value).trim();
@@ -27,6 +29,10 @@ function parseJson(value, fallback) {
 }
 
 function mapMessage(row, { includeHtml = false } = {}) {
+  const actionable = ['inquiry', 'potential_interest'].includes(row.classification);
+  const handlingStatus = actionable
+    ? (HANDLING_STATUSES.has(row.handling_status) ? row.handling_status : 'pending')
+    : '';
   const message = {
     id: row.id,
     mailbox: row.mailbox,
@@ -54,15 +60,39 @@ function mapMessage(row, { includeHtml = false } = {}) {
     matchMethod: row.match_method,
     marketingJobId: row.marketing_job_id,
     customerId: row.customer_id,
+    // AI 获客一期：来源徽标字段（孚盟 / ai获客），询盘回复页标注用。
+    customerSource: customerSourceOf(row.customer_id),
     companyName: row.company_name,
     contactName: row.contact_name,
     feishuRecordId: row.feishu_record_id,
     feishuSyncStatus: row.feishu_sync_status,
     feishuSyncError: row.feishu_sync_error,
+    handlingStatus,
+    handlingAssignee: row.handling_assignee || '',
+    handlingNote: row.handling_note || '',
+    handlingUpdatedAt: row.handling_updated_at || '',
+    handledAt: row.handled_at || '',
+    nextFollowUpAt: row.next_follow_up_at || '',
+    followUpOverdue: Boolean(
+      actionable && handlingStatus !== 'done' && row.next_follow_up_at &&
+      new Date(row.next_follow_up_at).getTime() < Date.now()
+    ),
     createdAt: row.created_at,
   };
   if (includeHtml) message.htmlBody = row.html_body || '';
   return message;
+}
+
+function mapHandlingHistory(row) {
+  return {
+    id: Number(row.id),
+    messageId: row.message_id,
+    status: row.status,
+    assignee: row.assignee,
+    note: row.note,
+    nextFollowUpAt: row.next_follow_up_at,
+    createdAt: row.created_at,
+  };
 }
 
 export class InboxStore {
@@ -84,7 +114,11 @@ export class InboxStore {
         classified_at TEXT NOT NULL DEFAULT '', match_method TEXT NOT NULL DEFAULT '', marketing_job_id TEXT NOT NULL DEFAULT '',
         customer_id TEXT NOT NULL DEFAULT '', company_name TEXT NOT NULL DEFAULT '', contact_name TEXT NOT NULL DEFAULT '',
         feishu_record_id TEXT NOT NULL DEFAULT '', feishu_sync_status TEXT NOT NULL DEFAULT '',
-        feishu_sync_error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+        feishu_sync_error TEXT NOT NULL DEFAULT '',
+        handling_status TEXT NOT NULL DEFAULT '', handling_assignee TEXT NOT NULL DEFAULT '',
+        handling_note TEXT NOT NULL DEFAULT '', handling_updated_at TEXT NOT NULL DEFAULT '',
+        handled_at TEXT NOT NULL DEFAULT '', next_follow_up_at TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
       );
       CREATE UNIQUE INDEX IF NOT EXISTS inbox_uid_idx ON inbox_messages(mailbox, uid_validity, uid);
       CREATE INDEX IF NOT EXISTS inbox_received_idx ON inbox_messages(received_at DESC);
@@ -93,6 +127,14 @@ export class InboxStore {
         mailbox TEXT PRIMARY KEY, uid_validity TEXT NOT NULL DEFAULT '', last_uid INTEGER NOT NULL DEFAULT 0,
         last_checked_at TEXT NOT NULL DEFAULT '', last_success_at TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT ''
       );
+      CREATE TABLE IF NOT EXISTS inbox_handling_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, message_id TEXT NOT NULL,
+        status TEXT NOT NULL, assignee TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+        next_follow_up_at TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+        FOREIGN KEY(message_id) REFERENCES inbox_messages(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS inbox_handling_history_message_idx
+        ON inbox_handling_history(message_id, created_at DESC, id DESC);
     `);
     const columns = new Set(this.db.prepare('PRAGMA table_info(inbox_messages)').all().map((column) => column.name));
     if (!columns.has('html_body')) this.db.exec("ALTER TABLE inbox_messages ADD COLUMN html_body TEXT NOT NULL DEFAULT ''");
@@ -105,6 +147,12 @@ export class InboxStore {
     if (!columns.has('classifier_model')) this.db.exec("ALTER TABLE inbox_messages ADD COLUMN classifier_model TEXT NOT NULL DEFAULT ''");
     if (!columns.has('classification_error')) this.db.exec("ALTER TABLE inbox_messages ADD COLUMN classification_error TEXT NOT NULL DEFAULT ''");
     if (!columns.has('classified_at')) this.db.exec("ALTER TABLE inbox_messages ADD COLUMN classified_at TEXT NOT NULL DEFAULT ''");
+    if (!columns.has('handling_status')) this.db.exec("ALTER TABLE inbox_messages ADD COLUMN handling_status TEXT NOT NULL DEFAULT ''");
+    if (!columns.has('handling_assignee')) this.db.exec("ALTER TABLE inbox_messages ADD COLUMN handling_assignee TEXT NOT NULL DEFAULT ''");
+    if (!columns.has('handling_note')) this.db.exec("ALTER TABLE inbox_messages ADD COLUMN handling_note TEXT NOT NULL DEFAULT ''");
+    if (!columns.has('handling_updated_at')) this.db.exec("ALTER TABLE inbox_messages ADD COLUMN handling_updated_at TEXT NOT NULL DEFAULT ''");
+    if (!columns.has('handled_at')) this.db.exec("ALTER TABLE inbox_messages ADD COLUMN handled_at TEXT NOT NULL DEFAULT ''");
+    if (!columns.has('next_follow_up_at')) this.db.exec("ALTER TABLE inbox_messages ADD COLUMN next_follow_up_at TEXT NOT NULL DEFAULT ''");
   }
 
   getState(mailbox) {
@@ -224,6 +272,48 @@ export class InboxStore {
     return this.get(id);
   }
 
+  updateHandling(id, input = {}) {
+    const current = this.get(id);
+    if (!current) return null;
+    const status = HANDLING_STATUSES.has(input.status) ? input.status : 'pending';
+    const now = new Date().toISOString();
+    const assignee = clean(input.assignee).slice(0, 100);
+    const note = clean(input.note).slice(0, 4000);
+    const nextFollowUpAt = status === 'done' ? '' : clean(input.nextFollowUpAt);
+    const changed = status !== current.handlingStatus || assignee !== current.handlingAssignee ||
+      note !== current.handlingNote || nextFollowUpAt !== current.nextFollowUpAt;
+    if (!changed) return current;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare(`
+        UPDATE inbox_messages SET
+          handling_status = ?, handling_assignee = ?, handling_note = ?, next_follow_up_at = ?,
+          handling_updated_at = ?, handled_at = CASE WHEN ? = 'done' THEN ? ELSE '' END
+        WHERE id = ?
+      `).run(
+        status, assignee, note, nextFollowUpAt, now,
+        status, status === 'done' ? (current.handledAt || now) : '', clean(id),
+      );
+      this.db.prepare(`
+        INSERT INTO inbox_handling_history(message_id, status, assignee, note, next_follow_up_at, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(clean(id), status, assignee, note, nextFollowUpAt, now);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return this.get(id);
+  }
+
+  getHandlingHistory(id, { limit = 50 } = {}) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 200);
+    return this.db.prepare(`
+      SELECT * FROM inbox_handling_history WHERE message_id = ?
+      ORDER BY created_at DESC, id DESC LIMIT ?
+    `).all(clean(id), safeLimit).map(mapHandlingHistory);
+  }
+
   listPendingClassification({ limit = 100, includeFallback = false, retryBefore = '' } = {}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
     const fallbackFilter = includeFallback
@@ -259,8 +349,18 @@ export class InboxStore {
     const summaryValues = classification && CLASSIFICATIONS.has(classification) ? values.slice(1) : values;
     const summaryWhere = summaryFilters.length ? `WHERE ${summaryFilters.join(' AND ')}` : '';
     const rows = this.db.prepare(`
-      SELECT * FROM inbox_messages ${where} ORDER BY received_at DESC, uid DESC LIMIT ?
-    `).all(...values, safeLimit);
+      SELECT * FROM inbox_messages ${where}
+      ORDER BY
+        CASE
+          WHEN classification IN ('inquiry', 'potential_interest')
+            AND handling_status <> 'done' AND next_follow_up_at <> '' AND next_follow_up_at < ? THEN 0
+          WHEN classification IN ('inquiry', 'potential_interest') AND handling_status IN ('', 'pending') THEN 1
+          WHEN classification IN ('inquiry', 'potential_interest') AND handling_status = 'following' THEN 2
+          WHEN classification IN ('inquiry', 'potential_interest') AND handling_status = 'done' THEN 4
+          ELSE 3
+        END,
+        received_at DESC, uid DESC LIMIT ?
+    `).all(...values, new Date().toISOString(), safeLimit);
     const byClassification = Object.fromEntries(this.db.prepare(`
       SELECT classification, COUNT(*) AS count FROM inbox_messages ${summaryWhere} GROUP BY classification
     `).all(...summaryValues).map((row) => [row.classification, Number(row.count)]));
@@ -268,6 +368,23 @@ export class InboxStore {
     const matched = Number(this.db.prepare(`
       SELECT COUNT(*) AS count FROM inbox_messages ${summaryWhere}${summaryWhere ? ' AND' : ' WHERE'} marketing_job_id <> ''
     `).get(...summaryValues).count);
+    const handlingRows = this.db.prepare(`
+      SELECT CASE
+        WHEN handling_status = 'following' THEN 'following'
+        WHEN handling_status = 'done' THEN 'done'
+        ELSE 'pending'
+      END AS status, COUNT(*) AS count
+      FROM inbox_messages
+      ${summaryWhere}${summaryWhere ? ' AND' : ' WHERE'} classification IN ('inquiry', 'potential_interest')
+      GROUP BY status
+    `).all(...summaryValues);
+    const handling = { pending: 0, following: 0, done: 0, overdue: 0 };
+    for (const row of handlingRows) handling[row.status] = Number(row.count);
+    handling.overdue = Number(this.db.prepare(`
+      SELECT COUNT(*) AS count FROM inbox_messages
+      ${summaryWhere}${summaryWhere ? ' AND' : ' WHERE'} classification IN ('inquiry', 'potential_interest')
+        AND handling_status <> 'done' AND next_follow_up_at <> '' AND next_follow_up_at < ?
+    `).get(...summaryValues, new Date().toISOString()).count);
     return {
       summary: {
         total,
@@ -275,7 +392,8 @@ export class InboxStore {
         potentialInterests: byClassification.potential_interest || 0,
         ordinaryReplies: byClassification.ordinary_reply || 0,
         optOuts: byClassification.opt_out || 0,
-        actionable: (byClassification.inquiry || 0) + (byClassification.potential_interest || 0),
+        actionable: handling.pending + handling.following,
+        handling,
         aiClassified: Number(this.db.prepare(`
           SELECT COUNT(*) AS count FROM inbox_messages ${summaryWhere}${summaryWhere ? ' AND' : ' WHERE'} classification_source = 'mimo'
         `).get(...summaryValues).count),

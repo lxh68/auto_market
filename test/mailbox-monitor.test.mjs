@@ -73,7 +73,7 @@ test('unsubscribe text in an unmatched newsletter is left to MiMo', async () => 
   });
   const result = await monitor.classify(
     { subject: 'Product newsletter', text: 'Latest news\nUnsubscribe', headers: new Map() },
-    'newsletter@example.com',
+    'editor@example.com',
     null,
   );
   assert.equal(result.classification, 'unrelated');
@@ -81,7 +81,7 @@ test('unsubscribe text in an unmatched newsletter is left to MiMo', async () => 
   assert.equal(aiCalls, 1);
 });
 
-test('B2B platform lead alerts are unrelated even when they contain RFQ language', async () => {
+test('B2B platform lead alerts become B-tier inquiry leads when they carry a buyer request', async () => {
   let aiCalls = 0;
   const monitor = new MailboxMonitor({
     mimo: {
@@ -89,14 +89,23 @@ test('B2B platform lead alerts are unrelated even when they contain RFQ language
       async classifyInboundEmail() { aiCalls += 1; throw new Error('should not run'); },
     },
   });
-  const result = await monitor.classify({
+  const lead = await monitor.classify({
     subject: 'You received a new purchase inquiry through B2Brazil',
     text: 'Buyer requests a formal quotation, unit price and lead time.',
     headers: new Map(),
   }, 'b2brazil@b2blead.co', null);
-  assert.equal(result.classification, 'unrelated');
-  assert.equal(result.source, 'rule');
-  assert.match(result.reason, /第三方 B2B 平台/);
+  assert.equal(lead.classification, 'inquiry');
+  assert.equal(lead.source, 'rule');
+  assert.equal(lead.details.tier, 'B');
+  assert.match(lead.reason, /B级线索/);
+  const promo = await monitor.classify({
+    subject: '国际询价数量增加5倍！',
+    text: '让我们的AI加速您的出口业务！无限报价：无限制地回复所有采购询价（RFQ）（仅限 Premium Plus 套餐）。',
+    headers: new Map(),
+  }, 'alex@b2brazil.com', null);
+  assert.equal(promo.classification, 'unrelated');
+  assert.equal(promo.source, 'rule');
+  assert.match(promo.reason, /推广或通知/);
   assert.equal(aiCalls, 0);
 });
 

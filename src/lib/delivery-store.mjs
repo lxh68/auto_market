@@ -32,6 +32,11 @@ export const DELIVERY_STATUS = {
 };
 
 function clean(value) { return value === undefined || value === null ? '' : String(value).trim(); }
+
+/** B4：仅用于同一 message_id 重复时挑选更"重"的结论。 */
+function rankOf(status) {
+  return DELIVERY_STATUS[clean(status).toLowerCase()]?.rank || 0;
+}
 function normalizeEmail(value) { return clean(value).replace(/^mailto:/i, '').toLowerCase(); }
 
 function normalizeTimestamp(payload) {
@@ -390,6 +395,39 @@ export class DeliveryStore {
     };
   }
 
+  /**
+   * 可开发客户聚合（2026-11-14 拍板）：按收件邮箱聚合打开/点击，
+   * 打开≥minOpens 或 点击≥minClicks（任一满足）即入选，按最近互动时间倒序。
+   */
+  getEngagedRecipients({ minOpens = 1, minClicks = 1 } = {}) {
+    const safeOpens = Math.min(Math.max(Number(minOpens) || 1, 1), 9999);
+    const safeClicks = Math.min(Math.max(Number(minClicks) || 1, 1), 9999);
+    const rows = this.db.prepare(`
+      SELECT LOWER(message.email) AS email_key,
+        MIN(message.email) AS email,
+        MAX(message.customer_id) AS customer_id,
+        MAX(message.record_id) AS record_id,
+        COUNT(DISTINCT message.message_key) AS message_count,
+        SUM(CASE WHEN event.event_type = 'opened' THEN 1 ELSE 0 END) AS open_count,
+        SUM(CASE WHEN event.event_type = 'clicked' THEN 1 ELSE 0 END) AS click_count,
+        MAX(CASE WHEN event.event_type IN ('opened', 'clicked') THEN event.occurred_at ELSE '' END) AS last_interaction_at
+      FROM delivery_messages message
+      LEFT JOIN delivery_events event ON event.message_key = message.message_key
+      GROUP BY LOWER(message.email)
+      HAVING open_count >= ? OR click_count >= ?
+      ORDER BY last_interaction_at DESC
+    `).all(safeOpens, safeClicks);
+    return rows.map((row) => ({
+      email: row.email,
+      customerId: clean(row.customer_id),
+      recordId: clean(row.record_id),
+      messageCount: Number(row.message_count || 0),
+      openCount: Number(row.open_count || 0),
+      clickCount: Number(row.click_count || 0),
+      lastInteractionAt: clean(row.last_interaction_at),
+    }));
+  }
+
   getFeishuTrackingSummary(recordId) {
     const id = clean(recordId);
     if (!id) return null;
@@ -486,6 +524,78 @@ export class DeliveryStore {
       lastOpenAt: row.last_open_at || '',
       firstSentAt: row.first_sent_at || '',
     }));
+  }
+
+  /**
+   * 域名级投递统计（F1 / P01 邮箱可投递性门槛用）。
+   * successes 只计有正面证据的投递（送达/打开/点击），soft_bounce 等中间态不计入。
+   */
+  getDomainDeliveryStats(domain) {
+    const normalized = String(domain || '').trim().toLowerCase();
+    if (!normalized) return { domain: '', hardBounces: 0, successes: 0, total: 0 };
+    const row = this.db.prepare(`
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN LOWER(status) = 'hard_bounce' THEN 1 ELSE 0 END) AS hard_bounces,
+        SUM(CASE WHEN LOWER(status) IN ('delivered', 'opened', 'clicked') THEN 1 ELSE 0 END) AS successes
+      FROM delivery_messages
+      WHERE CASE
+        WHEN INSTR(LOWER(email), '@') > 0 THEN SUBSTR(LOWER(email), INSTR(LOWER(email), '@') + 1)
+        ELSE ''
+      END = ?
+    `).get(normalized);
+    return {
+      domain: normalized,
+      total: Number(row?.total || 0),
+      hardBounces: Number(row?.hard_bounces || 0),
+      successes: Number(row?.successes || 0),
+    };
+  }
+
+  /**
+   * P05 熔断用：最近窗口内的投递结果。
+   * 口径与 P01 一致 —— 只统计"已有结论"的消息（硬退/无效 vs 送达/打开/点击），
+   * deferred、sent 等中间态不计入分母，否则会稀释退信率、掩盖问题。
+   */
+  getRecentDeliveryOutcome(sinceIso) {
+    const row = this.db.prepare(`
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN LOWER(status) IN ('hard_bounce', 'invalid_email') THEN 1 ELSE 0 END) AS hard_bounces,
+        SUM(CASE WHEN LOWER(status) = 'spam' THEN 1 ELSE 0 END) AS complaints,
+        SUM(CASE WHEN LOWER(status) IN ('delivered', 'opened', 'clicked') THEN 1 ELSE 0 END) AS delivered
+      FROM delivery_messages
+      WHERE last_event_at >= ?
+    `).get(clean(sinceIso));
+    return {
+      since: clean(sinceIso),
+      total: Number(row?.total || 0),
+      hardBounces: Number(row?.hard_bounces || 0),
+      complaints: Number(row?.complaints || 0),
+      delivered: Number(row?.delivered || 0),
+    };
+  }
+
+  /**
+   * B4：按 Brevo message_id 汇总每条消息的最终状态，用于主题 A/B 的打开率统计。
+   * 只返回有 message_id 的记录；状态取 delivery_messages 里的最新结论。
+   */
+  getMessageOutcomeMap({ sinceIso = '' } = {}) {
+    const rows = this.db.prepare(`
+      SELECT message_id, LOWER(status) AS status, email
+      FROM delivery_messages
+      WHERE message_id <> '' ${sinceIso ? 'AND last_event_at >= ?' : ''}
+    `).all(...(sinceIso ? [clean(sinceIso)] : []));
+    const map = new Map();
+    for (const row of rows) {
+      if (!row.message_id) continue;
+      const existing = map.get(row.message_id);
+      // 同一 message_id 理论上只有一行；万一重复则保留更"重"的结论。
+      if (!existing || rankOf(row.status) > rankOf(existing.status)) {
+        map.set(row.message_id, { status: row.status, email: row.email || '' });
+      }
+    }
+    return map;
   }
 
   close() { this.db.close(); }

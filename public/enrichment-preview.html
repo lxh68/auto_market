@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>补全客户数据</title>
+<link rel="stylesheet" href="/enrichment-preview.css">
+</head>
+<body>
+<div class="wrap">
+  <h1>补全客户数据</h1>
+  <div class="sub">Apollo 补全与 AI 补全客户的全字段卡片 · 数据实时读取自 enrichment_runs · 只读，不含任何写操作</div>
+
+  <div class="panel">
+    <div class="toolbar">
+      <div class="tabs" id="tabs">
+        <button class="tab active" type="button" data-source="apollo">Apollo 补全客户</button>
+        <button class="tab" type="button" data-source="fallback">AI 补全客户</button>
+      </div>
+      <div class="tools">
+        <span class="loaded" id="loaded"></span>
+        <button class="btn-export" type="button" id="btn-export">⬇ 导出 Excel（当前筛选）</button>
+      </div>
+    </div>
+
+    <div id="list" class="list"><div class="note">加载中…</div></div>
+
+    <div class="pager">
+      <button class="btn-page" type="button" id="prev">上一页</button>
+      <span class="pageinfo" id="pageinfo">第 1 / 1 页</span>
+      <button class="btn-page" type="button" id="next">下一页</button>
+    </div>
+  </div>
+
+  <div class="foot">补全客户数据 · 只读展示 · KULON 营销系统</div>
+</div>
+<script src="/enrichment-preview.js"></script>
+</body>
+</html>

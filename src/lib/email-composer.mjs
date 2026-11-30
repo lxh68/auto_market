@@ -1,3 +1,7 @@
+import { SUBJECT_VARIANTS } from './subject-variant.mjs';
+
+function clean(value) { return value === undefined || value === null ? '' : String(value).trim(); }
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replaceAll('&', '&amp;')
@@ -14,6 +18,38 @@ function containsCjk(value) {
 function outboundLabel(value, fallback = '') {
   const text = String(value || '').trim();
   return text && !containsCjk(text) ? text : fallback;
+}
+
+/**
+ * P1 对外文案清洗：剥 JSON 转义残留（u0022 这类）、HTML 实体与首尾引号/标点。
+ * 数据源（孚盟/Apollo）偶有名字被写成引号转义，直接渲染会出现 "Dear u0022,"。
+ */
+function cleanOutboundText(value) {
+  let text = String(value || '')
+    .replace(/\\u[0-9a-fA-F]{4}|&#[xX]?[0-9a-fA-F]+;|\bu[0-9a-fA-F]{4}\b/g, ' ')
+    .trim();
+  text = text
+    .replace(/^[\s"'`“”‘’«»()[\]{}.,;:!?_-]+|[\s"'`“”‘’«»()[\]{}.,;:!?_-]+$/g, '')
+    .trim();
+  return text;
+}
+
+// 部门词/占位词：整段或逐词全命中时不当人名，回退 "Dear {公司} Team,"。
+const PLACEHOLDER_CONTACT_WORDS = new Set([
+  'info', 'information', 'sales', 'admin', 'administrator', 'contact', 'customer', 'service',
+  'customerservice', 'purchasing', 'purchase', 'procurement', 'office', 'marketing', 'support',
+  'hello', 'hi', 'dear', 'manager', 'general', 'enquiry', 'inquiry', 'team', 'staff', 'owner',
+  'director', 'export', 'import', 'buyer', 'buying', 'account', 'accounts', 'none', 'null',
+  'undefined', 'test', 'na', 'n', 'a', 'no', 'name',
+]);
+
+function cleanContactName(value) {
+  const text = cleanOutboundText(value);
+  if (!text) return '';
+  if (!/[A-Za-z]{2}/.test(text)) return '';
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.every((word) => PLACEHOLDER_CONTACT_WORDS.has(word.replace(/[.,]$/, '')))) return '';
+  return text;
 }
 
 function normalizeWebsite(value) {
@@ -105,6 +141,24 @@ export function buildEmailHtml({ body, sales }) {
   return `<!doctype html><html><body style="margin:0;padding:0;background:#fff"><div style="padding:20px;color:#252b2f;font-family:Calibri,Arial,sans-serif;font-size:15px;line-height:1.6"><div style="max-width:680px">${message}</div><div style="height:16px;line-height:16px">&nbsp;</div>${buildEmailSignatureHtml(sales)}</div></body></html>`;
 }
 
+/**
+ * P02 退订页脚。链接为空（未配置公网地址）时不渲染任何区块——
+ * 宁可没有退订链接，也不能出现一个点不开的死链。
+ */
+function unsubscribeFooterHtml(unsubscribeUrl = '', extraStyle = '') {
+  const url = normalizeWebsite(unsubscribeUrl);
+  if (!url) return '';
+  return `<div style="color:#8a9490;font-size:11px;line-height:16px;${extraStyle}">`
+    + `If you no longer wish to receive product updates from KULON, `
+    + `<a href="${escapeHtml(url)}" style="color:#8a9490;text-decoration:underline">unsubscribe here</a>.</div>`;
+}
+
+function unsubscribeFooterText(unsubscribeUrl = '') {
+  const url = normalizeWebsite(unsubscribeUrl);
+  if (!url) return [];
+  return ['', `If you no longer wish to receive product updates from KULON, unsubscribe here: ${url}`];
+}
+
 function stripGeneratedGreeting(body) {
   return String(body || '')
     .trim()
@@ -127,7 +181,11 @@ function formatReferencePrice(value, currency = 'CNY') {
   return `${escapeHtml(currency || 'CNY')} ${amount.toFixed(2)}`;
 }
 
-function renderPriceBlock(pricedProducts = [], priceListDate = '') {
+/**
+ * P4：报价卡。showPrices=false（默认）时只展示型号/图片/库存，不渲染任何价格与货币字样——
+ * 价格数据保留在 draft_json 与报价库中，开关一开即可恢复显示。
+ */
+function renderPriceBlock(pricedProducts = [], priceListDate = '', showPrices = false) {
   if (!Array.isArray(pricedProducts) || !pricedProducts.length) return '';
   const currency = escapeHtml(pricedProducts[0]?.currency || 'CNY');
   const cards = pricedProducts.map((product) => `
@@ -142,7 +200,7 @@ function renderPriceBlock(pricedProducts = [], priceListDate = '') {
                           <td style="padding:8px 7px;vertical-align:middle">
                             <span style="display:block;color:#65747b;font-size:9px;line-height:13px;text-transform:uppercase">MEAN WELL</span>
                             <strong style="display:block;margin:2px 0 5px;color:#17384e;font-size:13px;line-height:17px">${escapeHtml(product.model)}</strong>
-                            <span style="display:block;color:#17384e;font-size:11px;line-height:15px">${formatReferencePrice(product.price, product.currency)} / PC</span>
+                            <span style="display:block;color:#17384e;font-size:11px;line-height:15px">${showPrices ? `${formatReferencePrice(product.price, product.currency)} / PC` : 'Reply for the latest quote'}</span>
                             <span style="display:block;margin-top:2px;color:#118f42;font-size:10px;line-height:14px;font-weight:700">${escapeHtml(product.availability || 'In Stock')}</span>
                           </td>
                         </tr>
@@ -152,48 +210,66 @@ function renderPriceBlock(pricedProducts = [], priceListDate = '') {
   for (let index = 0; index < cards.length; index += 2) {
     cardRows.push(`<tr>${cards.slice(index, index + 2).join('')}${cards[index + 1] ? '' : '<td width="50%" style="width:50%;padding:7px">&nbsp;</td>'}</tr>`);
   }
-  const dateNote = priceListDate ? ` List updated ${escapeHtml(priceListDate)}.` : '';
+  const dateNote = showPrices && priceListDate ? ` List updated ${escapeHtml(priceListDate)}.` : '';
+  const footerNote = showPrices
+    ? `Prices are for initial reference only.${dateNote} Final price depends on model, quantity, destination and commercial terms.`
+    : 'Reply with your target models, quantity and destination for a current quotation.';
   return `
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;margin:24px 0 8px">
-                <tr><td style="padding:0 0 8px;color:#17384e;font-size:16px;font-weight:700">Selected MEAN WELL models</td><td align="right" style="padding:0 0 8px;color:#687880;font-size:11px">${currency} / PC</td></tr>
+                <tr><td style="padding:0 0 8px;color:#17384e;font-size:16px;font-weight:700">Selected MEAN WELL models</td><td align="right" style="padding:0 0 8px;color:#687880;font-size:11px">${showPrices ? `${currency} / PC` : ''}</td></tr>
                 <tr><td colspan="2" style="padding:0"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse;font-size:12px;line-height:1.3">${cardRows.join('')}</table></td></tr>
-                <tr><td colspan="2" style="padding:8px 0 0;color:#738088;font-size:11px;line-height:17px">Prices are for initial reference only.${dateNote} Final price depends on model, quantity, destination and commercial terms.</td></tr>
+                <tr><td colspan="2" style="padding:8px 0 0;color:#738088;font-size:11px;line-height:17px">${footerNote}</td></tr>
               </table>`;
 }
 
 function templateGreeting({ customer, contact }) {
-  const name = outboundLabel(contact?.name);
-  const company = outboundLabel(customer?.companyName);
+  const name = outboundLabel(cleanContactName(contact?.name));
+  const company = outboundLabel(cleanOutboundText(customer?.companyName));
   return name || company ? `Dear ${name || `${company} Team`},` : 'Dear Team,';
 }
 
-function marketContextLine(customer) {
-  const company = outboundLabel(customer?.companyName, 'your company');
-  const country = outboundLabel(customer?.countryEnglish || customer?.country);
-  return country
-    ? `A practical starting point for ${company} in ${country}.`
+// P2 拍板⑤：邮件不写国家，只用大区。枚举沿用 AI 草稿 schema 的 region 口径。
+const REGION_MARKET_LABELS = {
+  asia: 'the Asian market',
+  'east-aus': 'the Asia-Pacific market',
+  'me-africa': 'the Middle East & Africa market',
+  europe: 'the European market',
+  'north america': 'the North American market',
+  'south america': 'the South American market',
+};
+
+function marketContextLine(customer, region = '') {
+  const company = outboundLabel(cleanOutboundText(customer?.companyName), 'your company');
+  const market = REGION_MARKET_LABELS[String(region || '').trim().toLowerCase()] || '';
+  return market
+    ? `A practical starting point for ${company} in ${market}.`
     : `A practical starting point for ${company}.`;
 }
 
-export function buildFirstTouchEmailText({ body, sales, customer = {}, contact = {}, pricedProducts = [], priceListDate = '' }) {
+export function buildFirstTouchEmailText({ body, sales, customer = {}, contact = {}, pricedProducts = [], priceListDate = '', unsubscribeUrl = '', region = '', showPrices = false }) {
   const prices = pricedProducts.map((product) => (
-    `${product.model}: ${formatReferencePrice(product.price, product.currency)} / PC (${product.availability || 'In Stock'})`
+    showPrices
+      ? `${product.model}: ${formatReferencePrice(product.price, product.currency)} / PC (${product.availability || 'In Stock'})`
+      : `${product.model} (${product.availability || 'In Stock'})`
   ));
   return [
     templateGreeting({ customer, contact }),
     '',
-    marketContextLine(customer),
+    marketContextLine(customer, region),
     '',
     stripGeneratedGreeting(body),
     '',
     prices.length ? 'Selected MEAN WELL models:' : '',
     ...prices,
-    prices.length && priceListDate ? `Price list updated ${priceListDate}.` : '',
-    prices.length ? 'Contact us with your target models, quantity and destination for a more favorable distributor quotation.' : '',
+    showPrices && prices.length && priceListDate ? `Price list updated ${priceListDate}.` : '',
+    prices.length ? (showPrices
+      ? 'Contact us with your target models, quantity and destination for a more favorable distributor quotation.'
+      : 'Reply with your target models, quantity and destination for a current quotation.') : '',
     '',
     sales.teamName,
     `Email: ${sales.email}`,
     `Website: ${sales.website}`,
+    ...unsubscribeFooterText(unsubscribeUrl),
   ].filter((line, index, lines) => line || (index > 0 && lines[index - 1])).join('\n').trim();
 }
 
@@ -201,13 +277,13 @@ export function buildFirstTouchEmailText({ body, sales, customer = {}, contact =
  * Production first-touch layout. The AI supplies only the personalized copy;
  * the surrounding structure stays consistent with the approved template preview.
  */
-export function buildFirstTouchEmailHtml({ body, sales, customer = {}, contact = {}, pricedProducts = [], priceListDate = '' }) {
+export function buildFirstTouchEmailHtml({ body, sales, customer = {}, contact = {}, pricedProducts = [], priceListDate = '', unsubscribeUrl = '', region = '', showPrices = false }) {
   const signature = buildEmailSignatureHtml(sales);
   const greeting = escapeHtml(templateGreeting({ customer, contact }));
-  const marketContext = escapeHtml(marketContextLine(customer));
+  const marketContext = escapeHtml(marketContextLine(customer, region));
   const logoUrl = escapeHtml(normalizeWebsite(sales.logoUrl));
   const message = renderMessageParagraphs(body);
-  const priceBlock = renderPriceBlock(pricedProducts, priceListDate);
+  const priceBlock = renderPriceBlock(pricedProducts, priceListDate, showPrices);
   const referenceCurrency = escapeHtml(pricedProducts[0]?.currency || 'CNY');
 
   return `<!doctype html>
@@ -231,13 +307,13 @@ export function buildFirstTouchEmailHtml({ body, sales, customer = {}, contact =
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border-collapse:collapse">
                 <tr>
                   <td style="padding:29px 24px 31px 34px;vertical-align:top">
-                    <p style="margin:0 0 10px;font-size:11px;line-height:17px;color:#85d496;font-weight:800">DISTRIBUTOR PRICE BRIEF</p>
+                    <p style="margin:0 0 10px;font-size:11px;line-height:17px;color:#85d496;font-weight:800">${showPrices ? 'DISTRIBUTOR PRICE BRIEF' : 'MODEL BRIEF'}</p>
                     <p style="margin:0;font-size:27px;line-height:32px;font-weight:700;color:#fff">Selected MEAN WELL<br><span style="color:#72d48a">models for your market</span></p>
-                    <p style="margin:14px 0 0;font-size:13px;line-height:20px;color:#d5e2e6">A practical price reference for industrial power supply sourcing and quotation planning.</p>
+                    <p style="margin:14px 0 0;font-size:13px;line-height:20px;color:#d5e2e6">A practical ${showPrices ? 'price' : 'model'} reference for industrial power supply sourcing and quotation planning.</p>
                   </td>
                   <td style="width:30%;padding:31px 24px;border-left:1px solid #31566a;vertical-align:top">
-                    <p style="margin:0 0 4px;font-size:9px;line-height:13px;color:#9eb5bf;font-weight:700">REFERENCE CURRENCY</p>
-                    <p style="margin:0 0 20px;font-size:15px;line-height:19px;color:#fff;font-weight:700">${referenceCurrency} / PC</p>
+                    ${showPrices ? `<p style="margin:0 0 4px;font-size:9px;line-height:13px;color:#9eb5bf;font-weight:700">REFERENCE CURRENCY</p>
+                    <p style="margin:0 0 20px;font-size:15px;line-height:19px;color:#fff;font-weight:700">${referenceCurrency} / PC</p>` : ''}
                     <p style="margin:0 0 4px;font-size:9px;line-height:13px;color:#9eb5bf;font-weight:700">AVAILABILITY</p>
                     <p style="margin:0;font-size:15px;line-height:19px;color:#fff;font-weight:700">In Stock</p>
                   </td>
@@ -266,7 +342,7 @@ export function buildFirstTouchEmailHtml({ body, sales, customer = {}, contact =
               <p style="margin:0 0 24px"><a href="mailto:${escapeHtml(sales.email)}?subject=MEAN%20WELL%20distributor%20quotation" style="display:inline-block;padding:11px 18px;background:#45a66f;color:#fff;text-decoration:none;font-weight:700">Request a better quotation</a></p>
             </td>
           </tr>
-          <tr><td style="padding:0 34px 28px">${signature}</td></tr>
+          <tr><td style="padding:0 34px 28px">${signature}${unsubscribeFooterHtml(unsubscribeUrl, 'margin-top:18px')}</td></tr>
         </table>
       </td></tr>
     </table>
@@ -274,15 +350,18 @@ export function buildFirstTouchEmailHtml({ body, sales, customer = {}, contact =
 </html>`.trim();
 }
 
-function secondTouchContext({ customer = {}, draft = {} } = {}) {
+function secondTouchContext({ customer = {}, draft = {}, touchNumber = 2 } = {}) {
   const company = outboundLabel(customer.companyName, 'your company');
   const industry = outboundLabel(draft.industry || customer.industry);
+  const lead = Number(touchNumber) >= 3
+    ? 'I wanted to follow up once more with a shorter selection'
+    : 'I wanted to share a shorter selection';
   return industry
-    ? `I wanted to share a shorter selection based on ${company}'s work in ${industry}.`
-    : `I wanted to share a shorter selection of practical MEAN WELL options for ${company}.`;
+    ? `${lead} based on ${company}'s work in ${industry}.`
+    : `${lead} of practical MEAN WELL options for ${company}.`;
 }
 
-function renderSecondTouchProducts(pricedProducts = []) {
+function renderSecondTouchProducts(pricedProducts = [], showPrices = false) {
   const cards = pricedProducts.slice(0, 4).map((product) => `
                     <td width="50%" style="width:50%;padding:6px;vertical-align:top">
                       <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;border:1px solid #dbe4e1;border-collapse:collapse;background:#f8faf9">
@@ -299,7 +378,7 @@ function renderSecondTouchProducts(pricedProducts = []) {
                             <strong style="display:block;margin-top:2px;color:#153e34;font-size:14px;line-height:19px">${escapeHtml(product.model)}</strong>
                             <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;margin-top:8px;border-collapse:collapse">
                               <tr>
-                                <td style="color:#1e4754;font-size:10px;line-height:15px;font-weight:700">${formatReferencePrice(product.price, product.currency)} / PC</td>
+                                <td style="color:#1e4754;font-size:10px;line-height:15px;font-weight:700">${showPrices ? `${formatReferencePrice(product.price, product.currency)} / PC` : 'Reply for the latest quote'}</td>
                                 <td align="right" style="color:#16814b;font-size:9px;line-height:15px;font-weight:700;white-space:nowrap">${escapeHtml(product.availability || 'In Stock')}</td>
                               </tr>
                             </table>
@@ -314,46 +393,80 @@ function renderSecondTouchProducts(pricedProducts = []) {
   return rows.join('');
 }
 
-export function buildSecondTouchSubject({ customer = {} } = {}) {
+/**
+ * B4：二轮主题也支持 A/B 变体。`variant` 为空或 control 时返回改版前的原文案。
+ * 变体文案统一由 subject-variant.mjs 定义，这里只做兜底。
+ */
+export function buildSecondTouchSubject({ customer = {}, variant = '' } = {}) {
   const company = outboundLabel(customer.companyName);
+  const builder = SUBJECT_VARIANTS[clean(variant).toLowerCase()]?.secondTouch;
+  if (typeof builder === 'function') {
+    const text = builder(company);
+    if (text) return text;
+  }
   return company
     ? `A short MEAN WELL shortlist for ${company}`
     : 'A short MEAN WELL shortlist for your projects';
 }
 
+/** 第三轮主题：沿用二轮句式微调，语气是"最后一次跟进、留门"。 */
+export function buildThirdTouchSubject({ customer = {} } = {}) {
+  const company = outboundLabel(customer.companyName);
+  return company
+    ? `Following up: MEAN WELL shortlist for ${company}`
+    : 'Following up: MEAN WELL shortlist for your projects';
+}
+
 export function buildSecondTouchEmailText({
-  sales, customer = {}, contact = {}, draft = {}, pricedProducts = [], priceListDate = '',
+  sales, customer = {}, contact = {}, draft = {}, pricedProducts = [], priceListDate = '', unsubscribeUrl = '', touchNumber = 2, showPrices = false,
 }) {
   const prices = pricedProducts.slice(0, 4).map((product) => (
-    `${product.model}: ${formatReferencePrice(product.price, product.currency)} / PC (${product.availability || 'In Stock'})`
+    showPrices
+      ? `${product.model}: ${formatReferencePrice(product.price, product.currency)} / PC (${product.availability || 'In Stock'})`
+      : `${product.model} (${product.availability || 'In Stock'})`
   ));
+  const closingLine = Number(touchNumber) >= 3
+    ? 'If any of these models fit an upcoming requirement, reply with the model numbers, quantity and destination. If the timing is not right, just let me know and I will close the loop here.'
+    : 'If you are sourcing one of these models, or need a different voltage or power rating, reply with the model numbers, quantity and destination. We will check availability and send a more favorable quotation.';
   return [
     templateGreeting({ customer, contact }),
     '',
-    secondTouchContext({ customer, draft }),
+    secondTouchContext({ customer, draft, touchNumber }),
     '',
-    'The models below cover practical power supply requirements for industrial equipment and control applications. All are currently marked In Stock; prices are initial USD references for planning.',
+    `The models below cover practical power supply requirements for industrial equipment and control applications. All are currently marked In Stock.${showPrices ? ' Prices are initial USD references for planning.' : ''}`,
     '',
     ...prices,
-    prices.length && priceListDate ? `Price list updated ${priceListDate}.` : '',
+    showPrices && prices.length && priceListDate ? `Price list updated ${priceListDate}.` : '',
     '',
-    'If you are sourcing one of these models, or need a different voltage or power rating, reply with the model numbers, quantity and destination. We will check availability and send a more favorable quotation.',
+    closingLine,
     '',
     'Best regards,',
     sales.teamName,
     `Email: ${sales.email}`,
     `Website: ${sales.website}`,
+    ...unsubscribeFooterText(unsubscribeUrl),
   ].filter((line, index, lines) => line || (index > 0 && lines[index - 1])).join('\n').trim();
 }
 
 /** Production follow-up for recipients who engaged with the first email. */
 export function buildSecondTouchEmailHtml({
-  sales, customer = {}, contact = {}, draft = {}, pricedProducts = [], priceListDate = '',
+  sales, customer = {}, contact = {}, draft = {}, pricedProducts = [], priceListDate = '', unsubscribeUrl = '', touchNumber = 2, showPrices = false,
 }) {
   const products = pricedProducts.slice(0, 4);
   const logoUrl = escapeHtml(normalizeWebsite(sales.logoUrl));
   const greeting = escapeHtml(templateGreeting({ customer, contact }));
-  const context = escapeHtml(secondTouchContext({ customer, draft }));
+  const context = escapeHtml(secondTouchContext({ customer, draft, touchNumber }));
+  const third = Number(touchNumber) >= 3;
+  const eyebrow = third ? 'ONE LAST SHORTLIST' : 'SELECTED FOR YOUR BUSINESS';
+  const headline = third
+    ? 'One more shortlist.<br><span style="color:#9fd1ae">Still open for you.</span>'
+    : 'A shorter list.<br><span style="color:#9fd1ae">More relevant options.</span>';
+  const heroSub = third
+    ? 'Four practical MEAN WELL models, if the timing is right for your projects.'
+    : 'Four practical MEAN WELL models for industrial equipment and control applications.';
+  const closingLine = third
+    ? 'If any of these models fit an upcoming requirement, reply with the model numbers, quantity and destination. If the timing is not right, just let me know and I will close the loop here.'
+    : 'If you are sourcing one of these models, or need a different voltage or power rating, reply with the model numbers, quantity and destination. We will check availability and send a more favorable quotation.';
   const industry = escapeHtml(outboundLabel(draft.industry || customer.industry, 'your business'));
   const currency = escapeHtml(products[0]?.currency || 'USD');
   const priceNote = priceListDate ? ` Price list updated ${escapeHtml(priceListDate)}.` : '';
@@ -374,21 +487,21 @@ export function buildSecondTouchEmailHtml({
           </tr>
           <tr>
             <td style="padding:28px 38px 29px;color:#fff;background:#103f32;border-bottom:4px solid #d6ad45">
-              <p style="margin:0 0 9px;color:#f1d485;font-size:9px;line-height:14px;font-weight:800">${industry.toUpperCase()} &middot; SELECTED FOR YOUR BUSINESS</p>
-              <p style="margin:0;color:#fff;font-size:29px;line-height:34px;font-weight:700">A shorter list.<br><span style="color:#9fd1ae">More relevant options.</span></p>
-              <p style="margin:11px 0 0;color:#d4e4de;font-size:12px;line-height:18px">Four practical MEAN WELL models for industrial equipment and control applications.</p>
+              <p style="margin:0 0 9px;color:#f1d485;font-size:9px;line-height:14px;font-weight:800">${industry.toUpperCase()} &middot; ${eyebrow}</p>
+              <p style="margin:0;color:#fff;font-size:29px;line-height:34px;font-weight:700">${headline}</p>
+              <p style="margin:11px 0 0;color:#d4e4de;font-size:12px;line-height:18px">${heroSub}</p>
             </td>
           </tr>
           <tr>
             <td style="padding:29px 38px 34px;color:#2e3c40;font-size:14px;line-height:22px">
               <p style="margin:0 0 15px;color:#153e34;font-size:16px;font-weight:700">${greeting}</p>
               <p style="margin:0 0 15px">${context}</p>
-              <p style="margin:0 0 15px">The models below cover practical power supply requirements for industrial equipment and control applications. All are currently marked <strong>In Stock</strong>; prices are initial USD references for planning.</p>
+              <p style="margin:0 0 15px">The models below cover practical power supply requirements for industrial equipment and control applications. All are currently marked <strong>In Stock</strong>.${showPrices ? ' Prices are initial USD references for planning.' : ''}</p>
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;margin:19px 0 8px;border-collapse:collapse">
-                ${renderSecondTouchProducts(products)}
+                ${renderSecondTouchProducts(products, showPrices)}
               </table>
-              <p style="margin:7px 6px 18px;color:#738079;font-size:10px;line-height:15px">Reference prices are shown in ${currency} per piece.${priceNote} Final pricing depends on model, quantity, destination and commercial terms.</p>
-              <p style="margin:0 0 15px">If you are sourcing one of these models, or need a different voltage or power rating, reply with the model numbers, quantity and destination. We will check availability and send a more favorable quotation.</p>
+              ${showPrices ? `<p style="margin:7px 6px 18px;color:#738079;font-size:10px;line-height:15px">Reference prices are shown in ${currency} per piece.${priceNote} Final pricing depends on model, quantity, destination and commercial terms.</p>` : ''}
+              <p style="margin:0 0 15px">${closingLine}</p>
               <p style="margin:22px 0 24px"><a href="mailto:${email}?subject=MEAN%20WELL%20model%20quotation" style="display:inline-block;padding:11px 17px;color:#fff;background:#18824b;font-size:12px;font-weight:700;text-decoration:none">Reply with models &amp; quantity</a></p>
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;margin-top:24px;border-collapse:collapse;border-top:1px solid #dce5e2">
                 <tr>
@@ -400,6 +513,7 @@ export function buildSecondTouchEmailHtml({
                   <td align="right" style="padding-top:18px;color:#718078;font-size:10px;line-height:16px;vertical-align:bottom"><a href="${website}" style="color:#26758b;text-decoration:none">${websiteText}</a></td>
                 </tr>
               </table>
+              ${unsubscribeFooterHtml(unsubscribeUrl, 'margin-top:16px')}
             </td>
           </tr>
         </table>

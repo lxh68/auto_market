@@ -7,6 +7,10 @@
   "scripts": {
     "start": "node src/server.mjs",
     "dev": "node --watch src/server.mjs",
+    "monitor:dev": "vite --config monitor/vite.config.mjs",
+    "monitor:build": "vite build --config monitor/vite.config.mjs",
+    "console:dev": "vite --config console-v2/vite.config.mjs",
+    "console:build": "vite build --config console-v2/vite.config.mjs",
     "test": "node --test test/*.test.mjs",
     "brevo:webhook": "node scripts/register-brevo-webhook.mjs",
     "brevo:gateway": "node scripts/brevo-webhook-gateway.mjs",
@@ -33,9 +37,17 @@
     "node": ">=22.13"
   },
   "dependencies": {
+    "@element-plus/icons-vue": "^2.3.2",
     "countries-and-timezones": "3.10.0",
+    "element-plus": "^2.14.7",
     "imapflow": "^1.7.8",
     "mailparser": "^3.9.20",
-    "sanitize-html": "^2.17.7"
+    "sanitize-html": "^2.17.7",
+    "tldts": "7.4.18",
+    "vue": "^3.5.44"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.10",
+    "vite": "^8.3.4"
   }
 }

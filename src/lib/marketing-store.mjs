@@ -2,6 +2,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { businessDayStart } from './business-day.mjs';
+import { isPublicMailDomain, splitEmailDomain } from './unsubscribe-link.mjs';
+import { customerSourceOf } from './customer-source.mjs';
 
 const ACTIVE_STATUSES = ['queued', 'retry', 'processing', 'needs_attention', 'sent'];
 const EMAIL_STATUSES = ['queued', 'retry', 'processing', 'sent'];
@@ -10,6 +13,19 @@ const ACCEPTED_PRODUCT_IMAGE_SOURCES = new Set([
   'exact_model_asset',
   'exact_model_manifest',
   'base_model_asset',
+]);
+// 背调来源白名单。domain_fallback* 为 P13 域名兜底命中的低置信数据，
+// 单独成值以便事后统计与按需关停这一路。未知值一律归为 'new'。
+const ENRICHMENT_SOURCES = new Set([
+  'new',
+  'completion',
+  'domain_fallback',
+  'domain_fallback_email',
+  // 2026-10-27 免费兜底链路（Apollo 断供/预算用尽时）：
+  // fallback=兜底总标记；website_fallback=官网搜索补全；web_search_fallback=网页搜索补全。
+  'fallback',
+  'website_fallback',
+  'web_search_fallback',
 ]);
 
 function clean(value) {
@@ -29,6 +45,37 @@ function approvalHash(job) {
 
 function parseJson(value, fallback) {
   try { return value ? JSON.parse(value) : fallback; } catch { return fallback; }
+}
+
+// 可开发客户联系方式抽取：电话优先取背调明细里任意非空 phone 字段
+// （Apollo 组织原始资料 raw.phone、补全人员等），深搜有限层，best-effort。
+function firstPhone(node, depth = 0) {
+  if (!node || typeof node !== 'object' || depth > 6) return '';
+  if (typeof node.phone === 'string' && node.phone.trim()) return node.phone.trim();
+  for (const value of Object.values(node)) {
+    const found = firstPhone(value, depth + 1);
+    if (found) return found;
+  }
+  return '';
+}
+
+function contactDirectoryFromDetails(details = {}) {
+  const enrichment = details.enrichment || {};
+  const contact = enrichment.contact || {};
+  const person = enrichment.person || {};
+  const organization = enrichment.organization || {};
+  // 2026-11-24：背调写 details 有两条路径——主路径写「顶层 organization + enrichment 双层」，
+  // 而 fallback 路径（enrichment-service :1386/:1433）与轻量路径（:1275）只写顶层 organization。
+  // 原来只读 enrichment.organization.website，导致只写顶层的客户官网恒为空
+  // （实测：孚盟 468 行、ai获客 128 行；抽样 612355788058693632 的 details 里明写
+  //  http://www.newtechindustries.com 却显示空）。加顶层兜底，嵌套层仍优先。
+  const topOrganization = details.organization || {};
+  return {
+    website: clean(organization.website || topOrganization.website || enrichment.customer?.website || ''),
+    phone: clean(contact.phone || person.phone || firstPhone(details)),
+    whatsapp: clean(contact.whatsapp || ''),
+    linkedin: clean(contact.linkedin || person.linkedinUrl || ''),
+  };
 }
 
 function mapJob(row) {
@@ -57,6 +104,13 @@ function mapJob(row) {
     draft: parseJson(row.draft_json, {}),
     writeback: parseJson(row.writeback_json, {}),
     feishuRecordId: row.feishu_record_id || '',
+    subjectVariant: row.subject_variant || '',
+    // A2/A4 第 1 层：行业与类型的归并结果，用于按行业分组统计效果。
+    // 只做记录，不参与任何邮件内容的生成。
+    industryKey: row.industry_key || '',
+    customerType: row.customer_type || '',
+    // AI 获客一期：来源徽标字段（孚盟 / ai获客），由 customer.id 前缀推导，供四处界面标注。
+    customerSource: customerSourceOf(row.customer_id),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     sentAt: row.sent_at,
@@ -87,7 +141,23 @@ function mapPublicJob(row) {
     updatedAt: job.updatedAt,
     sentAt: job.sentAt,
     feishuRecordId: job.feishuRecordId,
+    customerSource: job.customerSource,
   };
+}
+
+// 待人工审核列表的"拦截原因"展示（2026-10-28 方案 C）：纯只读推断，不改写入链路。
+// 推断邮箱未验证 → 疑似推断邮箱；前置分不足 → 疑似前置评分低；其余 → 触发人工审核规则。
+function reviewReasonFor(row) {
+  if (clean(row.failure_reason)) return row.failure_reason;
+  const apollo = parseJson(row.apollo_json, {});
+  if (apollo.emailVerified === false || apollo.emailVerified === 'false') {
+    return '疑似推断邮箱（未经验证），请核实收件人';
+  }
+  const score = Number(row.score);
+  if (Number.isFinite(score) && score > 0 && score < 40) {
+    return '疑似前置评分不足 40，需人工判断';
+  }
+  return '自动规则拦截，请人工复核';
 }
 
 function mapScreeningRecord(row) {
@@ -155,6 +225,10 @@ export class MarketingStore {
         job_id TEXT PRIMARY KEY, content_hash TEXT NOT NULL, approved_at TEXT NOT NULL,
         FOREIGN KEY(job_id) REFERENCES marketing_jobs(id)
       );
+      CREATE TABLE IF NOT EXISTS send_circuit_state (
+        id TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT 'closed', reason TEXT NOT NULL DEFAULT '',
+        detail_json TEXT NOT NULL DEFAULT '{}', opened_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT ''
+      );
       CREATE TABLE IF NOT EXISTS enrichment_runs (
         id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, company_name TEXT NOT NULL,
         status TEXT NOT NULL, confidence INTEGER NOT NULL DEFAULT 0, contact_email TEXT NOT NULL DEFAULT '',
@@ -165,6 +239,10 @@ export class MarketingStore {
         feishu_sync_error TEXT NOT NULL DEFAULT ''
       );
       CREATE INDEX IF NOT EXISTS enrichment_customer_idx ON enrichment_runs(customer_id, created_at);
+      CREATE TABLE IF NOT EXISTS reveal_budget_ledger (
+        day TEXT PRIMARY KEY,
+        reveals INTEGER NOT NULL DEFAULT 0
+      );
       CREATE TABLE IF NOT EXISTS marketing_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, event TEXT NOT NULL,
         detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
@@ -196,12 +274,19 @@ export class MarketingStore {
       if (!String(error.message).toLowerCase().includes('duplicate column')) throw error;
     }
     const migrations = [
+      "ALTER TABLE enrichment_runs ADD COLUMN research_source TEXT NOT NULL DEFAULT 'new'",
+      "ALTER TABLE marketing_jobs ADD COLUMN research_source TEXT NOT NULL DEFAULT 'new'",
       "ALTER TABLE enrichment_runs ADD COLUMN feishu_record_id TEXT NOT NULL DEFAULT ''",
       "ALTER TABLE enrichment_runs ADD COLUMN feishu_sync_status TEXT NOT NULL DEFAULT ''",
       "ALTER TABLE enrichment_runs ADD COLUMN feishu_sync_error TEXT NOT NULL DEFAULT ''",
       "ALTER TABLE marketing_exclusions ADD COLUMN resolved_at TEXT NOT NULL DEFAULT ''",
       "ALTER TABLE marketing_exclusions ADD COLUMN resolution TEXT NOT NULL DEFAULT ''",
       "ALTER TABLE marketing_jobs ADD COLUMN account_id TEXT NOT NULL DEFAULT 'legacy'",
+      // B4 主题 A/B：记录每封邮件所属的标题变体，用于分组统计打开率。
+      "ALTER TABLE marketing_jobs ADD COLUMN subject_variant TEXT NOT NULL DEFAULT ''",
+      // A2/A4 第 1 层：行业与类型的归并结果（纯记账，不参与邮件生成）。
+      "ALTER TABLE marketing_jobs ADD COLUMN industry_key TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE marketing_jobs ADD COLUMN customer_type TEXT NOT NULL DEFAULT ''",
     ];
     for (const statement of migrations) {
       try { this.db.exec(statement); }
@@ -341,6 +426,38 @@ export class MarketingStore {
     return Boolean(this.db.prepare('SELECT 1 FROM marketing_suppressions WHERE email = ?').get(email(recipient)));
   }
 
+  /**
+   * P02：同一公司域名下的其他联系人一并停止。
+   * 公共邮箱域名（gmail/yahoo/...）不参与，否则一个 gmail 退订会误杀所有 gmail 收件人。
+   */
+  suppressDomainPeers(recipient, reason, source = 'system') {
+    const normalized = email(recipient);
+    const domain = normalized.includes('@') ? normalized.slice(normalized.lastIndexOf('@') + 1) : '';
+    if (!normalized || !domain || isPublicMailDomain(domain)) return { suppressed: 0, emails: [] };
+    const rows = this.db.prepare(`
+      SELECT DISTINCT LOWER(email) AS email FROM marketing_jobs
+      WHERE LOWER(email) LIKE ? AND LOWER(email) <> ?
+    `).all(`%@${domain}`, normalized);
+    const emails = rows.map((row) => clean(row.email)).filter(Boolean);
+    for (const peer of emails) this.suppress(peer, reason, source);
+    return { suppressed: emails.length, emails };
+  }
+
+  /**
+   * P02：撤销退订（仅限"误点了"的 72 小时自助恢复）。
+   * 已取消的历史任务不会复活，只解除后续营销的禁令。
+   */
+  unsuppress(recipient, { reason = '', maxAgeMs = 0 } = {}) {
+    const normalized = email(recipient);
+    if (!normalized) return false;
+    const row = this.db.prepare('SELECT reason, created_at FROM marketing_suppressions WHERE email = ?').get(normalized);
+    if (!row) return false;
+    if (reason && row.reason !== reason) return false;
+    if (maxAgeMs > 0 && Date.now() - Date.parse(row.created_at) > maxAgeMs) return false;
+    this.db.prepare('DELETE FROM marketing_suppressions WHERE email = ?').run(normalized);
+    return true;
+  }
+
   canContact({ customerId, recipient, cooldownDays = 7, companyEmailLimit = 5 }) {
     const normalized = email(recipient);
     if (!normalized || this.isSuppressed(normalized)) return false;
@@ -373,6 +490,8 @@ export class MarketingStore {
     const normalizedCustomerId = clean(customerId);
     if (!normalizedCustomerId) return false;
     const cutoff = new Date(Date.now() - Number(cooldownDays) * 86_400_000).toISOString();
+    const hasCompletionQueue = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='completion_queue'").get();
+    if (hasCompletionQueue && this.db.prepare("SELECT 1 FROM completion_queue WHERE customer_id=? AND status IN ('waiting','processing','not_found')").get(normalizedCustomerId)) return true;
     const job = this.db.prepare(`
       SELECT 1 FROM marketing_jobs
       WHERE customer_id = ? AND created_at >= ? LIMIT 1
@@ -385,13 +504,14 @@ export class MarketingStore {
   }
 
   getDailyMarketingStats(now = new Date()) {
-    const start = new Date(now);
-    start.setHours(0, 0, 0, 0);
+    const start = new Date(businessDayStart(now));
+    // AI 获客影子客户（ai:{leadId}）不占孚盟候选/公司日额（2026-10-30 拍板：独立配额 150/日在转接入口计）；
+    // 发信总额（emailsAllocated/emailsSent）是全局安全上限，AI 线索照样计入，不动。
     const researched = this.db.prepare(`
       SELECT COUNT(*) AS count FROM (
-        SELECT customer_id FROM enrichment_runs WHERE created_at >= ?
+        SELECT customer_id FROM enrichment_runs WHERE created_at >= ? AND research_source <> 'completion' AND customer_id NOT LIKE 'ai:%'
         UNION
-        SELECT customer_id FROM marketing_jobs WHERE created_at >= ? AND campaign <> 'pilot_internal_test'
+        SELECT customer_id FROM marketing_jobs WHERE created_at >= ? AND research_source <> 'completion' AND campaign <> 'pilot_internal_test' AND customer_id NOT LIKE 'ai:%'
       )
     `).get(start.toISOString(), start.toISOString());
     const researchedTotal = this.db.prepare(
@@ -412,7 +532,7 @@ export class MarketingStore {
       SELECT COUNT(*) AS count FROM (
         SELECT customer_id FROM marketing_jobs
         WHERE created_at >= ? AND status IN ('queued', 'retry', 'processing', 'sent')
-          AND campaign <> 'pilot_internal_test'
+          AND campaign <> 'pilot_internal_test' AND customer_id NOT LIKE 'ai:%'
         GROUP BY customer_id
       )
     `).get(start.toISOString());
@@ -552,8 +672,9 @@ export class MarketingStore {
       INSERT INTO marketing_jobs (
         id, campaign, dedupe_key, customer_id, contact_id, company_name, contact_name, email,
         country, time_zone, subject, html_content, text_content, status, score, scheduled_at,
-        max_attempts, apollo_json, draft_json, writeback_json, feishu_record_id, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        max_attempts, apollo_json, draft_json, writeback_json, feishu_record_id, created_at, updated_at,
+        research_source, subject_variant, industry_key, customer_type
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id, campaign, dedupeKey, clean(input.customerId), clean(input.contactId), clean(input.companyName),
       clean(input.contactName), normalizedEmail, clean(input.country), clean(input.timeZone) || 'UTC',
@@ -561,6 +682,8 @@ export class MarketingStore {
       Number(input.score) || 0, clean(input.scheduledAt) || now, Number(input.maxAttempts) || 3,
       JSON.stringify(input.apollo || {}), JSON.stringify(input.draft || {}),
       JSON.stringify(input.writeback || {}), clean(input.feishuRecordId), now, now,
+      input.researchSource === 'completion' ? 'completion' : 'new', clean(input.subjectVariant),
+      clean(input.industryKey), clean(input.customerType),
     );
     this.addEvent(id, 'queued', `Scheduled for ${clean(input.scheduledAt) || now}`);
     return { created: true, job: this.getJob(id) };
@@ -661,6 +784,16 @@ export class MarketingStore {
     return row ? mapJob(row) : null;
   }
 
+  /** 按活动列出某状态的任务（第三轮跟进从二轮已发名单派生）。 */
+  listCampaignJobs(campaign, { status = 'sent', limit = 2000 } = {}) {
+    const rows = this.db.prepare(`
+      SELECT * FROM marketing_jobs
+      WHERE campaign = ? AND status = ?
+      ORDER BY COALESCE(sent_at, scheduled_at, created_at) ASC LIMIT ?
+    `).all(clean(campaign), clean(status), Math.min(Math.max(Number(limit) || 2000, 1), 5000));
+    return rows.map(mapJob);
+  }
+
   getCampaignSummary(campaign) {
     const byStatus = Object.fromEntries(this.db.prepare(`
       SELECT status, COUNT(*) AS count FROM marketing_jobs
@@ -715,13 +848,137 @@ export class MarketingStore {
     return { jobs: Number(jobs.changes || 0), enrichments: Number(enrichments.changes || 0) };
   }
 
+  // 措施四：每日 reveal 预算台账（people/match 1 人 = 1 分）。到量当天切免费兜底，业务日切换自动恢复。
+  getRevealSpendToday(now = new Date()) {
+    const day = new Date(businessDayStart(now)).toISOString();
+    const row = this.db.prepare('SELECT reveals FROM reveal_budget_ledger WHERE day = ?').get(day);
+    return Number(row?.reveals || 0);
+  }
+
+  addRevealSpend(count = 1, now = new Date()) {
+    const safe = Math.max(Number(count) || 0, 0);
+    if (!safe) return this.getRevealSpendToday(now);
+    const day = new Date(businessDayStart(now)).toISOString();
+    this.db.prepare(`
+      INSERT INTO reveal_budget_ledger(day, reveals) VALUES (?, ?)
+      ON CONFLICT(day) DO UPDATE SET reveals = reveals + excluded.reveals
+    `).run(day, safe);
+    return this.getRevealSpendToday(now);
+  }
+
+  // 批量审核（2026-10-27 拍板 A 方案）：只操作 needs_attention 状态任务。
+  // release → queued（进排期，其后仍有日限额/出箱守卫把关）；discard → cancelled（数据保留可查）。
+  batchReviewJobs(ids, action, { note = '' } = {}) {
+    const safeIds = [...new Set((ids || []).map(clean).filter(Boolean))];
+    if (!safeIds.length) return { updated: 0 };
+    const placeholders = safeIds.map(() => '?').join(', ');
+    const now = new Date().toISOString();
+    if (action === 'discard') {
+      const result = this.db.prepare(`
+        UPDATE marketing_jobs SET status = 'cancelled', failure_reason = ?, updated_at = ?
+        WHERE id IN (${placeholders}) AND status = 'needs_attention'
+      `).run(clean(note) || '人工批量放弃', now, ...safeIds);
+      for (const id of safeIds) this.addEvent(id, 'review_discarded', clean(note) || '人工批量放弃');
+      return { updated: Number(result.changes || 0) };
+    }
+    if (action === 'release') {
+      const result = this.db.prepare(`
+        UPDATE marketing_jobs SET status = 'queued', failure_reason = '', updated_at = ?
+        WHERE id IN (${placeholders}) AND status = 'needs_attention'
+      `).run(now, ...safeIds);
+      for (const id of safeIds) this.addEvent(id, 'review_released', clean(note) || '人工批量放行');
+      return { updated: Number(result.changes || 0) };
+    }
+    return { updated: 0, error: 'invalid_action' };
+  }
+
+  /**
+   * 人工重发（2026-11-03）：只把"发送失败"的任务重置为待发送，attempts 归零立即可进入下一批。
+   * 供发送队列 failed 状态的"重发"操作使用，不影响其他状态。
+   */
+  requeueFailedJobs(ids = []) {
+    const safeIds = [...new Set((ids || []).map(clean).filter(Boolean))];
+    if (!safeIds.length) return { updated: 0 };
+    const placeholders = safeIds.map(() => '?').join(', ');
+    const now = new Date().toISOString();
+    // 先取真正处于 failed 的任务，避免给不存在的 id 写事件（marketing_events.job_id 有外键）。
+    const targets = this.db.prepare(`
+      SELECT id FROM marketing_jobs WHERE id IN (${placeholders}) AND status = 'failed'
+    `).all(...safeIds);
+    const result = this.db.prepare(`
+      UPDATE marketing_jobs SET status = 'queued', failure_reason = '', attempts = 0,
+        scheduled_at = ?, updated_at = ?
+      WHERE id IN (${placeholders}) AND status = 'failed'
+    `).run(now, now, ...safeIds);
+    for (const row of targets) this.addEvent(row.id, 'manual_resend', '人工重发');
+    return { updated: Number(result.changes || 0) };
+  }
+
+  // 飞书审计补写队列（2026-11-03 方案 B）：建档/回写失败、运行记录标 archive_pending 的背调运行。
+  listPendingFeishuArchives({ limit = 20 } = {}) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 200);
+    return this.db.prepare(`
+      SELECT * FROM enrichment_runs
+      WHERE feishu_sync_status = 'archive_pending'
+      ORDER BY created_at ASC LIMIT ?
+    `).all(safeLimit).map((row) => ({
+      id: row.id,
+      customerId: row.customer_id,
+      companyName: row.company_name,
+      status: row.status,
+      confidence: Number(row.confidence),
+      contactEmail: row.contact_email,
+      contactName: row.contact_name,
+      apolloOrgId: row.apollo_org_id,
+      apolloPersonId: row.apollo_person_id,
+      changes: parseJson(row.changes_json, []),
+      details: parseJson(row.details_json, {}),
+      error: row.error,
+      createdAt: row.created_at,
+      feishuRecordId: row.feishu_record_id || '',
+      feishuSyncStatus: row.feishu_sync_status || '',
+      feishuSyncError: row.feishu_sync_error || '',
+    }));
+  }
+
+  // 待人工审核列表（2026-10-28 方案 C）：只读列出 needs_attention 任务，供控制台"人工审核"独立页展示。
+  // 拦截原因只做展示层推断（疑似…），不改写入链路；failure_reason 有人工备注时优先展示备注。
+  listReviewJobs({ limit = 500 } = {}) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 500, 1), 1000);
+    const total = Number(this.db.prepare(
+      "SELECT COUNT(*) AS count FROM marketing_jobs WHERE status = 'needs_attention'",
+    ).get().count || 0);
+    const rows = this.db.prepare(`
+      SELECT * FROM marketing_jobs
+      WHERE status = 'needs_attention'
+      ORDER BY created_at DESC, rowid DESC
+      LIMIT ?
+    `).all(safeLimit);
+    return {
+      total,
+      items: rows.map((row) => ({ ...mapPublicJob(row), reviewReason: reviewReasonFor(row) })),
+    };
+  }
+
+  // 人工改邮箱（单条）：换地址 + 重建退订链接 HTML（改邮箱必须重建退订 token，否则退订失效）。
+  // 保持 needs_attention 不动，人工改完再批量放行。
+  updateJobEmailForReview(id, newEmail, { htmlContent, textContent } = {}) {
+    const now = new Date().toISOString();
+    const result = this.db.prepare(`
+      UPDATE marketing_jobs SET email = ?, html_content = ?, text_content = ?, updated_at = ?
+      WHERE id = ? AND status = 'needs_attention'
+    `).run(email(newEmail), clean(htmlContent), clean(textContent), now, clean(id));
+    if (Number(result.changes) > 0) this.addEvent(id, 'review_email_updated', `邮箱人工修正为 ${email(newEmail)}，退订链接已重建`);
+    return Number(result.changes) > 0 ? this.getJob(id) : null;
+  }
+
   addEvent(jobId, event, detail = '') {
     this.db.prepare('INSERT INTO marketing_events(job_id, event, detail, created_at) VALUES (?, ?, ?, ?)')
       .run(clean(jobId), clean(event), clean(detail), new Date().toISOString());
   }
 
   reserveDue({ limit = 10, dailyLimit = 10, now = new Date(), isEligible = () => true,
-    controlledStartAt = '', formalStartAt = '' } = {}) {
+    controlledStartAt = '', formalStartAt = '', domainCooldownMs = 0, sourceLimits = null } = {}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 10, 1), 50);
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -741,12 +998,37 @@ export class MarketingStore {
           j.created_at ASC
         LIMIT 10000
       `).all(now.toISOString());
-      const rows = candidates.filter((row) => {
+      // P03：同一域名在冷却窗口内只放行一封。这是发送侧的硬闸门，
+      // 比排期更可靠 —— 排期算得再好，也可能被人工改、被 defer 后重新聚到一起。
+      const cooldown = Number(domainCooldownMs) || 0;
+      const domainGateEnabled = cooldown > 0;
+      const blockedDomains = domainGateEnabled
+        ? this.recentSentDomains(new Date(now.getTime() - cooldown).toISOString())
+        : new Set();
+      // 发送配额按源分账（2026-11-14 拍板 50:250）：customer_id 前缀 ai: 为 AI 获客，其余为孚盟。
+      // sourceLimits = { fumeng, aiLead }，<=0 或缺省表示该源不限额；试点/受控发送传 null 不套配额。
+      const limits = sourceLimits && typeof sourceLimits === 'object' ? sourceLimits : null;
+      const sourceUsed = limits ? this.getDispatchCountBySourceToday(now) : null;
+      const rows = [];
+      for (const row of candidates) {
+        if (rows.length >= available) break;
         const job = mapJob(row);
-        return (!controlledStartAt || this.isControlledApproved(job, controlledStartAt)) &&
+        const domain = splitEmailDomain(job.email);
+        if (domainGateEnabled && domain && blockedDomains.has(domain)) continue;
+        const passes = (!controlledStartAt || this.isControlledApproved(job, controlledStartAt)) &&
           (!formalStartAt || (Number.isFinite(Date.parse(job.createdAt)) &&
             Date.parse(job.createdAt) >= Date.parse(formalStartAt))) && isEligible(job);
-      }).slice(0, available);
+        if (!passes) continue;
+        if (limits) {
+          const sourceKey = String(row.customer_id || '').startsWith('ai:') ? 'aiLead' : 'fumeng';
+          const cap = Number(limits[sourceKey]) || 0;
+          if (cap > 0 && Number(sourceUsed[sourceKey]) >= cap) continue;
+          sourceUsed[sourceKey] = Number(sourceUsed[sourceKey]) + 1;
+        }
+        // 域名额度只记真正占位的行：被配额跳过的行不占域名冷却名额。
+        if (domainGateEnabled && domain) blockedDomains.add(domain);
+        rows.push(row);
+      }
       const update = this.db.prepare(
         "UPDATE marketing_jobs SET status = 'processing', attempts = attempts + 1, updated_at = ? WHERE id = ?",
       );
@@ -757,6 +1039,72 @@ export class MarketingStore {
       this.db.exec('ROLLBACK');
       throw error;
     }
+  }
+
+  /** P05：发信预热用 —— 最早一封成功发出的时间（用作爬坡起点）。 */
+  firstSentAt() {
+    const row = this.db.prepare(
+      "SELECT MIN(sent_at) AS first_sent FROM marketing_jobs WHERE status = 'sent' AND sent_at <> ''",
+    ).get();
+    return clean(row?.first_sent);
+  }
+
+  getCircuitState() {
+    const row = this.db.prepare('SELECT * FROM send_circuit_state WHERE id = ?').get('primary');
+    if (!row) return null;
+    let rates = {};
+    try { rates = JSON.parse(row.detail_json || '{}'); } catch { rates = {}; }
+    return {
+      state: row.state,
+      reason: row.reason,
+      openedAt: row.opened_at,
+      updatedAt: row.updated_at,
+      ...rates,
+    };
+  }
+
+  setCircuitState({ state = 'open', reason = '', hardBounceRate = 0, sample = 0, openedAt = '' } = {}) {
+    const now = new Date().toISOString();
+    this.db.prepare(`
+      INSERT INTO send_circuit_state(id, state, reason, detail_json, opened_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        state = excluded.state, reason = excluded.reason, detail_json = excluded.detail_json,
+        opened_at = CASE WHEN send_circuit_state.state = 'open' THEN send_circuit_state.opened_at ELSE excluded.opened_at END,
+        updated_at = excluded.updated_at
+    `).run(
+      'primary', clean(state), clean(reason),
+      JSON.stringify({ hardBounceRate, sample }), clean(openedAt) || now, now,
+    );
+    return this.getCircuitState();
+  }
+
+  clearCircuitState() {
+    this.db.prepare("UPDATE send_circuit_state SET state = 'closed', reason = '', opened_at = '', updated_at = ? WHERE id = ?")
+      .run(new Date().toISOString(), 'primary');
+    return null;
+  }
+
+  /** P03：同公司串行排期用 —— 该公司当前还有几封在队列里等着发。 */
+  countQueuedForCustomer(customerId) {
+    const id = clean(customerId);
+    if (!id) return 0;
+    return Number(this.db.prepare(
+      "SELECT COUNT(*) AS count FROM marketing_jobs WHERE customer_id = ? AND status IN ('queued', 'retry')",
+    ).get(id).count || 0);
+  }
+
+  /** P03：最近发过邮件的域名集合（含 sent_at 之后的最近窗口）。 */
+  recentSentDomains(sinceIso) {
+    const rows = this.db.prepare(
+      "SELECT DISTINCT LOWER(email) AS email FROM marketing_jobs WHERE status = 'sent' AND sent_at >= ?",
+    ).all(clean(sinceIso));
+    const domains = new Set();
+    for (const row of rows) {
+      const domain = splitEmailDomain(row.email);
+      if (domain) domains.add(domain);
+    }
+    return domains;
   }
 
   getSentCountToday(now = new Date()) {
@@ -775,6 +1123,177 @@ export class MarketingStore {
       WHERE (status = 'sent' AND sent_at >= ?)
          OR (status IN ('processing', 'failed', 'needs_attention') AND attempts > 0 AND updated_at >= ?)
     `).get(start.toISOString(), start.toISOString()).count);
+  }
+
+  /**
+   * 发送配额按源分账（2026-11-14 拍板 50:250）：customer_id 前缀 ai: 为 AI 获客（影子客户），
+   * 其余为孚盟。口径与 getDispatchCountToday 完全一致（含 processing/failed/已尝试的 needs_attention），
+   * 只是按源拆开计数。
+   */
+  getDispatchCountBySourceToday(now = new Date()) {
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    const row = this.db.prepare(`
+      SELECT
+        SUM(CASE WHEN customer_id LIKE 'ai:%' THEN 1 ELSE 0 END) AS ai_lead,
+        SUM(CASE WHEN customer_id NOT LIKE 'ai:%' THEN 1 ELSE 0 END) AS fumeng
+      FROM marketing_jobs
+      WHERE (status = 'sent' AND sent_at >= ?)
+         OR (status IN ('processing', 'failed', 'needs_attention') AND attempts > 0 AND updated_at >= ?)
+    `).get(start.toISOString(), start.toISOString());
+    return { aiLead: Number(row?.ai_lead) || 0, fumeng: Number(row?.fumeng) || 0 };
+  }
+
+  /**
+   * 可开发客户模块（2026-11-14 拍板）：按邮箱查公司/联系人档案 + 背调联系方式
+   * （官网/电话/WhatsApp/LinkedIn）。公司信息取该邮箱最近一条任务，联系方式取该客户
+   * 最近一条背调记录的 details_json（best-effort，缺就留空）。
+   */
+  describeRecipientDirectory(emails = []) {
+    const keys = [...new Set((Array.isArray(emails) ? emails : []).map((value) => clean(value).toLowerCase()).filter(Boolean))];
+    const directory = new Map();
+    for (let start = 0; start < keys.length; start += 200) {
+      const chunk = keys.slice(start, start + 200);
+      const placeholders = chunk.map(() => '?').join(',');
+      // industry_key 与公司名同口径：取该邮箱最近一条任务的行业归类结果（17 类英文 key）。
+      const rows = this.db.prepare(`
+        SELECT email, company_name, contact_name, country, customer_id, draft_json, industry_key, created_at
+        FROM marketing_jobs
+        WHERE LOWER(email) IN (${placeholders})
+        ORDER BY created_at DESC
+      `).all(...chunk);
+      for (const row of rows) {
+        const key = clean(row.email).toLowerCase();
+        if (!key || directory.has(key)) continue;
+        // draft.region 是 AI 获客线索的大区口径（Europe/Asia/...），供可开发客户回填大区列。
+        let draftRegion = '';
+        try {
+          const draft = JSON.parse(row.draft_json || '{}');
+          draftRegion = clean(draft.region || draft.draft?.region || '');
+        } catch { /* 草稿不是合法 JSON 时留空 */ }
+        directory.set(key, {
+          email: row.email,
+          companyName: clean(row.company_name),
+          contactName: clean(row.contact_name),
+          country: clean(row.country),
+          customerId: clean(row.customer_id),
+          industryKey: clean(row.industry_key),
+          draftRegion,
+          website: '', phone: '', whatsapp: '', linkedin: '',
+          enriched: false,
+        });
+      }
+    }
+    const customerIds = [...new Set([...directory.values()].map((entry) => entry.customerId).filter(Boolean))];
+    for (let start = 0; start < customerIds.length; start += 200) {
+      const chunk = customerIds.slice(start, start + 200);
+      const placeholders = chunk.map(() => '?').join(',');
+      const runs = this.db.prepare(`
+        SELECT customer_id, details_json FROM enrichment_runs
+        WHERE customer_id IN (${placeholders})
+        ORDER BY created_at DESC
+      `).all(...chunk);
+      for (const run of runs) {
+        for (const entry of directory.values()) {
+          if (entry.enriched || entry.customerId !== run.customer_id) continue;
+          let details = {};
+          try { details = JSON.parse(run.details_json || '{}'); } catch { details = {}; }
+          Object.assign(entry, contactDirectoryFromDetails(details), { enriched: true });
+        }
+      }
+    }
+    // 第三段（2026-11-24）：AI 获客线索兜底。ai 线索走轻量背调（RESEARCH_AI_LEADS_ENABLED 默认 false），
+    // 官网只写在 details 顶层 organization 下、电话未落库，而第二段只认 enrichment.* 嵌套层，
+    // 导致可开发客户里 ai 获客官网/电话恒为空（实测 128 家 100% 空，但 ai_leads 里官网 128/128、电话 117/128）。
+    // 回原始线索表按 customer_id 补齐，只填空值、不覆盖背调结果；孚盟客户不进入本段，一个字段都不受影响。
+    // 注意：ai_leads 由 AiLeadStore 建表；若当前库还没有该表（例如仅 MarketingStore 初始化的场景），整段跳过。
+    const aiLeadsReady = this.db.prepare(`
+      SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'ai_leads'
+    `).get();
+    const aiEntries = aiLeadsReady
+      ? [...directory.values()].filter((entry) => String(entry.customerId || '').startsWith('ai:'))
+      : [];
+    for (let start = 0; start < aiEntries.length; start += 200) {
+      const chunk = aiEntries.slice(start, start + 200);
+      const placeholders = chunk.map(() => '?').join(',');
+      const leads = this.db.prepare(`
+        SELECT customer_id, website, domain, phone, linkedin FROM ai_leads
+        WHERE customer_id IN (${placeholders})
+      `).all(...chunk.map((entry) => entry.customerId));
+      const byCustomerId = new Map(chunk.map((entry) => [String(entry.customerId), entry]));
+      for (const lead of leads) {
+        const entry = byCustomerId.get(String(lead.customer_id));
+        if (!entry) continue;
+        if (!entry.website) {
+          const website = clean(lead.website);
+          const domain = clean(lead.domain);
+          entry.website = website || (domain ? `https://${domain}` : '');
+        }
+        if (!entry.phone) entry.phone = clean(lead.phone);
+        if (!entry.linkedin) entry.linkedin = clean(lead.linkedin);
+      }
+    }
+    return directory;
+  }
+
+  /**
+   * B4：取出参与主题 A/B 统计的已发邮件。只取带变体标签且拿到 Brevo message_id 的，
+   * message_id 是与 delivery_messages 关联的键。
+   */
+  getSentJobsForVariantReport({ since = '' } = {}) {
+    const rows = this.db.prepare(`
+      SELECT message_id, subject_variant, email, subject
+      FROM marketing_jobs
+      WHERE status = 'sent' AND subject_variant <> '' AND message_id <> ''
+        ${since ? 'AND sent_at >= ?' : ''}
+    `).all(...(since ? [since] : []));
+    return rows.map((row) => ({
+      messageId: row.message_id,
+      subjectVariant: row.subject_variant,
+      email: row.email,
+      subject: row.subject,
+    }));
+  }
+
+  getSentJobsForIndustryReport({ since = '' } = {}) {
+    const rows = this.db.prepare(`
+      SELECT message_id, industry_key, customer_type, email, company_name, subject
+      FROM marketing_jobs
+      WHERE status = 'sent' AND message_id <> ''
+        ${since ? 'AND sent_at >= ?' : ''}
+    `).all(...(since ? [since] : []));
+    return rows.map((row) => ({
+      messageId: row.message_id,
+      industryKey: row.industry_key || '',
+      customerType: row.customer_type || '',
+      email: row.email,
+      companyName: row.company_name,
+      subject: row.subject,
+    }));
+  }
+
+  /**
+   * 回填历史数据的行业/类型标签。
+   * 只补 industry_key 为空且有草稿的行，跑过一次后自然不再命中，故幂等可重复调用。
+   */
+  backfillIndustryKeys({ limit = 2000, classify } = {}) {
+    if (typeof classify !== 'function') return { updated: 0, skipped: true };
+    const rows = this.db.prepare(`
+      SELECT id, draft_json FROM marketing_jobs
+      WHERE industry_key = '' AND draft_json IS NOT NULL AND draft_json <> '' AND draft_json <> '{}'
+      LIMIT ?
+    `).all(Number(limit) || 2000);
+    const statement = this.db.prepare('UPDATE marketing_jobs SET industry_key = ?, customer_type = ? WHERE id = ?');
+    let updated = 0;
+    for (const row of rows) {
+      let draft = {};
+      try { draft = JSON.parse(row.draft_json); } catch { draft = {}; }
+      const result = classify(draft);
+      if (!result?.key) continue;
+      statement.run(result.key, clean(draft.customerType), row.id);
+      updated += 1;
+    }
+    return { updated, skipped: false };
   }
 
   markSent(id, messageId, sentAt = new Date().toISOString(), accountId = 'legacy') {
@@ -897,12 +1416,13 @@ export class MarketingStore {
     this.db.prepare(`
       INSERT INTO enrichment_runs (
         id, customer_id, company_name, status, confidence, contact_email, contact_name,
-        apollo_org_id, apollo_person_id, changes_json, details_json, error, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        apollo_org_id, apollo_person_id, changes_json, details_json, error, created_at, research_source
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id, clean(input.customerId), clean(input.companyName), clean(input.status), Number(input.confidence) || 0,
       email(input.contactEmail), clean(input.contactName), clean(input.apolloOrgId), clean(input.apolloPersonId),
       JSON.stringify(input.changes || []), JSON.stringify(input.details || {}), clean(input.error), createdAt,
+      ENRICHMENT_SOURCES.has(input.researchSource) ? input.researchSource : 'new',
     );
     return { id, createdAt };
   }
@@ -936,6 +1456,107 @@ export class MarketingStore {
       feishuSyncStatus: row.feishu_sync_status || '',
       feishuSyncError: row.feishu_sync_error || '',
     }));
+  }
+
+  // 补全客户预览（2026-10-30，只读）：apollo = Apollo 链路（new + completion）；fallback = 兜底链路。
+  static enrichmentPreviewWhere(source) {
+    return source === 'fallback'
+      ? "research_source = 'fallback'"
+      : "research_source IN ('new', 'completion')";
+  }
+
+  static mapEnrichmentPreviewRow(row) {
+    const details = parseJson(row.details_json, {});
+    const enrichment = details.enrichment || {};
+    const fallback = details.fallback || enrichment.fallback || {};
+    return {
+      id: row.id,
+      customerId: row.customer_id,
+      companyName: row.company_name,
+      status: row.status,
+      confidence: Number(row.confidence),
+      contactEmail: row.contact_email,
+      contactName: row.contact_name,
+      apolloOrgId: row.apollo_org_id,
+      apolloPersonId: row.apollo_person_id,
+      researchSource: row.research_source,
+      createdAt: row.created_at,
+      error: row.error || '',
+      contactCount: Number(details.contactCount) || 0,
+      sources: Array.isArray(details.sources) ? details.sources : [],
+      emailVerified: Boolean(details.emailVerified ?? enrichment.emailVerified),
+      organizationName: (enrichment.organization || details.organization || {}).name || '',
+      fallbackReason: fallback.reason || '',
+      websiteFetched: Boolean(fallback.websiteFetched),
+      webPeopleCount: Number(fallback.webPeopleCount) || 0,
+      inferredCount: Number(fallback.inferredCount) || 0,
+    };
+  }
+
+  listEnrichmentPreview({ source = 'apollo', limit = 50, offset = 0 } = {}) {
+    const where = MarketingStore.enrichmentPreviewWhere(source);
+    const total = Number(this.db.prepare(`SELECT COUNT(*) AS n FROM enrichment_runs WHERE ${where}`).get().n);
+    const size = Math.min(Math.max(Number(limit) || 50, 1), 200);
+    const from = Math.max(Number(offset) || 0, 0);
+    const rows = this.db.prepare(`
+      SELECT * FROM enrichment_runs WHERE ${where} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?
+    `).all(size, from);
+    return { total, items: rows.map((row) => MarketingStore.mapEnrichmentPreviewRow(row)) };
+  }
+
+  getEnrichmentPreview(id) {
+    const row = this.db.prepare('SELECT * FROM enrichment_runs WHERE id = ?').get(clean(id));
+    if (!row) return null;
+    return {
+      ...MarketingStore.mapEnrichmentPreviewRow(row),
+      changes: parseJson(row.changes_json, []),
+      details: parseJson(row.details_json, {}),
+    };
+  }
+
+  listEnrichmentPreviewExport(source) {
+    const where = MarketingStore.enrichmentPreviewWhere(source);
+    return this.db.prepare(`
+      SELECT * FROM enrichment_runs WHERE ${where} ORDER BY created_at DESC, rowid DESC
+    `).all().map((row) => ({
+      ...MarketingStore.mapEnrichmentPreviewRow(row),
+      changes_json: parseJson(row.changes_json, []),
+      details_json: parseJson(row.details_json, {}),
+    }));
+  }
+
+  // 方案 A（2026-10-28 拍板）：背调复用查询——N 天内（RESEARCH_REUSE_MAX_AGE_DAYS，默认 45）
+  // 最近一次非 failed 的背调记录直接复用，堵"冷却结束重返重复扣 Apollo 积分"的口子。
+  // 失败记录不复用；maxAgeDays<=0 = 关闭复用。返回形状与 completion-store.latestEnrichment 一致。
+  latestReusableEnrichment(customerId, { maxAgeDays = 45, now = new Date() } = {}) {
+    const days = Number(maxAgeDays);
+    const id = clean(customerId);
+    if (!id || !Number.isFinite(days) || days <= 0) return null;
+    const cutoff = new Date(now.getTime() - days * 86_400_000).toISOString();
+    const row = this.db.prepare(`
+      SELECT * FROM enrichment_runs
+      WHERE customer_id = ? AND status <> 'failed' AND created_at >= ?
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
+    `).get(id, cutoff);
+    if (!row) return null;
+    return {
+      id: row.id,
+      customerId: row.customer_id,
+      companyName: row.company_name,
+      status: row.status,
+      confidence: Number(row.confidence),
+      contactEmail: row.contact_email,
+      contactName: row.contact_name,
+      apolloOrgId: row.apollo_org_id,
+      apolloPersonId: row.apollo_person_id,
+      changes: parseJson(row.changes_json, []),
+      details: parseJson(row.details_json, {}),
+      error: row.error,
+      createdAt: row.created_at,
+      feishuRecordId: row.feishu_record_id || '',
+      feishuSyncStatus: row.feishu_sync_status || '',
+      feishuSyncError: row.feishu_sync_error || '',
+    };
   }
 
   listIncompleteEnrichmentAudits({ limit = 100 } = {}) {

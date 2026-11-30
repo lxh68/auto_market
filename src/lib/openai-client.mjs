@@ -79,7 +79,9 @@ function extractChatText(response) {
   return response.choices?.[0]?.message?.content || '';
 }
 
-function parseDraft(outputText, responseId) {
+// 2026-10-29 MiMo 顶班：导出给 mimo-client 复用同一套解析/校验，错误码保持 OPENAI_* 不变，
+// 下游（排除表/报表/补全）对错误码的口径不受起草通道切换影响。
+export function parseDraft(outputText, responseId) {
   let text = String(outputText || '').trim();
   if (text.startsWith('```')) {
     text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
@@ -97,7 +99,7 @@ function parseDraft(outputText, responseId) {
   }
 }
 
-function validateDraft(draft, responseId) {
+export function validateDraft(draft, responseId) {
   const stringFields = [
     'qualificationReason',
     'country',

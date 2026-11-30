@@ -1,0 +1,65 @@
+/* 补全客户数据（外置样式：8787 CSP style-src 'self' 禁 inline） */
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+       background: #f5f6f8; color: #222; }
+.wrap { max-width: 1440px; margin: 0 auto; padding: 24px 20px 80px; }
+h1 { font-size: 26px; margin: 0 0 6px; }
+.sub { color: #667; margin-bottom: 20px; font-size: 13px; }
+.panel { background: #fff; border: 1px solid #e3e6ea; border-radius: 12px; padding: 20px; margin-bottom: 28px; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.tabs { display: flex; gap: 8px; }
+.tab { background: #f2f5f9; border: 1px solid #ccd2da; border-radius: 8px; padding: 9px 18px;
+       font-size: 14px; cursor: pointer; color: #445060; }
+.tab:hover { background: #e9eef5; }
+.tab.active { background: #1a56c4; border-color: #1a56c4; color: #fff; font-weight: 600; }
+.tools { display: flex; align-items: center; gap: 12px; }
+.btn-export { background: #1a56c4; color: #fff; border: 0; border-radius: 8px; padding: 9px 16px;
+              font-size: 14px; cursor: pointer; }
+.btn-export:hover { background: #1547a6; }
+.loaded { color: #667; font-size: 12.5px; }
+.note { background: #fff8e6; border: 1px solid #f0ddad; border-radius: 8px; padding: 10px 14px;
+        font-size: 13px; color: #7a5c00; margin: 10px 0; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 16px; margin-top: 18px; }
+.btn-page { background: #fff; border: 1px solid #ccd2da; border-radius: 8px; padding: 8px 20px;
+            font-size: 14px; cursor: pointer; }
+.btn-page:hover:not(:disabled) { background: #f2f5f9; }
+.btn-page:disabled { opacity: .45; cursor: default; }
+.pageinfo { color: #445060; font-size: 13.5px; }
+details.card { background: #fff; border: 1px solid #e3e6ea; border-radius: 10px; margin-bottom: 10px; }
+details.card[open] { box-shadow: 0 2px 10px rgba(20,30,50,.07); }
+details.card > summary { cursor: pointer; padding: 12px 16px; list-style: none; display: flex;
+                          flex-wrap: wrap; align-items: center; gap: 10px; }
+details.card > summary::-webkit-details-marker { display: none; }
+.sum .idx { color: #98a1ad; font-size: 12px; min-width: 34px; }
+.sum .name { font-weight: 700; font-size: 15px; }
+.sum .meta { color: #667; font-size: 12.5px; }
+.badges { display: flex; gap: 6px; margin-left: auto; flex-wrap: wrap; }
+.badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.b-new { background: #e8f0fe; color: #1a56c4; }
+.b-completion { background: #e6f6ee; color: #0d7a43; }
+.b-fallback { background: #fdeee3; color: #b45a10; }
+.b-st { background: #eef1f4; color: #445060; }
+.b-apollo { background: #ede4fd; color: #6a35c9; }
+.b-fb { background: #fff3d6; color: #9a6a00; }
+.body { padding: 4px 16px 16px; border-top: 1px solid #eef1f4; }
+.sec { margin-top: 14px; }
+.sec-t { font-size: 12.5px; font-weight: 700; color: #41506b; margin-bottom: 6px; }
+.kv { border: 1px solid #edf0f3; border-radius: 8px; overflow: hidden; }
+.row { display: flex; border-bottom: 1px solid #f1f3f6; }
+.row:last-child { border-bottom: none; }
+.row .k { flex: 0 0 240px; background: #fafbfc; padding: 6px 10px; font-family: ui-monospace, Menlo, monospace;
+           font-size: 12px; color: #556; word-break: break-all; }
+.row.d1 .k { padding-left: 22px; }
+.row.d2 .k { padding-left: 34px; }
+.row.d3 .k { padding-left: 46px; }
+.row.d4 .k { padding-left: 58px; }
+.row .v { flex: 1; padding: 6px 10px; min-width: 0; }
+.v-null { color: #9aa3af; }
+.v-bool { color: #7a3fb8; }
+.v-num { color: #b35c00; }
+.v-str { word-break: break-word; white-space: pre-wrap; }
+details.full { margin-top: 4px; }
+details.full summary { cursor: pointer; color: #1a56c4; font-size: 12px; }
+details.full pre { background: #f7f8fa; border: 1px solid #e8ebef; border-radius: 6px;
+                    padding: 8px; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+.foot { color: #98a1ad; font-size: 12px; text-align: center; margin-top: 30px; }

@@ -1,42 +1,6 @@
-.DS_Store
-node_modules/
-.env
-.env.*
-!.env.example
-
-# Local tunnels, backups, and tool state
-.cloudflared/
-.tmp_backups/
-.tools/
-.local_docs/
-.data/
-
-# Raw n8n exports and execution data may contain customer data or tokens.
-n8n.json
-workflow-live*.json
-wf_*.json
-live_*.json
-base_for_*.json
-current_live_for_sync.json
-openapi.json
-exec_*.json
-latest_execs.json
-exec_list_80.json
-
-# Historical one-off patch/merge scripts can contain live workflow values.
-patch_*.mjs
-merge_*.mjs
-build_*.mjs
-make_final_patch.mjs
-fix_read_filter_value.mjs
-set_gemini_prompt.mjs
-sync_gemini_prompt_only.mjs
-
-# Local screenshots / binary captures
-image.png
-
-# Hostinger upload bundle is kept locally for deployment, not committed.
-hostinger-email-assets/
-
-# Duplicate source archives copied into test/ are not test fixtures.
-test/*.zip
+# 2026-11-30：应用户要求，全部文件上传 GitHub 私人仓库（含 .env 密钥与 .data 数据）。
+# 唯一保留的排除项：超过 GitHub 100MB 单文件硬限制的 4 个文件——服务端会直接拒绝整个 push，物理上无法上传。
+.tmp_n8n/n8n.sqlite
+.data/marketing.sqlite
+.data/recovery-backups/pilot-prep-20261012-110656/n8n-before-token.sqlite
+.data/recovery-backups/20261010-111909/n8n.sqlite

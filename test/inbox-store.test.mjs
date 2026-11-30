@@ -33,9 +33,47 @@ test('inbox store deduplicates messages and summarizes reply classifications', (
   assert.deepEqual(dashboard.summary, {
     total: 2, inquiries: 1, potentialInterests: 0, ordinaryReplies: 0, optOuts: 0,
     actionable: 1, aiClassified: 0, matched: 1, autoReplies: 1, bounces: 0, unmatched: 0,
+    handling: { pending: 1, following: 0, done: 0, overdue: 0 },
     byClassification: { auto_reply: 1, inquiry: 1 },
   });
-  assert.equal(dashboard.items[0].classification, 'auto_reply');
+  assert.equal(dashboard.items[0].classification, 'inquiry');
+});
+
+test('inbox handling workflow tracks ownership, notes, completion, and reopening', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kulon-inbox-handling-'));
+  const store = new InboxStore({ databasePath: path.join(directory, 'inbox.sqlite') });
+  t.after(() => { store.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+  const { item } = store.ingest({
+    mailbox: 'marketing@kulon.com', uidValidity: 'handling', uid: 1, messageId: '<handling>',
+    fromEmail: 'buyer@example.com', receivedAt: '2026-09-05T01:00:00.000Z',
+    subject: 'Please quote', classification: 'inquiry',
+  });
+  assert.equal(item.handlingStatus, 'pending');
+  assert.deepEqual(store.getDashboard().summary.handling, { pending: 1, following: 0, done: 0, overdue: 0 });
+
+  const following = store.updateHandling(item.id, {
+    status: 'following', assignee: 'Allen', note: '已发送报价。',
+    nextFollowUpAt: '2026-09-06T01:00:00.000Z',
+  });
+  assert.equal(following.handlingAssignee, 'Allen');
+  assert.equal(following.handlingNote, '已发送报价。');
+  assert.equal(following.handledAt, '');
+  assert.equal(store.getDashboard().summary.actionable, 1);
+  assert.equal(following.nextFollowUpAt, '2026-09-06T01:00:00.000Z');
+  assert.equal(following.followUpOverdue, true);
+  assert.deepEqual(store.getDashboard().summary.handling, { pending: 0, following: 1, done: 0, overdue: 1 });
+
+  const done = store.updateHandling(item.id, { status: 'done', assignee: 'Allen', note: '客户确认收到。' });
+  assert.ok(done.handledAt);
+  assert.equal(store.getDashboard().summary.actionable, 0);
+  assert.equal(done.nextFollowUpAt, '');
+  assert.deepEqual(store.getDashboard().summary.handling, { pending: 0, following: 0, done: 1, overdue: 0 });
+
+  const reopened = store.updateHandling(item.id, { status: 'pending', assignee: 'Allen', note: '等待补充数量。' });
+  assert.equal(reopened.handledAt, '');
+  assert.equal(store.getDashboard().summary.actionable, 1);
+  assert.deepEqual(store.getHandlingHistory(item.id).map((entry) => entry.status), ['pending', 'done', 'following']);
+  assert.equal(store.getHandlingHistory(item.id)[2].note, '已发送报价。');
 });
 
 test('inbox store persists AI classification evidence and can reclassify legacy messages', (t) => {

@@ -6,10 +6,37 @@ import {
   FOLLOWUP_FIELDS,
   INBOUND_TRACKING_FIELDS,
   RESEARCH_AUDIT_FIELDS,
+  buildCustomerSummary,
   chooseCanonicalCompanyRecord,
   normalizeDraftRecord,
   summarizeDraftRecords,
 } from '../src/lib/feishu-client.mjs';
+
+test('客户概要整合公司、匹配、产品和联系人信息', () => {
+  const summary = buildCustomerSummary({
+    customer: { id: 'cust1', companyName: 'Example Power', country: '德国', website: 'example.com' },
+    enrichment: {
+      organization: { id: 'org1', industry: 'Industrial Automation', employeeCount: 80 },
+      contactCandidates: [{
+        contact: { name: 'Anna', jobRole: 'Purchasing Manager', email: 'anna@example.com' },
+      }],
+    },
+    websiteEvidence: { status: 'fetched', finalUrl: 'https://example.com' },
+    decision: { qualified: true, reason: '工业自动化业务与电源产品匹配。' },
+    draft: {
+      region: 'Europe', industry: 'Industrial Automation', customerType: 'distributor',
+      customerProfile: '该公司提供工业自动化组件与项目支持。',
+      painPoints: ['交付周期'], recommendedProducts: [{ name: 'HDR series', reason: 'DIN rail' }],
+    },
+    screeningResult: '已进入营销队列',
+  });
+
+  assert.match(summary, /公司：Example Power/);
+  assert.match(summary, /客户匹配：匹配/);
+  assert.match(summary, /建议产品：HDR series/);
+  assert.match(summary, /Anna \/ Purchasing Manager \/ anna@example\.com/);
+  assert.match(summary, /资料来源：Apollo、官网、孚盟CRM/);
+});
 
 test('canonical company record prefers a completed research audit over contact draft rows', () => {
   const record = chooseCanonicalCompanyRecord([
@@ -49,8 +76,9 @@ test('Feishu creates missing screening audit fields once', async () => {
 
   const result = await client.ensureResearchAuditFields();
 
-  assert.deepEqual(created, ['筛选结果', '排除原因']);
-  assert.deepEqual(result.created, ['筛选结果', '排除原因']);
+  const expected = RESEARCH_AUDIT_FIELDS.map((field) => field.field_name);
+  assert.deepEqual(created, expected);
+  assert.deepEqual(result.created, expected);
   assert.ok(result.fields.some((field) => field.field_name === '排除原因'));
 });
 
@@ -198,6 +226,8 @@ test('Feishu research audit is created before Apollo and updated with all usable
 
   assert.equal(bodies[0].fields['人工审核状态'], '背调中');
   assert.equal(bodies[1].fields['人工审核状态'], '背调完成·精准');
+  assert.match(bodies[1].fields['客户概要'], /公司：Industrial Controles/);
+  assert.equal(typeof bodies[1].fields['概要更新时间'], 'number');
   assert.match(bodies[1].fields['备注'], /Apollo组织ID: org1/);
   assert.match(bodies[1].fields['备注'], /buyer@industrial\.example/);
   assert.match(bodies[1].fields['备注'], /孚盟回填=失败: 联系人昵称字段不能为空/);

@@ -80,10 +80,19 @@ function familyRulesForRecommendation(recommendation) {
   return FAMILY_RULES.filter((rule) => rule.terms.some((term) => text.includes(term)));
 }
 
-function modelMatchesPrefix(model, prefix) {
+export function modelMatchesPrefix(model, prefix) {
   const normalizedModel = normalize(model);
   const normalizedPrefix = normalize(prefix);
-  return normalizedModel === normalizedPrefix || normalizedModel.startsWith(`${normalizedPrefix}-`);
+  if (normalizedModel === normalizedPrefix) return true;
+  if (normalizedModel.startsWith(`${normalizedPrefix}-`)) return true;
+  // 适配器系列（GST/GSM 等）在报价表里的型号写法是 GST60A12-P1M，
+  // 系列名与规格之间不带短横。只认 "<前缀>-" 会让这类推荐永远取不到报价，
+  // 于是 AI 明明推荐了 GST，邮件里给客户看的却是别的系列。
+  // 放宽为「前缀后紧跟数字」，同时避免 SD 误配 SDR 这类字母续写。
+  if (normalizedModel.startsWith(normalizedPrefix)) {
+    return /^\d/.test(normalizedModel.slice(normalizedPrefix.length));
+  }
+  return false;
 }
 
 function recommendationScore(entry, recommendation) {
@@ -92,8 +101,14 @@ function recommendationScore(entry, recommendation) {
   const model = normalize(entry.model);
   if (model === text || text.includes(model)) return 1000;
 
-  const exactFamily = parseFamilyFromModel(entry.model);
-  if (text === exactFamily || text.startsWith(`${exactFamily} `) || text.includes(`${exactFamily} SERIES`)) {
+  // 推荐名的首段（如 "GST SERIES" 的 GST）与该型号所属系列族比对。
+  // 适配器系列在报价表里写成 GST60A12-P1M，族名为 GST60A12，只做全等比较会让
+  // "GST" 这类推荐永远取不到报价；放宽为「族名以后紧跟数字」，同时用这个数字
+  // 约束防止 SL 误配 SLD、RS 误配 RSP。
+  const exactFamily = normalize(entry.family || parseFamilyFromModel(entry.model));
+  const head = text.split(/[\s\-/]/)[0];
+  if (head === exactFamily) return 800;
+  if (head.length >= 2 && exactFamily.startsWith(head) && /^\d/.test(exactFamily.slice(head.length))) {
     return 800;
   }
 

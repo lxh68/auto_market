@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kulon Customer Service Review</title>
+<style>
+  :root {
+    --paper: #f6f1e7; --paper-2: #fdfaf3; --ink: #16324f; --ink-deep: #0d2238;
+    --brass: #b07d2b; --brass-soft: #e9d9b8; --line: #ddd2bd; --text: #2c3a47;
+    --muted: #8a8168; --danger-bg: #fbf3e6; --danger-line: #e6c98f;
+    --serif: Georgia, "Times New Roman", serif;
+    --sans: Arial, "Helvetica Neue", Helvetica, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 0; background-color: var(--paper); font-family: var(--sans); color: var(--text); -webkit-font-smoothing: antialiased; }
+  .wrap { max-width: 660px; margin: 0 auto; padding: 0 16px 44px; }
+
+  .banner-img { display: block; width: 100%; height: auto; border-radius: 0 0 12px 12px; }
+  .banner-strip { background: var(--ink); text-align: center; padding: 11px 16px; border-bottom: 3px solid var(--brass); }
+  .banner-strip span { color: var(--brass-soft); font-size: 11px; letter-spacing: .3em; text-indent: .3em; text-transform: uppercase; }
+
+  .greet { padding: 30px 8px 6px; }
+  .greet .dear { font-size: 15px; font-weight: bold; color: var(--text); margin: 0 0 14px; }
+  .greet p { font-size: 14px; line-height: 1.95; margin: 0 0 12px; text-align: justify; }
+
+  .q-card {
+    position: relative; margin-bottom: 16px; padding: 26px 28px 22px;
+    background: var(--paper-2); border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 2px 10px rgba(44,58,71,.05);
+    transition: box-shadow .25s ease, border-color .25s ease;
+  }
+  .q-card:hover { box-shadow: 0 8px 24px -10px rgba(22,50,79,.22); border-color: #cbbfa2; }
+  .q-title { margin: 0 0 20px; font-family: var(--serif); font-size: 19px; color: var(--ink); font-weight: 600; line-height: 1.5; }
+  .q-num { color: var(--brass); font-size: 22px; font-weight: 700; margin-right: 8px; }
+
+  .scale { display: flex; justify-content: space-between; padding: 0 2px; }
+  .scale label { display: flex; flex-direction: column; align-items: center; cursor: pointer; flex: 1; user-select: none; }
+  .scale input { display: none; }
+  .dot {
+    width: 26px; height: 26px; border-radius: 50%;
+    border: 2px solid #c8bd9f; background: #fff; display: flex; align-items: center; justify-content: center;
+    font-size: 11px; color: var(--muted); font-weight: bold;
+    transition: transform .18s cubic-bezier(.34,1.56,.64,1), border-color .18s, background .18s, box-shadow .18s;
+  }
+  .scale label:hover .dot { border-color: var(--brass); transform: scale(1.18); }
+  .scale input:checked + .dot {
+    background: radial-gradient(circle at 35% 35%, #d9a94a, var(--brass));
+    border-color: var(--brass); color: #fff;
+    box-shadow: 0 0 0 4px rgba(176,125,43,.22); transform: scale(1.12);
+  }
+  .scale-tips { display: flex; justify-content: space-between; margin-top: 12px; padding: 0 2px; font-size: 11px; color: #b3a988; letter-spacing: .04em; }
+
+  /* 低于 6 分自动弹出追问框 */
+  .followup {
+    max-height: 0; opacity: 0; overflow: hidden; margin-top: 0;
+    transition: max-height .45s cubic-bezier(.22,.8,.3,1), opacity .35s, margin-top .45s;
+  }
+  .followup.show { max-height: 260px; opacity: 1; margin-top: 18px; }
+  .fu-inner { background: var(--danger-bg); border: 1px solid var(--danger-line); border-left: 4px solid var(--brass); border-radius: 8px; padding: 14px 16px 16px; }
+  .fu-inner p { margin: 0 0 10px; font-size: 13px; color: #7d5a17; font-weight: 600; }
+  .fu-inner textarea {
+    width: 100%; min-height: 66px; border: 1px solid var(--danger-line); border-radius: 6px;
+    padding: 9px 11px; font-size: 13px; font-family: var(--sans); resize: vertical; background: #fff; line-height: 1.7;
+  }
+  .fu-inner textarea:focus { outline: none; border-color: var(--brass); box-shadow: 0 0 0 3px rgba(176,125,43,.15); }
+
+  .letter { margin-bottom: 16px; padding: 26px 28px 24px; background: var(--paper-2); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 2px 10px rgba(44,58,71,.05); }
+  .letter-label { display: inline-block; margin: 0 0 14px; padding: 4px 16px; background: var(--ink); color: var(--brass-soft); font-size: 11px; letter-spacing: .22em; text-indent: .22em; border-radius: 3px; text-transform: uppercase; }
+  .letter p { margin: 0 0 16px; font-size: 13.5px; line-height: 1.95; }
+  .letter textarea {
+    width: 100%; min-height: 120px; border: 1px solid #cfc3a4; border-radius: 6px; padding: 14px; font-size: 14px;
+    font-family: var(--sans); resize: vertical;
+    background: repeating-linear-gradient(transparent, transparent 33px, #eee4cd 34px), #fffdf7;
+    line-height: 34px; color: var(--text);
+  }
+  .letter textarea:focus { outline: none; border-color: var(--brass); box-shadow: 0 0 0 3px rgba(176,125,43,.15); }
+
+  /* 联系方式（可选） */
+  .contact-card { margin-bottom: 16px; padding: 22px 28px; background: var(--paper-2); border: 1px solid var(--line); border-radius: 12px; }
+  .contact-card .hint { margin: 0 0 14px; font-size: 12.5px; color: var(--muted); }
+  .contact-grid { display: flex; flex-direction: column; gap: 12px; }
+  .contact-grid input {
+    width: 100%; height: 44px; border: 1px solid #cfc3a4; border-radius: 6px; padding: 0 12px;
+    font-size: 13.5px; font-family: var(--sans); background: #fff;
+  }
+  .contact-grid input:focus { outline: none; border-color: var(--brass); box-shadow: 0 0 0 3px rgba(176,125,43,.15); }
+
+  .submit-card { text-align: center; padding: 26px 20px 24px; background: var(--paper-2); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 2px 10px rgba(44,58,71,.05); }
+  .btn-submit {
+    display: inline-block; background: linear-gradient(180deg, #1f4468, var(--ink));
+    color: #fff; font-size: 14px; font-weight: 600; letter-spacing: .16em; text-indent: .16em;
+    font-family: var(--sans); text-transform: uppercase; padding: 16px 56px; border: none; border-radius: 8px; cursor: pointer;
+    box-shadow: 0 10px 22px -8px rgba(13,34,56,.5); transition: transform .2s cubic-bezier(.34,1.56,.64,1), box-shadow .2s;
+  }
+  .btn-submit:hover { transform: translateY(-2px); box-shadow: 0 14px 26px -8px rgba(13,34,56,.55); }
+  .btn-submit:disabled { opacity: .65; cursor: wait; }
+  .submit-note { margin: 14px 0 0; font-size: 12px; color: var(--muted); }
+  .ok-msg { display: none; margin-top: 14px; padding: 12px; background: #eef6ec; border: 1px solid #c3ddba; border-radius: 8px; color: #3d6b34; font-size: 13.5px; font-weight: 500; }
+  .ok-msg.show { display: block; }
+
+  /* 蜜罐字段：真人看不见，机器人会填 */
+  .hp { position: absolute; left: -9999px; opacity: 0; height: 0; overflow: hidden; }
+
+  footer { text-align: center; padding: 22px 10px 6px; }
+  footer .footer-img { display: block; width: 100%; height: auto; border-radius: 10px; }
+
+  @media (max-width: 480px) {
+    .wrap { padding: 0 10px 30px; }
+    .dot { width: 22px; height: 22px; }
+    .q-card, .letter, .contact-card { padding-left: 18px; padding-right: 18px; }
+    .q-title { font-size: 17px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+
+  <img class="banner-img" src="kulon-banner.jpg" alt="KULON Electronics — Your Reliance Power Partner">
+  <div class="banner-strip"><span>Customer Service Review</span></div>
+
+  <div class="greet">
+    <p class="dear">Dear Valued Customer,</p>
+    <p>
+      Thank you for the trust and support you have placed in us. To serve you better,
+      we would genuinely like to hear your thoughts &mdash; five quick ratings, about 2 minutes.
+    </p>
+    <p>Please select your scores below and submit. Thank you very much for your time.</p>
+  </div>
+
+  <form id="surveyForm" action="/submit" method="POST">
+
+    <!-- Q1 -->
+    <div class="q-card">
+      <p class="q-title"><span class="q-num">1.</span>How would you rate our account manager&rsquo;s responsiveness?</p>
+      <div class="scale">
+        <label><input type="radio" name="q1_feedback_speed" value="1" required><span class="dot">1</span></label>
+        <label><input type="radio" name="q1_feedback_speed" value="2"><span class="dot">2</span></label>
+        <label><input type="radio" name="q1_feedback_speed" value="3"><span class="dot">3</span></label>
+        <label><input type="radio" name="q1_feedback_speed" value="4"><span class="dot">4</span></label>
+        <label><input type="radio" name="q1_feedback_speed" value="5"><span class="dot">5</span></label>
+        <label><input type="radio" name="q1_feedback_speed" value="6"><span class="dot">6</span></label>
+        <label><input type="radio" name="q1_feedback_speed" value="7"><span class="dot">7</span></label>
+        <label><input type="radio" name="q1_feedback_speed" value="8"><span class="dot">8</span></label>
+        <label><input type="radio" name="q1_feedback_speed" value="9"><span class="dot">9</span></label>
+        <label><input type="radio" name="q1_feedback_speed" value="10"><span class="dot">10</span></label>
+      </div>
+      <div class="scale-tips"><span>1 = Very dissatisfied</span><span>10 = Very satisfied</span></div>
+      <div class="followup">
+        <div class="fu-inner">
+          <p>This seems to be a serious issue &mdash; please briefly describe what went wrong.</p>
+          <textarea name="q1_issue" placeholder="Tell us what happened and we will follow up with you shortly&hellip;"></textarea>
+        </div>
+      </div>
+    </div>
+
+    <!-- Q2 -->
+    <div class="q-card">
+      <p class="q-title"><span class="q-num">2.</span>How would you rate our account manager&rsquo;s product expertise?</p>
+      <div class="scale">
+        <label><input type="radio" name="q2_professionalism" value="1" required><span class="dot">1</span></label>
+        <label><input type="radio" name="q2_professionalism" value="2"><span class="dot">2</span></label>
+        <label><input type="radio" name="q2_professionalism" value="3"><span class="dot">3</span></label>
+        <label><input type="radio" name="q2_professionalism" value="4"><span class="dot">4</span></label>
+        <label><input type="radio" name="q2_professionalism" value="5"><span class="dot">5</span></label>
+        <label><input type="radio" name="q2_professionalism" value="6"><span class="dot">6</span></label>
+        <label><input type="radio" name="q2_professionalism" value="7"><span class="dot">7</span></label>
+        <label><input type="radio" name="q2_professionalism" value="8"><span class="dot">8</span></label>
+        <label><input type="radio" name="q2_professionalism" value="9"><span class="dot">9</span></label>
+        <label><input type="radio" name="q2_professionalism" value="10"><span class="dot">10</span></label>
+      </div>
+      <div class="scale-tips"><span>1 = Very dissatisfied</span><span>10 = Very satisfied</span></div>
+      <div class="followup">
+        <div class="fu-inner">
+          <p>This seems to be a serious issue &mdash; please briefly describe what went wrong.</p>
+          <textarea name="q2_issue" placeholder="Tell us what happened and we will follow up with you shortly&hellip;"></textarea>
+        </div>
+      </div>
+    </div>
+
+    <!-- Q3 -->
+    <div class="q-card">
+      <p class="q-title"><span class="q-num">3.</span>How would you rate our account manager&rsquo;s communication and friendliness?</p>
+      <div class="scale">
+        <label><input type="radio" name="q3_friendliness" value="1" required><span class="dot">1</span></label>
+        <label><input type="radio" name="q3_friendliness" value="2"><span class="dot">2</span></label>
+        <label><input type="radio" name="q3_friendliness" value="3"><span class="dot">3</span></label>
+        <label><input type="radio" name="q3_friendliness" value="4"><span class="dot">4</span></label>
+        <label><input type="radio" name="q3_friendliness" value="5"><span class="dot">5</span></label>
+        <label><input type="radio" name="q3_friendliness" value="6"><span class="dot">6</span></label>
+        <label><input type="radio" name="q3_friendliness" value="7"><span class="dot">7</span></label>
+        <label><input type="radio" name="q3_friendliness" value="8"><span class="dot">8</span></label>
+        <label><input type="radio" name="q3_friendliness" value="9"><span class="dot">9</span></label>
+        <label><input type="radio" name="q3_friendliness" value="10"><span class="dot">10</span></label>
+      </div>
+      <div class="scale-tips"><span>1 = Very dissatisfied</span><span>10 = Very satisfied</span></div>
+      <div class="followup">
+        <div class="fu-inner">
+          <p>This seems to be a serious issue &mdash; please briefly describe what went wrong.</p>
+          <textarea name="q3_issue" placeholder="Tell us what happened and we will follow up with you shortly&hellip;"></textarea>
+        </div>
+      </div>
+    </div>
+
+    <!-- Q4 -->
+    <div class="q-card">
+      <p class="q-title"><span class="q-num">4.</span>How would you rate our delivery speed and logistics service?</p>
+      <div class="scale">
+        <label><input type="radio" name="q4_delivery_logistics" value="1" required><span class="dot">1</span></label>
+        <label><input type="radio" name="q4_delivery_logistics" value="2"><span class="dot">2</span></label>
+        <label><input type="radio" name="q4_delivery_logistics" value="3"><span class="dot">3</span></label>
+        <label><input type="radio" name="q4_delivery_logistics" value="4"><span class="dot">4</span></label>
+        <label><input type="radio" name="q4_delivery_logistics" value="5"><span class="dot">5</span></label>
+        <label><input type="radio" name="q4_delivery_logistics" value="6"><span class="dot">6</span></label>
+        <label><input type="radio" name="q4_delivery_logistics" value="7"><span class="dot">7</span></label>
+        <label><input type="radio" name="q4_delivery_logistics" value="8"><span class="dot">8</span></label>
+        <label><input type="radio" name="q4_delivery_logistics" value="9"><span class="dot">9</span></label>
+        <label><input type="radio" name="q4_delivery_logistics" value="10"><span class="dot">10</span></label>
+      </div>
+      <div class="scale-tips"><span>1 = Very dissatisfied</span><span>10 = Very satisfied</span></div>
+      <div class="followup">
+        <div class="fu-inner">
+          <p>This seems to be a serious issue &mdash; please briefly describe what went wrong.</p>
+          <textarea name="q4_issue" placeholder="Tell us what happened and we will follow up with you shortly&hellip;"></textarea>
+        </div>
+      </div>
+    </div>
+
+    <!-- Q5 -->
+    <div class="q-card">
+      <p class="q-title"><span class="q-num">5.</span>How would you rate our product quality and technical support?</p>
+      <div class="scale">
+        <label><input type="radio" name="q5_quality_support" value="1" required><span class="dot">1</span></label>
+        <label><input type="radio" name="q5_quality_support" value="2"><span class="dot">2</span></label>
+        <label><input type="radio" name="q5_quality_support" value="3"><span class="dot">3</span></label>
+        <label><input type="radio" name="q5_quality_support" value="4"><span class="dot">4</span></label>
+        <label><input type="radio" name="q5_quality_support" value="5"><span class="dot">5</span></label>
+        <label><input type="radio" name="q5_quality_support" value="6"><span class="dot">6</span></label>
+        <label><input type="radio" name="q5_quality_support" value="7"><span class="dot">7</span></label>
+        <label><input type="radio" name="q5_quality_support" value="8"><span class="dot">8</span></label>
+        <label><input type="radio" name="q5_quality_support" value="9"><span class="dot">9</span></label>
+        <label><input type="radio" name="q5_quality_support" value="10"><span class="dot">10</span></label>
+      </div>
+      <div class="scale-tips"><span>1 = Very dissatisfied</span><span>10 = Very satisfied</span></div>
+      <div class="followup">
+        <div class="fu-inner">
+          <p>This seems to be a serious issue &mdash; please briefly describe what went wrong.</p>
+          <textarea name="q5_issue" placeholder="Tell us what happened and we will follow up with you shortly&hellip;"></textarea>
+        </div>
+      </div>
+    </div>
+
+    <!-- 建议信 -->
+    <div class="letter">
+      <span class="letter-label">Suggestions &amp; Comments</span>
+      <p>To help us improve our service and support your work better, please share any suggestions or comments &mdash; we read every word:</p>
+      <textarea name="suggestion" placeholder="Share your suggestions and comments here&hellip;"></textarea>
+    </div>
+
+    <!-- 联系方式（可选，便于我们跟进） -->
+    <div class="contact-card">
+      <p class="hint">Optional &mdash; so we know who to thank (and follow up with, if needed):</p>
+      <div class="contact-grid">
+        <input type="text" name="name" placeholder="Your name" autocomplete="name">
+        <input type="text" name="company" placeholder="Company" autocomplete="organization">
+        <input type="email" name="email" placeholder="Your email" autocomplete="email">
+      </div>
+    </div>
+
+    <!-- 客户名称（发送问卷时由链接 ?name= 带入，仅用于回传邮件的 Dear 称呼） -->
+    <input type="hidden" name="customer_name" id="customerName" value="">
+
+    <!-- 蜜罐 -->
+    <input class="hp" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+
+    <!-- 提交 -->
+    <div class="submit-card">
+      <button type="submit" class="btn-submit" id="submitBtn">Submit review</button>
+      <p class="submit-note">About 2 minutes &middot; Your feedback matters to us</p>
+      <div class="ok-msg" id="okMsg">&#10003; Thank you &mdash; your feedback has been received. We read every comment carefully.</div>
+    </div>
+
+  </form>
+
+  <footer>
+    <img class="footer-img" src="kulon-footer.jpg" alt="KULON Electronics — After-sales Service Department">
+  </footer>
+
+</div>
+
+<script>
+/* 提交目标：与本页同源的 /submit（服务器端由 submit-server.py 接收并发邮件）。
+   DEMO_MODE = true 时仅供本地预览演示（不会真正发送）；部署到服务器后改为 false。 */
+var ENDPOINT = '/submit';
+var DEMO_MODE = false;
+
+/* 链接 ?name=客户名称 → 隐藏字段（仅用于回传邮件的 Dear 称呼） */
+(function () {
+  var m = /[?&]name=([^&]*)/.exec(location.search);
+  if (m) {
+    try { document.getElementById('customerName').value = decodeURIComponent(m[1].replace(/\+/g, ' ')); } catch (e) {}
+  }
+})();
+
+/* 评分低于 6 分自动弹出追问框 */
+document.querySelectorAll('.scale input[type="radio"]').forEach(function (radio) {
+  radio.addEventListener('change', function () {
+    var followup = radio.closest('.q-card').querySelector('.followup');
+    followup.classList.toggle('show', parseInt(radio.value, 10) < 6);
+  });
+});
+
+document.getElementById('surveyForm').addEventListener('submit', function (e) {
+  e.preventDefault();
+  var form = e.target;
+  var btn = document.getElementById('submitBtn');
+
+  /* 必填校验：五道题都要选 */
+  var groups = ['q1_feedback_speed','q2_professionalism','q3_friendliness','q4_delivery_logistics','q5_quality_support'];
+  for (var i = 0; i < groups.length; i++) {
+    if (!form.querySelector('input[name="' + groups[i] + '"]:checked')) {
+      alert('Please rate question ' + (i + 1) + ' before submitting.');
+      var cards = document.querySelectorAll('.q-card');
+      if (cards[i]) cards[i].scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Submitting...';
+
+  function succeed() {
+    form.querySelectorAll('input,textarea,button').forEach(function (el) { el.disabled = true; });
+    document.getElementById('okMsg').classList.add('show');
+    document.getElementById('okMsg').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  function fail() {
+    btn.disabled = false;
+    btn.textContent = 'Submit review';
+    alert('Submission failed. Please try again later, or simply reply to our email with your feedback.');
+  }
+
+  if (DEMO_MODE) { succeed(); return; }
+
+  fetch(ENDPOINT, {
+    method: 'POST',
+    body: new FormData(form),
+    headers: { 'Accept': 'application/json' }
+  }).then(function (res) {
+    if (res.ok) succeed(); else throw new Error('server error');
+  }).catch(fail);
+});
+</script>
+
+</body>
+</html>

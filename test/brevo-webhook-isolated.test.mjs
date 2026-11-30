@@ -69,13 +69,15 @@ test('isolated Brevo callback requires the new token and handles delivery, stops
   });
   const base = `http://127.0.0.1:${port}`;
   let ready = false;
-  for (let attempt = 0; attempt < 60; attempt += 1) {
+  // 本机冷启动单跑 ~9s；node --test 全量并行时 CPU 争抢可超 30s（实测假失败）。
+  // 放宽到 90s 上限：就绪或子进程崩溃都会提前跳出，不会白等。
+  for (let attempt = 0; attempt < 900; attempt += 1) {
     if (child.exitCode !== null) break;
     try {
       const response = await fetch(`${base}/api/health`);
       if (response.ok) { ready = true; break; }
     } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
   assert.equal(ready, true, 'isolated server did not start');
   const payload = {

@@ -144,7 +144,9 @@ def start_marketing():
     if checked.returncode != 0:
         raise RuntimeError('受限启动器预检失败；未使用原始 .env 启动')
     proc = start_process(['/usr/bin/python3', str(FORMAL_LAUNCHER)], PRIVATE / 'formal-8787.log')
-    if not wait_for(marketing_health):
+    if not wait_for(marketing_health, seconds=45):
+        # 实测冷启动需 13–20 秒（加载快照 + 校验 manifest + 各通道初始化），
+        # 原来的 12 秒窗口会把正常启动误判为失败并 SIGTERM，故放宽到 45 秒。
         if proc.poll() is None:
             proc.terminate()
         raise RuntimeError('8787 启动后健康检查失败')

@@ -361,6 +361,15 @@ export class MailboxMonitor {
   async runPoll() {
     const mailbox = this.assertConfigured();
     const client = this.imapFactory(connectionOptions(mailbox));
+    // 2026-12-01 事故：imapflow 在连接层异常（DNS 失败、连接被关闭、LOGIN 中断）时会 emit 'error'，
+    // 没有监听器时 Node 会把它当未捕获异常直接终止整个进程。这里必须挂监听器，
+    // 让异常只影响本次轮询（由下面的 catch 转成 502 AppError），不再打挂服务。
+    if (typeof client.on === 'function') {
+      client.on('error', (error) => {
+        this.lastClientError = error;
+        console.warn('[mailbox] IMAP 连接异常（仅本次轮询受影响）:', error?.message || error);
+      });
+    }
     const mailboxKey = normalizeEmail(mailbox.username);
     let state = this.inbox.getState(mailboxKey);
     let lastUid = Number(state?.lastUid || 0);

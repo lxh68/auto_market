@@ -4,3 +4,9 @@
 .data/marketing.sqlite
 .data/recovery-backups/pilot-prep-20261012-110656/n8n-before-token.sqlite
 .data/recovery-backups/20261010-111909/n8n.sqlite
+
+# 2026-12-12：上述 4 个超 100MB 文件已改用「压缩快照」入库（db-snapshots/*.gz，均 <100MB，可直接 git 管理）。
+# 解压后的原始大文件仍在本地，但不再入库（体积超限且与 .gz 内容等价）。
+db-snapshots/*.sqlite
+db-snapshots/*.sqlite-wal
+db-snapshots/*.sqlite-shm

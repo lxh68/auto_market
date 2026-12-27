@@ -1,12 +1,34 @@
-# 2026-11-30：应用户要求，全部文件上传 GitHub 私人仓库（含 .env 密钥与 .data 数据）。
-# 唯一保留的排除项：超过 GitHub 100MB 单文件硬限制的 4 个文件——服务端会直接拒绝整个 push，物理上无法上传。
-.tmp_n8n/n8n.sqlite
-.data/marketing.sqlite
-.data/recovery-backups/pilot-prep-20261012-110656/n8n-before-token.sqlite
-.data/recovery-backups/20261010-111909/n8n.sqlite
+# secrets & local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.enc
 
-# 2026-12-12：上述 4 个超 100MB 文件已改用「压缩快照」入库（db-snapshots/*.gz，均 <100MB，可直接 git 管理）。
-# 解压后的原始大文件仍在本地，但不再入库（体积超限且与 .gz 内容等价）。
-db-snapshots/*.sqlite
-db-snapshots/*.sqlite-wal
-db-snapshots/*.sqlite-shm
+# local runtime data / databases / backups
+.data/
+.data/*.sqlite*
+db-snapshots/
+releases/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
+
+# temp & tooling
+.tmp_n8n/
+.tmp_backups/
+.tools/
+.workbuddy/
+
+# dependencies & build output
+node_modules/
+dist/
+.venv/
+__pycache__/
+.pytest_cache/
+
+# OS
+.DS_Store
+Thumbs.db

@@ -21,7 +21,7 @@ DEPLOY_DIR = os.path.join(BASE, '..', '问卷网页部署')
 TEMPLATE = os.path.join(BASE, '问卷邮件模板-终版-20261110.html')
 
 SHARE_LINK = 'https://kulon-survey.app.workbuddy.host/?sharecode=RM6QQLHSWE&name=lxh'
-TO = 'lixuanhao419@gmail.com'
+TO = 'test-recipient@example.com'
 SUBJECT = 'Customer Service Review — Mean Well Kulon'
 FROM_NAME = 'KULON Customer Service'
 

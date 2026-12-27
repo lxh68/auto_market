@@ -550,7 +550,7 @@
         "sendHTML": true,
         "subject": "={{ $json.emailSubject }}",
         "htmlContent": "={{ $json.emailBodyHtml || \"\" }}",
-        "sender": "={{ $vars.FROM_EMAIL || \"996745yuangy@gmail.com\" }}",
+        "sender": "={{ $vars.FROM_EMAIL || \"test-recipient@example.com\" }}",
         "receipients": "={{ $json.targetEmail }}",
         "additionalFields": {},
         "requestOptions": {}
